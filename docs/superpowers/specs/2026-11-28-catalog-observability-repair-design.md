@@ -13,6 +13,7 @@ Restore browsing when a saved or filtered catalog URL requests a page beyond the
 The recommended approach is a bounded repair within the existing storefront service and logger. It preserves the catalog's existing intended last-page behavior and the current safe logging vocabulary.
 
 Alternatives considered:
+
 - Return an empty result or 404 for excessive pages. This changes the current intended behavior and does not restore the existing page-clamping contract.
 - Count every listing before requesting a page, and enable all console.info calls globally. The first adds a round trip to successful browsing; the second also exposes existing raw upload/compression diagnostics. Neither is necessary for the observed defects.
 

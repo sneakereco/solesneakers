@@ -13,20 +13,20 @@ Status: assessment complete. No application code, database records, infrastructu
 
 ## Overall measurements
 
-| Signal | Result |
-| --- | ---: |
-| Edge requests, including assets, APIs, bots and prefetches | 29,386 |
-| Function invocations | 10,906 |
-| Runtime error records | 140 |
-| Runtime warning records | 3 |
-| Edge or function HTTP 5xx responses in returned status summaries | 0 |
-| Catalog function invocations | 1,424 |
-| Catalog error records | 51, about 3.6% of catalog invocations |
-| Product-page function invocations | 4,037 |
-| Outgoing fast data transfer | 831,711,479 bytes, 0.832 GB decimal |
-| Image optimizer outgoing bytes | 731,934,610 bytes, 88.0% of total |
-| Cold function starts | 66, about 0.61% of invocations |
-| Each scheduled checkout-expiration, notification and analytics job | 144 invocations |
+| Signal                                                             |                                Result |
+| ------------------------------------------------------------------ | ------------------------------------: |
+| Edge requests, including assets, APIs, bots and prefetches         |                                29,386 |
+| Function invocations                                               |                                10,906 |
+| Runtime error records                                              |                                   140 |
+| Runtime warning records                                            |                                     3 |
+| Edge or function HTTP 5xx responses in returned status summaries   |                                     0 |
+| Catalog function invocations                                       |                                 1,424 |
+| Catalog error records                                              | 51, about 3.6% of catalog invocations |
+| Product-page function invocations                                  |                                 4,037 |
+| Outgoing fast data transfer                                        |   831,711,479 bytes, 0.832 GB decimal |
+| Image optimizer outgoing bytes                                     |     731,934,610 bytes, 88.0% of total |
+| Cold function starts                                               |        66, about 0.61% of invocations |
+| Each scheduled checkout-expiration, notification and analytics job |                       144 invocations |
 
 These are request/log counts, not unique shoppers, lost sales or payment-success rates. A successful HTTP response can contain a catalog failure or a nested payment rejection.
 
@@ -37,11 +37,11 @@ These are request/log counts, not unique shoppers, lost sales or payment-success
 Vercel recorded 51 frontend `application_error` records on `/store`. Outgoing API metrics independently show **51 HTTP 416 responses from `/rest/v1/products`**, with the same hourly distribution: 37 in the final hour and 14 earlier. Production Supabase edge logs show:
 
 | Requested collection/page | Offset, limit | HTTP 416 occurrences |
-| --- | --- | ---: |
-| All products, page 20 | 456, 24 | 14 |
-| Accessories, page 3 | 48, 24 | 12 |
-| Accessories, page 4 | 72, 24 | 13 |
-| Accessories, page 5 | 96, 24 | 12 |
+| ------------------------- | ------------- | -------------------: |
+| All products, page 20     | 456, 24       |                   14 |
+| Accessories, page 3       | 48, 24        |                   12 |
+| Accessories, page 4       | 72, 24        |                   13 |
+| Accessories, page 5       | 96, 24        |                   12 |
 
 Read-only live checks after the window:
 
@@ -81,11 +81,11 @@ Vercel returned no `checkout_request` records even though 97 checkout endpoint i
 
 All **87** records name the `storefront,public-product-v2` cache:
 
-| Transport cause in complete error trace | Records |
-| --- | ---: |
-| UND_ERR_SOCKET — other side closed | 53 |
-| ECONNRESET before TLS connection established | 24 |
-| ETIMEDOUT while writing | 10 |
+| Transport cause in complete error trace      | Records |
+| -------------------------------------------- | ------: |
+| UND_ERR_SOCKET — other side closed           |      53 |
+| ECONNRESET before TLS connection established |      24 |
+| ETIMEDOUT while writing                      |      10 |
 
 Trace: `src/app/(store)/store/[productId]/page.tsx:21` → `StorefrontService.getProductById` → `ProductRepository.getById` → public Supabase HTTP client.
 
@@ -97,13 +97,13 @@ The deadline wrapper checks the abort signal after the SDK call; the repository 
 
 ## 4. P2 — Checkout latency deserves a focused trace
 
-| Endpoint | Invocations | Mean function duration | p95 |
-| --- | ---: | ---: | ---: |
-| /api/checkout/submit | 4 | 8.80 s | 13.45 s |
-| /api/checkout/pay | 1 | 8.94 s | 8.94 s |
-| /api/checkout/review | 11 | 1.87 s | 2.79 s |
-| /api/checkout/quote | 72 | 1.29 s | 2.02 s |
-| /api/checkout/prepare | 8 | 1.12 s | 1.35 s |
+| Endpoint              | Invocations | Mean function duration |     p95 |
+| --------------------- | ----------: | ---------------------: | ------: |
+| /api/checkout/submit  |           4 |                 8.80 s | 13.45 s |
+| /api/checkout/pay     |           1 |                 8.94 s |  8.94 s |
+| /api/checkout/review  |          11 |                 1.87 s |  2.79 s |
+| /api/checkout/quote   |          72 |                 1.29 s |  2.02 s |
+| /api/checkout/prepare |           8 |                 1.12 s |  1.35 s |
 
 The submission handler composes verification, preparation, permit issuance and payment serially. Its outer response can be HTTP 200 while `paymentResult.status` contains an unsuccessful outcome. Consequently, zero outer HTTP 5xx responses does not establish that every payment succeeded.
 

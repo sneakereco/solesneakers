@@ -12,17 +12,17 @@ Exact window: 2026-11-28T21:40:00Z–2026-11-28T21:50:00Z. Evidence was rechecke
 
 ## Observed evidence
 
-| Signal in exact window | Observed result |
-| --- | --- |
-| /api/cart/validate | 15 requests, all HTTP 200 |
-| /api/checkout/quote | 4 requests, all HTTP 200 |
+| Signal in exact window                                         | Observed result                                            |
+| -------------------------------------------------------------- | ---------------------------------------------------------- |
+| /api/cart/validate                                             | 15 requests, all HTTP 200                                  |
+| /api/checkout/quote                                            | 4 requests, all HTTP 200                                   |
 | /api/checkout/review, /submit, /prepare, /payment-permit, /pay | No requests returned by edge-request or function summaries |
-| /checkout/processing and other /checkout subroutes | No requests returned |
-| Server-to-Square /v2/orders/calculate | 3 calls, all HTTP 200 |
-| Server-to-Square /v2/payments | No calls returned |
-| New order records | 0 |
-| New checkout_payment_attempts records | 0 |
-| Vercel runtime full-text query for checkout | No matching logs |
+| /checkout/processing and other /checkout subroutes             | No requests returned                                       |
+| Server-to-Square /v2/orders/calculate                          | 3 calls, all HTTP 200                                      |
+| Server-to-Square /v2/payments                                  | No calls returned                                          |
+| New order records                                              | 0                                                          |
+| New checkout_payment_attempts records                          | 0                                                          |
+| Vercel runtime full-text query for checkout                    | No matching logs                                           |
 
 Vercel request query ID: 2962847757. Outgoing Square query ID: 435963944. The wider-window request query (1542966999) shows three checkout page requests and nine quote requests, with checkout page loads at approximately 4:35 and 4:39 PM. These are request counts, not identified people.
 

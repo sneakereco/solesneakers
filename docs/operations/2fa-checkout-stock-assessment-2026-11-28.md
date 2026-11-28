@@ -22,21 +22,21 @@ Supabase production edge logs show no MFA challenge or verification calls corres
 
 The following Vercel and Supabase events align:
 
-| Eastern time | Event |
-| --- | --- |
-| 4:50:42.802 PM | GET /admin/analytics logs admin_guard_missing_admin_cookie |
-| 4:50:42.818 PM | Supabase POST /auth/v1/logout returns 204 |
-| 4:50:43.137 PM | Refresh-token request returns 400, refresh_token_not_found |
-| 4:50:53.694 PM | New token request returns 200 |
-| 4:50:56.272 PM | GET /admin again logs admin_guard_missing_admin_cookie |
-| 4:50:56.281 PM | Supabase logout returns 204 |
+| Eastern time          | Event                                                         |
+| --------------------- | ------------------------------------------------------------- |
+| 4:50:42.802 PM        | GET /admin/analytics logs admin_guard_missing_admin_cookie    |
+| 4:50:42.818 PM        | Supabase POST /auth/v1/logout returns 204                     |
+| 4:50:43.137 PM        | Refresh-token request returns 400, refresh_token_not_found    |
+| 4:50:53.694 PM        | New token request returns 200                                 |
+| 4:50:56.272 PM        | GET /admin again logs admin_guard_missing_admin_cookie        |
+| 4:50:56.281 PM        | Supabase logout returns 204                                   |
 | 4:50:56.317 PM onward | User lookups return 403; auth logs identify session_not_found |
-| 4:51:08–4:51:38 PM | Three 2FA submissions return 500 without an MFA call |
-| 4:51:55.042 PM | Another token request returns 200 |
-| 4:51:57.304 PM | GET /admin logs admin_guard_missing_admin_cookie |
-| 4:51:57.311 PM | Supabase logout returns 204 |
-| 4:51:57.331 PM onward | User lookups again return 403/session_not_found |
-| 4:52:05–4:52:06 PM | Two more 2FA submissions return 500 without an MFA call |
+| 4:51:08–4:51:38 PM    | Three 2FA submissions return 500 without an MFA call          |
+| 4:51:55.042 PM        | Another token request returns 200                             |
+| 4:51:57.304 PM        | GET /admin logs admin_guard_missing_admin_cookie              |
+| 4:51:57.311 PM        | Supabase logout returns 204                                   |
+| 4:51:57.331 PM onward | User lookups again return 403/session_not_found               |
+| 4:52:05–4:52:06 PM    | Two more 2FA submissions return 500 without an MFA call       |
 
 This is a strong timing and code-path correlation. The investigation did not collect customer identities or browser session credentials, and it does not establish whether the /admin requests were manual navigation, another tab, or prefetching.
 
