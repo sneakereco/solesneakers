@@ -179,13 +179,17 @@ async function checkAdmin(
       event: "admin_guard",
     });
 
-    const response = respond(
-      security.proxy.admin.unauthorizedStatus,
-      "Unauthorized",
-      security.proxy.admin.loginPath,
-    );
+    // A login intentionally has no admin cookie until MFA succeeds. Prefetches
+    // and other tabs must not revoke that pending login.
+    const { data: factors, error } = await supabase.auth.mfa.listFactors();
+    if (signal.aborted) throw signal.reason;
+    if (error || !factors) return temporaryUnavailableResponse(request);
 
-    return signOutAndClearAdminCookie(response);
+    return respond(
+      security.proxy.admin.forbiddenStatus,
+      "MFA required",
+      factors.totp.length > 0 ? security.proxy.admin.mfaChallengePath : "/auth/2fa/setup",
+    );
   }
 
   let adminSession: Awaited<ReturnType<typeof verifyAdminSessionToken>> | null;
