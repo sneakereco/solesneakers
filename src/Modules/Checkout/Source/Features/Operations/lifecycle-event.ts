@@ -38,6 +38,9 @@ const events = [
   "cart_validation_upstream_unavailable",
   "checkout_error",
   "store_error",
+  "catalog_read",
+  "catalog_metadata_taxonomy",
+  "public_product_read",
   "error_boundary",
   "cache_revalidate_failed",
   "image_compression_failed",
@@ -109,6 +112,8 @@ const knownMessages = [
   "shippo_webhook_transaction_created_ignored",
 ] as const;
 const routes = [
+  "/store",
+  "/store/:productId",
   "/api/account/addresses",
   "/api/account/addresses/:addressId",
   "/api/account/orders",
