@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before } from "node:test";
 import { build } from "esbuild";
 import { chromium, webkit, expect } from "@playwright/test";
+import { acceptCheckoutDiagnostic } from "./fixtures/checkout-diagnostics.mjs";
 
 const origin = "http://127.0.0.1:43871";
 const order = "10000000-0000-4000-8000-000000000001";
@@ -126,6 +127,7 @@ async function fixture(
     gets: [],
     user: owner,
     unexpected: [],
+    diagnostics: [],
   };
   await ctx.addInitScript(
     ({ owner, shoe }) => {
@@ -208,6 +210,8 @@ async function fixture(
       flow.unexpected.push(url.origin);
       return route.abort();
     }
+    if (url.pathname === "/api/checkout/diagnostics" && !url.search)
+      return acceptCheckoutDiagnostic(route, flow.diagnostics);
     if (url.pathname === "/app.js")
       return route.fulfill({ contentType: "application/javascript", body: script });
     if (url.pathname.startsWith("/checkout"))
