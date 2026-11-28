@@ -5,9 +5,29 @@ import type { TypedSupabaseClient } from "@/lib/supabase/server";
 import { ProfileRepository } from "@/repositories/profile-repo";
 import { isAdminRole, isProfileRole } from "@/config/constants/roles";
 import { BRAND_NAME } from "@/config/constants/brand";
+import { isDefinitiveAuthRejection } from "@/lib/auth/lookup-availability";
 
 interface AuthError extends Error {
   code?: string;
+}
+
+export function adminAuthFailure(error: unknown): {
+  status: number;
+  responseError: string;
+} {
+  const code = error instanceof Error ? error.message : "";
+  if (code === "UNAUTHORIZED")
+    return {
+      status: 401,
+      responseError: "Your sign-in session expired. Sign in again to continue.",
+    };
+  if (code === "FORBIDDEN") return { status: 403, responseError: "Forbidden" };
+  if (code === "AUTH_UNAVAILABLE")
+    return {
+      status: 503,
+      responseError: "Authentication is temporarily unavailable. Please try again.",
+    };
+  return { status: 500, responseError: "Auth error" };
 }
 
 export class AdminAuthService {
@@ -24,8 +44,9 @@ export class AdminAuthService {
     } = await this.supabase.auth.getUser();
 
     if (error) {
-      const err: AuthError = new Error("AUTH_ERROR");
-      err.code = "AUTH_ERROR";
+      const code = isDefinitiveAuthRejection(error) ? "UNAUTHORIZED" : "AUTH_UNAVAILABLE";
+      const err: AuthError = new Error(code);
+      err.code = code;
       throw err;
     }
 

@@ -15,6 +15,9 @@ export const errorCodes = [
   "timeout",
   "aborted",
   "network_unavailable",
+  "catalog_range_invalid",
+  "auth_session_rejected",
+  "auth_unavailable",
   "database_unique_conflict",
   "database_reference_conflict",
   "database_check_conflict",
@@ -63,10 +66,17 @@ export const diagnosticPhases = [
   "original_retry",
   "recovery",
   "analytics_drain",
+  "review",
+  "submission",
+  "verification",
+  "prepare",
+  "permit",
+  "payment",
 ] as const;
 export type DiagnosticPhase = (typeof diagnosticPhases)[number];
 
 const databaseCodes: Record<string, (typeof errorCodes)[number]> = {
+  PGRST103: "catalog_range_invalid",
   "23505": "database_unique_conflict",
   "23503": "database_reference_conflict",
   "23514": "database_check_conflict",
@@ -77,6 +87,8 @@ const databaseCodes: Record<string, (typeof errorCodes)[number]> = {
   "08006": "database_unavailable",
 };
 const analyticsMessages: Record<string, (typeof errorCodes)[number]> = {
+  UNAUTHORIZED: "auth_session_rejected",
+  AUTH_UNAVAILABLE: "auth_unavailable",
   "Analytics configuration unavailable": "analytics_configuration_unavailable",
   "Analytics dataset unavailable": "analytics_dataset_unavailable",
   "Analytics publication claim failed": "analytics_claim_unavailable",
@@ -102,7 +114,7 @@ export function errorDiagnostics(error: unknown) {
       ? "timeout"
       : errorType === "AbortError"
         ? "aborted"
-        : value.message === "fetch failed"
+        : value.message === "fetch failed" || value.message === "TypeError: fetch failed"
           ? "network_unavailable"
           : "unclassified");
   return { errorType, errorCode };

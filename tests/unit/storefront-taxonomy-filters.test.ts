@@ -19,6 +19,14 @@ jest.mock("@/repositories/product-repo", () => ({
 }));
 
 describe("storefront taxonomy filters", () => {
+  it("coalesces the identical canonical search shared by concurrent catalog and facets reads", async () => {
+    const service = new StorefrontService({} as never);
+    await Promise.all([
+      service.listProducts({ q: "Nike" }),
+      service.listFilters({ filters: { q: "Nike" } }),
+    ]);
+    expect(mockListCanonicalSearchProductIds).toHaveBeenCalledTimes(1);
+  });
   beforeEach(() => {
     jest.clearAllMocks();
     mockListFilterData.mockResolvedValue([
@@ -38,7 +46,7 @@ describe("storefront taxonomy filters", () => {
     });
     mockListAvailableConditions.mockResolvedValue(["new"]);
     mockListCanonicalSearchProductIds.mockResolvedValue(["product-1"]);
-    mockList.mockResolvedValue({ products: [], total: 0 });
+    mockList.mockResolvedValue({ products: [], total: 0, page: 1, limit: 20 });
   });
 
   it("omits cost and its provenance from public list and detail JSON", async () => {
