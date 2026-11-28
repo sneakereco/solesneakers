@@ -1,6 +1,87 @@
 import test from "node:test";
 import { expect } from "@playwright/test";
 import { mountCheckoutBrowser } from "./fixtures/checkout-hardening.mjs";
+import {
+  fixture as mountPaymentFixture,
+  origin as paymentOrigin,
+} from "./checkout-browser-fixture.mjs";
+
+const diagnostic = {
+  paymentMethod: "card",
+  phase: "tokenize",
+  outcome: "failed",
+  latencyMs: 10,
+  errorCode: "network_unavailable",
+  errorType: "TypeError",
+};
+
+test("the strict checkout fixture records diagnostic POSTs without delegating them to financial routes", async (t) => {
+  const { page, close, diagnostics } = await mountCheckoutBrowser({
+    route: () => {
+      throw Error("Unexpected financial route");
+    },
+  });
+  t.after(close);
+  const status = await page.evaluate(
+    async (payload) =>
+      (
+        await fetch("/api/checkout/diagnostics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      ).status,
+    diagnostic,
+  );
+  expect(status).toBe(204);
+  expect(diagnostics).toEqual([diagnostic]);
+});
+
+test("the payment fixture records diagnostic POSTs without unexpected or financial requests", async (t) => {
+  const { ctx, flow } = await mountPaymentFixture(t);
+  const page = await ctx.newPage();
+  // A local routed document is enough; do not start an unrelated checkout here.
+  await ctx.route(paymentOrigin + "/diagnostic-probe", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<html></html>" }),
+  );
+  await page.goto(paymentOrigin + "/diagnostic-probe");
+  const status = await page.evaluate(
+    async (payload) =>
+      (
+        await fetch("/api/checkout/diagnostics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      ).status,
+    diagnostic,
+  );
+  expect(status).toBe(204);
+  expect(flow.diagnostics).toEqual([diagnostic]);
+  expect(flow.unexpected).toEqual([]);
+  expect([flow.prepares.length, flow.permits, flow.pays]).toEqual([0, 0, 0]);
+});
+
+for (const [path, method] of [
+  ["/api/checkout/diagnostics", "GET"],
+  ["/api/checkout/pay", "POST"],
+]) {
+  test(`the strict fixture still rejects an unexpected ${method} ${path}`, async () => {
+    const { page, close } = await mountCheckoutBrowser();
+    const result = await page.evaluate(
+      async ({ path, method }) =>
+        fetch(path, { method }).then(
+          () => "allowed",
+          () => "blocked",
+        ),
+      { path, method },
+    );
+    expect(result).toBe("blocked");
+    await expect(close()).rejects.toThrow(
+      /Unexpected checkout (fixture request|diagnostic method)/,
+    );
+  });
+}
 
 test("closing the fixture cancels pending route work without a false teardown failure", async () => {
   const entered = Promise.withResolvers();

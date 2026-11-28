@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { setAdminSessionCookie } from "@/lib/http/admin-session-cookie";
-import { AdminAuthService } from "@/services/admin-auth-service";
+import { AdminAuthService, adminAuthFailure } from "@/services/admin-auth-service";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { logError } from "@/lib/utils/log";
 import { twoFactorChallengeVerifySchema } from "@/lib/validation/auth";
@@ -78,14 +78,7 @@ export async function POST(req: NextRequest) {
       route: "/api/auth/2fa/challenge/verify",
     });
 
-    const message = error instanceof Error ? error.message : "Auth error";
-    const status = message === "UNAUTHORIZED" ? 401 : message === "FORBIDDEN" ? 403 : 500;
-    const responseError =
-      message === "UNAUTHORIZED"
-        ? "Unauthorized"
-        : message === "FORBIDDEN"
-          ? "Forbidden"
-          : "Auth error";
+    const { status, responseError } = adminAuthFailure(error);
 
     return NextResponse.json(
       { error: responseError, requestId },

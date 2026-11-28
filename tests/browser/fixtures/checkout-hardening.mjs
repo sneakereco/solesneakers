@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 import { registry } from "playwright-core/lib/server/registry/index";
+import { acceptCheckoutDiagnostic } from "./checkout-diagnostics.mjs";
 
 // Match the pinned Playwright client error type, never customer/error text.
 const require = createRequire(import.meta.url);
@@ -255,6 +256,7 @@ export async function mountCheckoutBrowser({
     ],
   });
   const errors = [];
+  const diagnostics = [];
   let closed;
   let closing = false;
   const close = () => {
@@ -320,6 +322,8 @@ export async function mountCheckoutBrowser({
           });
         } else if (url.pathname === bundlePath && request.resourceType() === "script") {
           await intercepted.fulfill({ contentType: "text/javascript", body: script });
+        } else if (url.pathname === "/api/checkout/diagnostics" && !url.search) {
+          await acceptCheckoutDiagnostic(intercepted, diagnostics);
         } else if (url.pathname === "/api/auth/session" && !sessionRoute) {
           await intercepted.fulfill({
             json: { user: initialUser, role: initialUser ? "customer" : null },
@@ -347,7 +351,7 @@ export async function mountCheckoutBrowser({
         window.testCart && (!ready || window.testCart.isReady) && window.testSession,
       waitReady,
     );
-    return { page, context, close };
+    return { page, context, close, diagnostics };
   } catch (error) {
     await close();
     throw error;

@@ -1,6 +1,32 @@
 import { log } from "@/lib/utils/log";
 import { sanitizeLifecycleEvent } from "./lifecycle-event";
 
+export async function observeCheckoutPhase<T extends Response | null>(
+  phase: "verification" | "prepare" | "permit" | "payment",
+  requestId: string,
+  handle: () => Promise<T>,
+): Promise<T> {
+  const start = performance.now();
+  let status = 500;
+  try {
+    const response = await handle();
+    status = response?.status ?? 200;
+    return response;
+  } finally {
+    log(() => ({
+      level: "info",
+      layer: "api",
+      message: "checkout_phase",
+      route: "/api/checkout/submit",
+      requestId,
+      phase,
+      status,
+      outcome: status >= 500 ? "failed" : status >= 400 ? "denied" : "completed",
+      latencyMs: Math.round(performance.now() - start),
+    }));
+  }
+}
+
 export async function observeCheckoutRequest<T extends Response>(
   route: string,
   method: string,

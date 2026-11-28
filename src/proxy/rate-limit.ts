@@ -97,6 +97,8 @@ export function getRateLimitPolicyForRequest(
   pathname: string,
   method: string,
 ): Policy | null {
+  if (pathname === "/api/checkout/diagnostics" && method.toUpperCase() === "POST")
+    return { bucket: "checkout_diagnostics", maxRequests: 30, window: "1 m" };
   // Store page routes (browsing, not API)
   if (pathname.startsWith("/store")) {
     return { bucket: "store_browse", maxRequests: 200, window: "1 m" };

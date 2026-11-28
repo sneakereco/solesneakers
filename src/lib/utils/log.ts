@@ -32,7 +32,12 @@ export function log(input: LogEntry | (() => LogEntry)) {
     const line = JSON.stringify({ timestamp: new Date().toISOString(), ...safe });
     if (safe.level === "error") console.error(line);
     else if (safe.level === "warn") console.warn(line);
-    else console.info(line);
+    else {
+      // Keep this sanitized sink through removeConsole without enabling raw info
+      // statements elsewhere. Resolve at emission time so sink failures stay local.
+      const writeInfo = console.info;
+      writeInfo.call(console, line);
+    }
   } catch {
     // Emission is best effort. Retrying a failing sink here could recurse or disturb committed work.
   }

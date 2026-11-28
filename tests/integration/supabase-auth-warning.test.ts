@@ -54,7 +54,10 @@ function createClient(aal: "aal1" | "aal2", rejectUser = false) {
           return Promise.resolve(
             Response.json(
               rejectUser ? { code: "bad_jwt", message: "Invalid JWT" } : user,
-              { status: rejectUser ? 401 : 200 },
+              {
+                status: rejectUser ? 401 : 200,
+                headers: { "x-supabase-api-version": "2024-01-01" },
+              },
             ),
           );
         }
@@ -107,7 +110,7 @@ describe("server-side Supabase MFA warnings", () => {
     const client = createClient("aal1", true);
     try {
       await expect(new AdminAuthService(client).requireAdminUser()).rejects.toThrow(
-        "AUTH_ERROR",
+        "UNAUTHORIZED",
       );
     } finally {
       await client.auth.stopAutoRefresh();

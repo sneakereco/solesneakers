@@ -69,6 +69,22 @@ function fixture() {
   };
   return { deps, events };
 }
+it("records each submission phase without retaining source or customer data", async () => {
+  const info = jest.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const { deps } = fixture();
+    await submitCheckoutHandler(request(), deps);
+    expect(info.mock.calls.map(([line]) => JSON.parse(line).phase)).toEqual([
+      "verification",
+      "prepare",
+      "permit",
+      "payment",
+    ]);
+    expect(JSON.stringify(info.mock.calls)).not.toMatch(/private-|buyer@example|Main St/);
+  } finally {
+    info.mockRestore();
+  }
+});
 it("claims stock, issues a fresh permit, and dispatches in one request after verification", async () => {
   const { deps, events } = fixture();
   const result = await submitCheckoutHandler(request(), deps);
