@@ -1,7 +1,9 @@
 # Checkout testing and diagnostics
 
-Date: 2026-11-28  
-Status: draft for user approval; approach 2 selected  
+Date: 2026-11-28
+
+Status: approved by the user on 2026-11-28; approach 2 selected
+
 Size: a project spanning browser tests, staging fixtures, checkout diagnostics, and release verification.
 
 ## Intent and agreed direction
@@ -10,7 +12,7 @@ Customers report checkout failures that available server logs cannot explain. Th
 
 The user selected **layered coverage**: controlled browser failure scenarios plus real customer journeys through the deployed staging application and Square Sandbox. Safe cleanup and useful diagnostics are part of the outcome, rather than optional follow-up work.
 
-This document proposes implementation defaults explicitly below. Selecting the approach did not approve this written design or a production deployment.
+The user subsequently approved this written design, including the explicit implementation defaults below. That approval does not authorize a production deployment.
 
 ## Current evidence and constraints
 
@@ -188,13 +190,13 @@ The implementation is complete only after:
 
 No test suite guarantees every future production failure is caught. Acceptance requires credible prevention coverage and an operational path to investigate failures beyond that coverage.
 
-## Agent-proposed defaults and builder decisions
+## Approved defaults and builder decisions
 
-These defaults are proposals for the user's review, not statements the user independently specified: Playwright Test for new full-app/hosted tests; reuse legacy harnesses; core versus extended coverage; one hosted mutating worker; per-run synthetic fixtures; a staging recording transport for test notifications; an access-restricted 14-day operational journal and 24-hour per-tab correlation lifetime; seven-day sanitized artifacts; 24-hour release receipt freshness; operational diagnostics independent of marketing analytics; no new paid logging/device service; explicit native-device qualification rather than simulated proof.
+These defaults originated as agent proposals and were accepted with the user's approval of this design: Playwright Test for new full-app/hosted tests; reuse legacy harnesses; core versus extended coverage; one hosted mutating worker; per-run synthetic fixtures; a staging recording transport for test notifications; an access-restricted 14-day operational journal and 24-hour per-tab correlation lifetime; seven-day sanitized artifacts; 24-hour release receipt freshness; operational diagnostics independent of marketing analytics; no new paid logging/device service; explicit native-device qualification rather than simulated proof.
 
 The builder may choose exact helper/file names, table/index details, transaction ordering consistent with current foreign keys, event batching implementation, conservative per-source rate limits, runner timeouts, and test sharding. Reconcile ongoing incident fixes before implementing. Keep feature logic/tests colocated, routes thin, diagnostics outside financial identity, and cleanup strictly ownership-scoped. A missing hosted credential/device is a concrete qualification prerequisite to report, not a reason to disable security or invent evidence.
 
-Fresh builder review completed. Its three questions concerned the mail sink, unavailable release prerequisites, and trusted receipt provenance; the explicit defaults above resolve them without needing a new product decision. The user should review these defaults with the rest of the design.
+Fresh builder review completed. Its three questions concerned the mail sink, unavailable release prerequisites, and trusted receipt provenance; the explicit defaults above resolved them before the user approved the design.
 
 ## References
 
