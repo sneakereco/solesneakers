@@ -38,8 +38,10 @@ it("propagates a persistent failure after one retry", async () => {
 it("does not retry database/authorization errors", async () => {
   const fetcher = jest
     .fn()
-    .mockImplementation(async () =>
-      Response.json({ code: "42501", message: "PRIVATE" }, { status: 403 }),
+    .mockImplementation(() =>
+      Promise.resolve(
+        Response.json({ code: "42501", message: "PRIVATE" }, { status: 403 }),
+      ),
     );
   install(fetcher);
   await expect(readPublicProduct("public")).rejects.toMatchObject({ code: "42501" });

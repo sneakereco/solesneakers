@@ -51,15 +51,15 @@ test("production compiler retains sanitized observations and removes raw info", 
     },
   );
   const lines = [];
-  const module = { exports: {} };
+  const compiledModule = { exports: {} };
   vm.runInNewContext(code, {
-    module,
-    exports: module.exports,
+    module: compiledModule,
+    exports: compiledModule.exports,
     URL,
     process: { env: {} },
     console: { info: (s) => lines.push(s), warn() {}, error() {} },
   });
-  module.exports.log({
+  compiledModule.exports.log({
     level: "info",
     layer: "frontend",
     event: "catalog_read",

@@ -181,6 +181,12 @@ async function checkAdmin(
 
     // A login intentionally has no admin cookie until MFA succeeds. Prefetches
     // and other tabs must not revoke that pending login.
+    if (isAdminApi)
+      return respond(
+        security.proxy.admin.forbiddenStatus,
+        "MFA required",
+        security.proxy.admin.mfaChallengePath,
+      );
     const { data: factors, error } = await supabase.auth.mfa.listFactors();
     if (signal.aborted) throw signal.reason;
     if (error || !factors) return temporaryUnavailableResponse(request);

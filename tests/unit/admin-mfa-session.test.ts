@@ -12,7 +12,7 @@ beforeEach(() => {
   jest
     .mocked(ProfileRepository)
     .mockImplementation(
-      () => ({ getByUserId: async () => ({ role: "admin" }) }) as never,
+      () => ({ getByUserId: () => Promise.resolve({ role: "admin" }) }) as never,
     );
 });
 afterEach(() => jest.restoreAllMocks());
@@ -20,17 +20,23 @@ afterEach(() => jest.restoreAllMocks());
 function client(enrolled = true) {
   return {
     auth: {
-      getUser: async () => ({ data: { user: { id: "staff" } }, error: null }),
-      signOut: jest.fn(async () => ({ error: null })),
+      getUser: () => Promise.resolve({ data: { user: { id: "staff" } }, error: null }),
+      signOut: jest.fn(() => Promise.resolve({ error: null })),
       mfa: {
-        listFactors: async () => ({
-          data: { totp: enrolled ? [{ id: "factor", status: "verified" }] : [], all: [] },
-          error: null,
-        }),
-        getAuthenticatorAssuranceLevel: async () => ({
-          data: { currentLevel: "aal2", nextLevel: "aal2" },
-          error: null,
-        }),
+        listFactors: jest.fn(() =>
+          Promise.resolve({
+            data: {
+              totp: enrolled ? [{ id: "factor", status: "verified" }] : [],
+              all: [],
+            },
+            error: null,
+          }),
+        ),
+        getAuthenticatorAssuranceLevel: () =>
+          Promise.resolve({
+            data: { currentLevel: "aal2", nextLevel: "aal2" },
+            error: null,
+          }),
       },
     },
   };
@@ -64,12 +70,15 @@ it("denies missing-cookie admin APIs without revoking the pending MFA login", as
   expect(response?.status).toBe(403);
   expect(await response!.json()).toMatchObject({ error: "MFA required" });
   expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  expect(supabase.auth.mfa.listFactors).not.toHaveBeenCalled();
 });
 
 it("keeps a failed MFA-factor lookup unavailable without signing the user out", async () => {
   const supabase = client();
-  supabase.auth.mfa.listFactors = async () =>
-    ({ data: null, error: { status: 503 } }) as never;
+  supabase.auth.mfa.listFactors.mockResolvedValue({
+    data: null,
+    error: { status: 503 },
+  } as never);
   const response = await protectAdminRoute(
     new NextRequest("https://shop.test/admin"),
     "fixture",
@@ -96,10 +105,11 @@ it("still rejects an invalid admin token", async () => {
 it("still denies a valid admin token when MFA has not completed", async () => {
   const supabase = client();
   jest.mocked(verifyAdminSessionToken).mockResolvedValue({ sub: "staff" } as never);
-  supabase.auth.mfa.getAuthenticatorAssuranceLevel = async () => ({
-    data: { currentLevel: "aal1", nextLevel: "aal2" },
-    error: null,
-  });
+  supabase.auth.mfa.getAuthenticatorAssuranceLevel = () =>
+    Promise.resolve({
+      data: { currentLevel: "aal1", nextLevel: "aal2" },
+      error: null,
+    });
   const response = await protectAdminRoute(
     new NextRequest("https://shop.test/admin", {
       headers: { cookie: "admin_session=valid" },

@@ -11,7 +11,7 @@ import { createAdminSessionToken } from "@/lib/http/admin-session";
 jest.mock("@/lib/supabase/server");
 jest.mock("@/repositories/profile-repo");
 jest.mock("@/lib/http/admin-session", () => ({
-  createAdminSessionToken: jest.fn(async () => "encrypted-admin-token"),
+  createAdminSessionToken: jest.fn(() => Promise.resolve("encrypted-admin-token")),
 }));
 const staff = "10000000-0000-4000-8000-000000000001";
 const factor = "20000000-0000-4000-8000-000000000002";
@@ -25,18 +25,26 @@ let supabase: ReturnType<typeof makeClient>;
 function makeClient() {
   return {
     auth: {
-      getUser: jest.fn(async () => ({
-        data: { user: { id: staff } },
-        error: null as unknown,
-      })),
+      getUser: jest.fn(() =>
+        Promise.resolve({
+          data: { user: { id: staff } },
+          error: null as unknown,
+        }),
+      ),
       mfa: {
-        listFactors: jest.fn(async () => ({
-          data: { totp: [{ id: factor }] },
-          error: null,
-        })),
-        challenge: jest.fn(async () => ({ data: { id: "challenge" }, error: null })),
-        verify: jest.fn(async () => ({ data: {}, error: null as unknown })),
-        enroll: jest.fn(async () => ({ data: { id: factor, totp: {} }, error: null })),
+        listFactors: jest.fn(() =>
+          Promise.resolve({
+            data: { totp: [{ id: factor }] },
+            error: null,
+          }),
+        ),
+        challenge: jest.fn(() =>
+          Promise.resolve({ data: { id: "challenge" }, error: null }),
+        ),
+        verify: jest.fn(() => Promise.resolve({ data: {}, error: null as unknown })),
+        enroll: jest.fn(() =>
+          Promise.resolve({ data: { id: factor, totp: {} }, error: null }),
+        ),
       },
     },
   };
@@ -49,7 +57,7 @@ beforeEach(() => {
   jest
     .mocked(ProfileRepository)
     .mockImplementation(
-      () => ({ getByUserId: async () => ({ role: "admin" }) }) as never,
+      () => ({ getByUserId: () => Promise.resolve({ role: "admin" }) }) as never,
     );
 });
 afterEach(() => jest.restoreAllMocks());

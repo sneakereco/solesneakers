@@ -6,6 +6,8 @@ const events = [
   "application_event",
   "application_error",
   "checkout_request",
+  "checkout_phase",
+  "checkout_browser",
   "checkout_gateway_call",
   "checkout_attempt",
   "checkout_admission",
@@ -167,6 +169,7 @@ const routes = [
   "/api/checkout/prepare",
   "/api/checkout/review",
   "/api/checkout/submit",
+  "/api/checkout/diagnostics",
   "/api/checkout/quote",
   "/api/checkout/payment-permit",
   "/api/checkout/pay",
@@ -198,6 +201,7 @@ const outcomes = [
   "degraded",
   "observed",
   "recovery_fallback",
+  "canceled",
 ] as const;
 const operations = [
   "new_prepare",
@@ -278,6 +282,11 @@ function safeFields(v: Record<string, unknown>) {
     requestId: reference(v.requestId),
     orderId: reference(v.orderId),
     attemptId: reference(v.attemptId),
+    interactionId: reference(v.interactionId),
+    browserFamily: member(
+      ["safari", "chromium", "firefox", "other"] as const,
+      v.browserFamily,
+    ),
     state: member(
       [
         "ready",

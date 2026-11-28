@@ -66,6 +66,12 @@ export const diagnosticPhases = [
   "original_retry",
   "recovery",
   "analytics_drain",
+  "review",
+  "submission",
+  "verification",
+  "prepare",
+  "permit",
+  "payment",
 ] as const;
 export type DiagnosticPhase = (typeof diagnosticPhases)[number];
 

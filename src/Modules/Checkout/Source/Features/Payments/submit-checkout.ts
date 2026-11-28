@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prepareCheckoutRequestSchema } from "@/lib/checkout/checkout-request";
+import { getRequestIdFromHeaders } from "@/lib/http/request-id";
+import { observeCheckoutPhase } from "../Operations/request-metrics";
 
 const submissionSchema = z
   .object({
@@ -32,6 +34,7 @@ export async function submitCheckoutHandler(
   const parsed = submissionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json({ error: "Invalid checkout submission" }, 400);
   const submission = parsed.data;
+  const requestId = getRequestIdFromHeaders(request.headers);
   const internalRequest = (path: string, body: unknown) =>
     new NextRequest(new URL(path, request.url), {
       method: "POST",
@@ -39,10 +42,12 @@ export async function submitCheckoutHandler(
       body: JSON.stringify(body),
     });
   try {
-    const refusal = await deps.verify(request, submission);
+    const refusal = await observeCheckoutPhase("verification", requestId, () =>
+      deps.verify(request, submission),
+    );
     if (refusal) return refusal;
-    const prepared = await deps.prepare(
-      internalRequest("/api/checkout/prepare", submission.preparation),
+    const prepared = await observeCheckoutPhase("prepare", requestId, () =>
+      deps.prepare(internalRequest("/api/checkout/prepare", submission.preparation)),
     );
     const order = await prepared.json();
     if (!prepared.ok || order?.code === "CHECKOUT_RECOVERY_REQUIRED")
@@ -52,14 +57,16 @@ export async function submitCheckoutHandler(
 
     let paymentResult: { status: number; body: Record<string, unknown> };
     try {
-      const permit = await deps.permit(
-        internalRequest("/api/checkout/payment-permit", {
-          orderId: order.orderId,
-          guestAccessToken: order.guestAccessToken,
-          deviceSessionId: submission.preparation.deviceSessionId,
-          method: submission.preparation.paymentMethod,
-          turnstileToken: submission.turnstileToken,
-        }),
+      const permit = await observeCheckoutPhase("permit", requestId, () =>
+        deps.permit(
+          internalRequest("/api/checkout/payment-permit", {
+            orderId: order.orderId,
+            guestAccessToken: order.guestAccessToken,
+            deviceSessionId: submission.preparation.deviceSessionId,
+            method: submission.preparation.paymentMethod,
+            turnstileToken: submission.turnstileToken,
+          }),
+        ),
       );
       const authorization = await permit.json();
       if (!permit.ok || typeof authorization?.permit !== "string") {
@@ -73,11 +80,13 @@ export async function submitCheckoutHandler(
           },
         };
       } else {
-        const payment = await deps.pay(
-          internalRequest("/api/checkout/pay", {
-            permit: authorization.permit,
-            sourceId: submission.sourceId,
-          }),
+        const payment = await observeCheckoutPhase("payment", requestId, () =>
+          deps.pay(
+            internalRequest("/api/checkout/pay", {
+              permit: authorization.permit,
+              sourceId: submission.sourceId,
+            }),
+          ),
         );
         paymentResult = { status: payment.status, body: await payment.json() };
       }

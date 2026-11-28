@@ -6,7 +6,11 @@ import { shoe } from "./checkout-browser-fixture.mjs";
 
 async function finalFixture(t, { suggestAddress = false, revalidate = false } = {}) {
   const f = await fixture(t, { owner: null });
-  const calls = { reviews: [], submissions: [] };
+  const calls = { reviews: [], submissions: [], diagnostics: [] };
+  await f.ctx.route(origin + "/api/checkout/diagnostics", async (route) => {
+    calls.diagnostics.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
   await f.ctx.addInitScript(() => {
     const create = window.Square.payments;
     window.Square.payments = (...args) => {
@@ -101,6 +105,38 @@ async function afterpay(page) {
   await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
 }
+
+test("a provider failure is visible and reaches diagnostics before financial submission", async (t) => {
+  const { open, calls, ctx } = await finalFixture(t);
+  await ctx.addInitScript(() => {
+    const create = window.Square.payments;
+    window.Square.payments = (...args) => {
+      const payments = create(...args);
+      const afterpay = payments.afterpayClearpay;
+      payments.afterpayClearpay = async (request) => ({
+        ...(await afterpay(request)),
+        tokenize: async () => {
+          throw new TypeError("Provider unavailable PRIVATE");
+        },
+      });
+      return payments;
+    };
+  });
+  const page = await open();
+  await afterpay(page);
+  await expect(
+    page.getByText("Provider unavailable PRIVATE", { exact: true }),
+  ).toBeVisible();
+  await expect
+    .poll(() =>
+      calls.diagnostics.some(
+        (row) => row.phase === "tokenize" && row.outcome === "failed",
+      ),
+    )
+    .toBe(true);
+  assert.equal(calls.submissions.length, 0);
+  assert.ok(!JSON.stringify(calls.diagnostics).includes("PRIVATE"));
+});
 
 test("verified unpaid cancellation retires recovery without consuming the cart", async (t) => {
   const { open, flow, calls } = await finalFixture(t);

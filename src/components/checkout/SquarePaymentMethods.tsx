@@ -73,6 +73,10 @@ import {
   type ShippingAddress,
 } from "@/lib/checkout/shipping-address-validation";
 import { log } from "@/lib/utils/log";
+import {
+  createCheckoutDiagnostics,
+  reportCheckoutDiagnostic,
+} from "@/Modules/Checkout/Source/Features/Operations/browser-diagnostics";
 
 let nextCardHostId = 0;
 let nextWalletHostId = 0;
@@ -403,6 +407,13 @@ function reportUnavailable(
   error: unknown,
 ): void {
   log(squarePaymentDiagnostic(method, phase, error));
+  reportCheckoutDiagnostic({
+    paymentMethod: method,
+    phase,
+    outcome: "failed",
+    latencyMs: 0,
+    error,
+  });
 }
 
 function contact(name: string, email: string, address: CheckoutPaymentAddress | null) {
@@ -673,6 +684,9 @@ export function SquarePaymentMethods({
     Partial<Record<"applePay" | "afterpay", SquarePaymentRequest>>
   >({});
   const paymentInFlight = useRef(false);
+  const paymentDiagnostics = useRef<ReturnType<typeof createCheckoutDiagnostics> | null>(
+    null,
+  );
   const providerCancellation = useRef<AbortController | null>(null);
   useEffect(() => () => providerCancellation.current?.abort(), []);
   const paymentInteraction = useRef(0);
@@ -1305,6 +1319,7 @@ export function SquarePaymentMethods({
   }
 
   async function runPayment(
+    method: PaymentMethod,
     action: () => Promise<void>,
     requireVisibleExactQuote = true,
     synchronousProvider = false,
@@ -1314,6 +1329,8 @@ export function SquarePaymentMethods({
     }
     paymentInteraction.current++;
     paymentInFlight.current = true;
+    const diagnostic = createCheckoutDiagnostics(method);
+    paymentDiagnostics.current = diagnostic;
     // Checkout owns focus until this interaction opens its own provider UI.
     setProviderActive(false);
     performance.clearMarks("checkout-payment-start");
@@ -1332,8 +1349,16 @@ export function SquarePaymentMethods({
       else await requireOwner?.();
       assertPayable(requireVisibleExactQuote);
       await action();
+      diagnostic.finish("completed");
     } catch (paymentError) {
-      if (paymentError instanceof ExistingOrderHandoff) return;
+      if (paymentError instanceof ExistingOrderHandoff) {
+        diagnostic.finish("review");
+        return;
+      }
+      diagnostic.finish(
+        paymentError instanceof CheckoutCancelled ? "canceled" : "failed",
+        paymentError,
+      );
       onPaymentPending?.(false);
       paymentInFlight.current = false;
       setCartRecovery(paymentError instanceof CheckoutCartUnavailable);
@@ -1354,6 +1379,7 @@ export function SquarePaymentMethods({
       );
       setIsPaying(false);
     } finally {
+      if (paymentDiagnostics.current === diagnostic) paymentDiagnostics.current = null;
       afterpayContext.current = null;
       setLoadingProvider(null);
       updateTurnstileToken(null);
@@ -1403,6 +1429,7 @@ export function SquarePaymentMethods({
   }
 
   async function prepareWithAddressReview(method: PaymentMethod) {
+    paymentDiagnostics.current?.phase("review");
     let currentQuote = exactQuote!;
     let currentAddress = shippingAddress;
     let currentBilling = resolvedBillingAddress!;
@@ -1485,6 +1512,7 @@ export function SquarePaymentMethods({
     payment: SquarePaymentMethod,
     details?: Record<string, unknown>,
   ) {
+    paymentDiagnostics.current?.phase("tokenize");
     const cancellation = new AbortController();
     providerCancellation.current = cancellation;
     try {
@@ -1509,9 +1537,11 @@ export function SquarePaymentMethods({
     sourceId: string,
     context: CheckoutPreparationContext,
   ) {
+    paymentDiagnostics.current?.phase("identity");
     await requireOwner?.();
     if (isGuest && !turnstileTokenRef.current)
       throw Error("Complete the security check again before paying.");
+    paymentDiagnostics.current?.phase("submission");
     const checkout = await prepareOrder(method, {
       ...context,
       sourceId,
@@ -1608,7 +1638,7 @@ export function SquarePaymentMethods({
       setError("Check the highlighted fields before continuing.");
       return;
     }
-    await runPayment(async () => {
+    await runPayment(method, async () => {
       let sourceId = checkedToken(result);
       if (!resolvedBillingAddress) {
         throw new Error("Enter your billing address to continue.");
@@ -1659,6 +1689,7 @@ export function SquarePaymentMethods({
     }
     walletQuote.current = null;
     void runPayment(
+      method,
       async () => {
         originalRetry?.assertCurrent();
         flushSync(() => setProviderActive(true));
@@ -1797,7 +1828,7 @@ export function SquarePaymentMethods({
     method: "card" | "afterpay",
     payment: SquarePaymentMethod,
   ) {
-    void runPayment(async () => {
+    void runPayment(method, async () => {
       setLoadingProvider(method === "afterpay" ? "Afterpay" : null);
       if (method === "card" && !cardholderName.trim()) {
         cardholderNameInput.current?.reportValidity();

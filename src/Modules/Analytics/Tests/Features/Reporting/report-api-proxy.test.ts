@@ -29,16 +29,19 @@ test.each(["/api/admin/analytics/payments", "/api/admin/analytics/products/expor
     const aal = jest
       .fn()
       .mockResolvedValue({ data: { currentLevel: "aal1", nextLevel: "aal2" } });
+    const signOut = jest.fn().mockResolvedValue({ error: null });
     jest.mocked(createSupabaseProxyClient).mockReturnValue({
       auth: {
         getUser: jest.fn().mockResolvedValue({ data: { user: { id: "staff" } } }),
-        signOut: async () => {},
+        signOut,
         mfa: { getAuthenticatorAssuranceLevel: aal },
       },
     } as never);
     const url = "http://localhost" + path;
     const missing = await proxy(new NextRequest(url));
-    expect(missing.status).toBe(401);
+    expect(missing.status).toBe(403);
+    expect(await missing.json()).toMatchObject({ error: "MFA required" });
+    expect(signOut).not.toHaveBeenCalled();
     expect(missing.headers.get("Cache-Control")).toBe("private, no-store");
     const req = new NextRequest(url, { headers: { cookie: "admin_session=test" } });
     const mfa = await proxy(req);

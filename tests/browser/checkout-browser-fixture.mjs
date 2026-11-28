@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before } from "node:test";
 import { build } from "esbuild";
-import { chromium, expect } from "@playwright/test";
+import { chromium, webkit, expect } from "@playwright/test";
 
 const origin = "http://127.0.0.1:43871";
 const order = "10000000-0000-4000-8000-000000000001";
@@ -101,7 +101,10 @@ before(async () => {
     ],
   });
   script = result.outputFiles[0].text;
-  browser = await chromium.launch({ args: ["--host-resolver-rules=MAP * ~NOTFOUND"] });
+  browser =
+    process.env.CHECKOUT_TEST_BROWSER === "webkit"
+      ? await webkit.launch()
+      : await chromium.launch({ args: ["--host-resolver-rules=MAP * ~NOTFOUND"] });
 });
 after(async () => browser?.close());
 async function fixture(
