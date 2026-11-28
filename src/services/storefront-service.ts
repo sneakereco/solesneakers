@@ -41,6 +41,8 @@ function isRangeError(error: unknown): boolean {
 
 export class StorefrontService {
   private productRepo: ProductRepository;
+  // Service instances are request-local; never retain stock or identity here.
+  private canonicalSearches = new Map<string, Promise<string[]>>();
 
   constructor(private readonly supabase: TypedSupabaseClient) {
     this.productRepo = new ProductRepository(supabase);
@@ -74,9 +76,13 @@ export class StorefrontService {
     return { ...result, products: result.products.map(publicProduct) };
   }
 
-  async getProductById(id: string, opts?: { includeOutOfStock?: boolean }) {
+  async getProductById(
+    id: string,
+    opts?: { includeOutOfStock?: boolean; signal?: AbortSignal },
+  ) {
     const product = await this.productRepo.getById(id, {
       includeOutOfStock: opts?.includeOutOfStock,
+      signal: opts?.signal,
     });
     return product ? publicProduct(product) : null;
   }
@@ -218,10 +224,17 @@ export class StorefrontService {
       return filters;
     }
 
-    const matchingProductIds = await this.productRepo.listCanonicalSearchProductIds(
-      filters.q,
-      filters.tenantId,
-    );
+    const key = JSON.stringify([filters.q, filters.tenantId]);
+    let pending = this.canonicalSearches.get(key);
+    if (!pending) {
+      pending = this.productRepo.listCanonicalSearchProductIds(
+        filters.q,
+        filters.tenantId,
+      );
+      this.canonicalSearches.set(key, pending);
+      void pending.catch(() => this.canonicalSearches.delete(key));
+    }
+    const matchingProductIds = await pending;
     return { ...filters, matchingProductIds };
   }
 }

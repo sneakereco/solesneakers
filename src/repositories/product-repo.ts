@@ -952,6 +952,7 @@ export class ProductRepository {
       includeUnpublished?: boolean;
       includeInactive?: boolean;
       archivedStatus?: ProductFilters["archivedStatus"];
+      signal?: AbortSignal;
     },
   ): Promise<StorefrontProduct | null> {
     let query = this.supabase
@@ -973,6 +974,7 @@ export class ProductRepository {
       query = query.eq("tenant_id", opts.tenantId);
     }
 
+    if (opts?.signal) query = query.abortSignal(opts.signal);
     const { data, error } = await query.maybeSingle();
     if (error) {
       throw error;

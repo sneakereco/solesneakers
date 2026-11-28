@@ -8,8 +8,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/metadata";
 
-import { createSupabasePublicClient } from "@/lib/supabase/public";
-import { StorefrontService } from "@/services/storefront-service";
+import { readPublicProduct } from "@/lib/storefront/read-public-product";
 import { ProductDetail } from "@/components/store/ProductDetail";
 import { SpecialtyProductPage } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/SpecialtyProductPage";
 import { getSpecialtyProductPage } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/discovery";
@@ -20,14 +19,9 @@ export const revalidate = 60;
 
 const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
   withRequestDeadline(
-    (signal) =>
+    () =>
       unstable_cache(
-        async () => {
-          const supabase = createSupabasePublicClient();
-          const product = await new StorefrontService(supabase).getProductById(productId);
-          signal.throwIfAborted();
-          return product;
-        },
+        () => readPublicProduct(productId),
         ["storefront", "public-product-v2", productId],
         { revalidate: PRODUCT_REVALIDATE_SECONDS, tags: [`product:${productId}`] },
       )(),
