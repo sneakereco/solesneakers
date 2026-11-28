@@ -38,7 +38,7 @@ describe("storefront taxonomy filters", () => {
     });
     mockListAvailableConditions.mockResolvedValue(["new"]);
     mockListCanonicalSearchProductIds.mockResolvedValue(["product-1"]);
-    mockList.mockResolvedValue({ products: [], total: 0 });
+    mockList.mockResolvedValue({ products: [], total: 0, page: 1, limit: 20 });
   });
 
   it("omits cost and its provenance from public list and detail JSON", async () => {
