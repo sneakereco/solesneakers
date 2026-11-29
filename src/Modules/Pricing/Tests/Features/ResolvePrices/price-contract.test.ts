@@ -95,6 +95,33 @@ test("RPC failure propagates and optional abort signal reaches the query", async
   ).rejects.toThrow();
   expect(abortSignal).toHaveBeenCalledWith(signal);
 });
+test.each([
+  [51, true],
+  [100, true],
+  [101, false],
+] as const)(
+  "sale names with %i Unicode code points follow the database limit",
+  (length, valid) => {
+    const name = "👟".repeat(length);
+    const draft = saleDraftSchema.safeParse({
+      name,
+      scope: { kind: "product", productId: price.productId },
+      percentage: 20,
+      startsAt: null,
+      endsAt: null,
+      excludedProductIds: [],
+    });
+    const projection = variantPriceSchema.safeParse({
+      ...price,
+      appliedSale: { ...price.appliedSale, name },
+    });
+    expect({ draft: draft.success, projection: projection.success }).toEqual({
+      draft: valid,
+      projection: valid,
+    });
+  },
+);
+
 test("sale drafts enforce ordinary scope, whole percentages, names, UTC and product exclusion rules", () => {
   const draft = {
     name: " Winter ",

@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   priceIdSchema,
   pricingRevisionSchema,
+  saleNameSchema,
   utcInstantSchema,
   variantPriceSchema,
 } from "../ResolvePrices/price-contract";
@@ -17,7 +18,7 @@ export type SaleScope = z.infer<typeof saleScopeSchema>;
 
 export const saleDraftSchema = z
   .strictObject({
-    name: z.string().trim().min(1).max(100),
+    name: z.string().trim().pipe(saleNameSchema),
     scope: saleScopeSchema,
     percentage: z.number().int().min(1).max(99),
     startsAt: utcInstantSchema.nullable(),

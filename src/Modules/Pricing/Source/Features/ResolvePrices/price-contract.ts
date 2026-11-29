@@ -10,10 +10,19 @@ export const utcInstantSchema = z.iso
   .refine((instant) => /(?:Z|\+00:00)$/.test(instant), "Expected a UTC instant");
 const cents = z.number().int().nonnegative();
 
+// PostgreSQL char_length counts Unicode code points for the stored sale name.
+export const saleNameSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (name) => Array.from(name).length <= 100,
+    "Sale name must be at most 100 characters",
+  );
+
 export const appliedSaleSchema = z.strictObject({
   id: priceIdSchema,
   revision: z.number().int().positive(),
-  name: z.string().min(1).max(100),
+  name: saleNameSchema,
   percentage: z.number().int().min(1).max(99),
 });
 export type AppliedSale = z.infer<typeof appliedSaleSchema>;
