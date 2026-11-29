@@ -285,6 +285,12 @@ function safeFields(v: Record<string, unknown>) {
     orderId: reference(v.orderId),
     attemptId: reference(v.attemptId),
     interactionId: reference(v.interactionId),
+    cacheReadId: reference(v.cacheReadId),
+    cacheReadStage: member(
+      ["before_headers", "after_headers", "complete"] as const,
+      v.cacheReadStage,
+    ),
+    abortSource: member(["deadline", "parent", "none"] as const, v.abortSource),
     addressResult: member(addressResults, v.addressResult),
     addressAction: member(addressActions, v.addressAction),
     browserContainer: member(["instagram", "unidentified"] as const, v.browserContainer),
