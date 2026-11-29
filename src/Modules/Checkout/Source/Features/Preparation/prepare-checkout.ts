@@ -15,6 +15,9 @@ import {
 } from "./reservation-contract";
 import { CheckoutCatalogUnavailable } from "@/lib/checkout/checkout-cart-resolver";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { log } from "@/lib/utils/log";
+import { checkoutBrowserContext } from "../Operations/browser-context";
+import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 
 import type { NextRequest } from "next/server";
 
@@ -396,6 +399,21 @@ export async function prepareCheckoutHandler(
       }
       failurePhase = "address_verification";
       const validation = await deps.validateShippingAddress(parsed.data.shippingAddress);
+      try {
+        log({
+          level: "info",
+          layer: "api",
+          event: "checkout_address_validation",
+          message: "checkout_address_validation",
+          route: request.url,
+          requestId: getRequestIdFromHeaders(request.headers),
+          paymentMethod: parsed.data.paymentMethod,
+          addressResult: validation.status,
+          ...checkoutBrowserContext(request.headers.get("user-agent") ?? ""),
+        });
+      } catch {
+        /* Diagnostics cannot change address or payment decisions. */
+      }
       if (validation.status !== "valid") {
         const unavailable = validation.status === "unavailable";
         stage = "verification";
