@@ -39,6 +39,9 @@ export default function PrivacyPage() {
               <li>order details, transaction history, and pickup contact information</li>
               <li>account credentials and profile information</li>
               <li>
+                Instagram handle and eligibility address when you submit a giveaway claim
+              </li>
+              <li>
                 customer-support messages and any photos or files you send us by email
               </li>
             </ul>
@@ -82,6 +85,9 @@ export default function PrivacyPage() {
             <ul className="mt-2 list-disc space-y-1 pl-6">
               <li>process, fulfill, and support orders and local pickups</li>
               <li>maintain accounts and essential session features</li>
+              <li>
+                administer giveaway claims, eligibility checks, and household limits
+              </li>
               <li>send order, payment, shipping, security, and support communications</li>
               <li>detect and prevent fraud, abuse, and unauthorized access</li>
               <li>measure and improve website performance and reliability</li>
@@ -100,7 +106,8 @@ export default function PrivacyPage() {
             </p>
             <p className="mt-2">
               Cloudflare security services may process technical signals to distinguish
-              people from automated abuse.
+              people from automated abuse. Vercel BotID also processes technical browser
+              signals to protect checkout and giveaway submissions.
             </p>
             <h3
               id="shopping-analytics"
@@ -119,11 +126,12 @@ export default function PrivacyPage() {
             <p className="mt-2">
               Activity can include public pages and products viewed, selected variants,
               cart additions, checkout starts, search result counts and matched catalog
-              items, device category, referring website, and campaign tags. We use browser
-              storage for analytics identifiers and a cookie to remember your choice. If
-              you allow analytics, we can link a shopping session to a completed purchase.
-              When you’re signed in, a coded identifier can also link your visits to your
-              account. This activity is not fully anonymous.
+              items, device category, referring website, and campaign tags. Our current
+              PostHog projects use US Cloud. We use browser storage for analytics
+              identifiers and a cookie to remember your choice. If you allow analytics, we
+              can link a shopping session to a completed purchase. When you’re signed in,
+              a coded identifier can also link your visits to your account. This activity
+              is not fully anonymous.
             </p>
             <p className="mt-2">
               Our shopping activity events do not include your name, email, address,
