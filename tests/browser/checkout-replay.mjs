@@ -78,11 +78,11 @@ const bundle = await build({
               </div>
             </div>
             <article className={changed ? "fixture-hidden" : ""}>Conditional checkout section</article>
-            <section data-checkout-replay-block id="contact">
+            <section data-checkout-replay-block id="contact" style={{width:360,height:68,backgroundColor:"#ff4a77"}}>
               <input aria-label="Email" defaultValue={c.email} />
               <input aria-label="Phone" defaultValue={c.phone} />
             </section>
-            <section data-checkout-replay-block id="delivery">
+            <section key={String(changed)} data-checkout-replay-block id="delivery" style={{width:320,height:changed?62:82,backgroundColor:"#ff4a77"}}>
               <p>{c.name}</p><input aria-label="Address" defaultValue={c.street} />
             </section>
             <aside data-checkout-replay-block id="summary">{c.street}</aside>
@@ -371,6 +371,7 @@ try {
   await page.waitForFunction(() => Boolean(window.__PosthogExtensions__?.rrweb?.record));
   const pendingPost = baseline.holdPost();
   const buttonBeforeClick = await page.locator("#interact").boundingBox();
+  const contactBeforeClick = await page.locator("#contact").boundingBox();
   await page.locator("#interact").click();
   await page.evaluate(
     (secret) =>
@@ -399,6 +400,15 @@ try {
     findSerializedElement(checkout, "button"),
     "the checkout controls are present",
   );
+  const blockedContact = findSerializedElement(checkout, "section");
+  assert.deepEqual(blockedContact.childNodes, [], "contact subtree stays blocked");
+  const addedDelivery = records
+    .filter(({ type, data }) => type === 3 && data.source === 0)
+    .flatMap(({ data }) => data.adds)
+    .map(({ node }) => node)
+    .find(({ attributes }) => attributes?.rr_height === "82px");
+  assert.ok(addedDelivery, "real rrweb mutation adds a blocked section");
+  assert.deepEqual(addedDelivery.childNodes, [], "added delivery subtree stays blocked");
   assert.ok(
     records.some(({ type, data }) => type === 4 && data.href === site + "/checkout"),
     "fixed checkout metadata",
@@ -465,6 +475,28 @@ try {
     const article = doc?.querySelector("main article");
     return article && doc.defaultView.getComputedStyle(article).display === "none";
   });
+  const replayedContact = await page.evaluate(() => {
+    const doc = document.querySelector("#replay-player iframe").contentDocument;
+    const contact = doc.querySelector("main > section");
+    const styles = doc.defaultView.getComputedStyle(contact);
+    return {
+      bounds: contact.getBoundingClientRect().toJSON(),
+      fill: styles.backgroundColor,
+      outline: styles.outlineStyle,
+      dialogDisplay: doc.defaultView.getComputedStyle(doc.querySelector("dialog"))
+        .display,
+    };
+  });
+  assert.equal(
+    replayedContact.dialogDisplay,
+    "none",
+    "closed payment dialog stays hidden",
+  );
+  for (const dimension of ["x", "y", "width", "height"])
+    assert.ok(
+      Math.abs(replayedContact.bounds[dimension] - contactBeforeClick[dimension]) <= 2,
+      dimension,
+    );
   await page.evaluate((events) => window.renderReplay(events), records);
   await page.waitForFunction(() => {
     const doc = document.querySelector("#replay-player iframe")?.contentDocument;
@@ -475,6 +507,27 @@ try {
     const doc = document.querySelector("#replay-player iframe").contentDocument;
     return doc.querySelector("main button").getBoundingClientRect().toJSON();
   });
+  const replayedDelivery = await page.evaluate(() => {
+    const doc = document.querySelector("#replay-player iframe").contentDocument;
+    const delivery = doc.querySelector("main > section:nth-of-type(2)");
+    const styles = doc.defaultView.getComputedStyle(delivery);
+    return {
+      width: delivery.getBoundingClientRect().width,
+      height: delivery.getBoundingClientRect().height,
+      fill: styles.backgroundColor,
+      outline: styles.outlineStyle,
+    };
+  });
+  assert.equal(replayedDelivery.width, 320);
+  assert.equal(replayedDelivery.height, 82);
+  assert.deepEqual(
+    [replayedContact, replayedDelivery].map(({ fill, outline }) => ({ fill, outline })),
+    [
+      { fill: "rgb(229, 231, 235)", outline: "solid" },
+      { fill: "rgb(229, 231, 235)", outline: "solid" },
+    ],
+    "full and incrementally added protected sections have visible replay paint",
+  );
   for (const dimension of ["x", "y", "width", "height"])
     assert.ok(
       Math.abs(replayedButton[dimension] - buttonBeforeClick[dimension]) <= 2,

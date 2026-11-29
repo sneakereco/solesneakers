@@ -2,6 +2,7 @@ import {
   sanitizeReplayRecord,
   filterReplaySnapshot,
 } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-record";
+import { sanitizeReplayStyle } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-layout";
 
 const origin = "https://soles-stg.vercel.app";
 const projectKey = "phc_test0123456789012345678901";
@@ -158,6 +159,18 @@ test("responsive layout records preserve bounded geometry and visibility while e
     removes: [],
     adds: [],
   });
+});
+
+test("both replay passes preserve fixed placeholder paint and discard other paint", () => {
+  const paint = "background-color:#e5e7eb;outline:1px solid #9ca3af;outline-offset:-1px";
+  const projected = sanitizeReplayStyle(
+    "width:412px;" +
+      paint +
+      ";background-color:#ff4a77;outline:2px dotted #ff4a77;outline-offset:-5px;background-image:url(/private);--secret:private",
+  );
+  expect(projected).toBe("width:412px;" + paint);
+  expect(sanitizeReplayStyle(projected)).toBe(projected);
+  expect(sanitizeReplayStyle("background-color:#ff4a77;outline:2px dotted red")).toBe("");
 });
 
 test("only replay snapshots with isolated identifiers can pass the send filter", () => {
