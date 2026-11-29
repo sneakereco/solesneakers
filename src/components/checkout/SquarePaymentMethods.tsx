@@ -19,6 +19,7 @@ import {
 } from "@/components/checkout/BillingAddressFields";
 import { CheckoutPaymentPanel } from "@/components/checkout/CheckoutPaymentPanel";
 import { CheckoutPaymentDialog } from "@/components/checkout/CheckoutPaymentDialog";
+import { InstagramCheckoutNotice } from "@/components/checkout/InstagramCheckoutNotice";
 import {
   CheckoutWalletDetails,
   checkoutEmailSchema,
@@ -70,6 +71,7 @@ import {
 } from "@/lib/square/web-payments";
 import {
   ShippingAddressValidationError,
+  shippingAddressKey,
   type ShippingAddress,
 } from "@/lib/checkout/shipping-address-validation";
 import { log } from "@/lib/utils/log";
@@ -77,6 +79,7 @@ import {
   createCheckoutDiagnostics,
   reportCheckoutDiagnostic,
 } from "@/Modules/Checkout/Source/Features/Operations/browser-diagnostics";
+import { errorDiagnostics } from "@/Modules/Checkout/Source/Features/Operations/error-diagnostics";
 
 let nextCardHostId = 0;
 let nextWalletHostId = 0;
@@ -90,6 +93,16 @@ function walletHost(parentId: string) {
 export type PaymentMethod = PaymentPermitRequest["method"];
 class CheckoutCancelled extends Error {}
 class ExistingOrderHandoff extends Error {}
+
+function methodLoadFailure(name: "Afterpay" | "Cash App Pay", error: unknown) {
+  const unsupported = errorDiagnostics(error).errorCode === "square_browser_unsupported";
+  return {
+    unsupported,
+    message: unsupported
+      ? `${name} is not supported in this browser. Choose another available payment method.`
+      : `${name} is unavailable for this checkout. You can retry or choose another method.`,
+  };
+}
 
 async function readUnavailablePayment(response: Response, request: AbortController) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -571,6 +584,8 @@ export function SquarePaymentMethods({
   const [sdkRetry, setSdkRetry] = useState(0);
   const [cardRetry, setCardRetry] = useState(0);
   const [cardLoadError, setCardLoadError] = useState(false);
+  const [browserUnsupported, setBrowserUnsupported] = useState(false);
+  const [cardUnsupported, setCardUnsupported] = useState(false);
   const cardHost = useRef<HTMLDivElement>(null);
   const [card, setCard] = useState<SquarePaymentMethod | null>(null);
   const [applePay, setApplePay] = useState<SquarePaymentMethod | null>(null);
@@ -612,6 +627,11 @@ export function SquarePaymentMethods({
       : undefined;
   const [addressReview, setAddressReview] =
     useState<ShippingAddressValidationError | null>(null);
+  // Negative evidence only; corrections still require a fresh server review.
+  const rejectedAddress = useRef<{
+    key: string;
+    error: ShippingAddressValidationError;
+  } | null>(null);
   const [totalReview, setTotalReview] = useState<number | null>(null);
   const [cashAppReapproval, setCashAppReapproval] = useState(false);
   const addressContinuation = useRef<
@@ -646,6 +666,8 @@ export function SquarePaymentMethods({
     setPayments(null);
     setCard(null);
     setCardLoadError(false);
+    setBrowserUnsupported(false);
+    setCardUnsupported(false);
     setExpressLoading(true);
   }
   const turnstileContainer = useRef<HTMLDivElement>(null);
@@ -672,7 +694,7 @@ export function SquarePaymentMethods({
   );
 
   const [methodErrors, setMethodErrors] = useState<
-    Partial<Record<"cashAppPay" | "afterpay", string>>
+    Partial<Record<"cashAppPay" | "afterpay", { message: string; unsupported: boolean }>>
   >({});
   const [methodRetries, setMethodRetries] = useState({ cashAppPay: 0, afterpay: 0 });
   const [lifecycles] = useState(() => ({
@@ -766,11 +788,17 @@ export function SquarePaymentMethods({
     let active = true;
     void loadSquareWebPayments({ applicationId, environment, locationId })
       .then((next) => {
-        if (active) setPayments(next);
+        if (active) {
+          setBrowserUnsupported(false);
+          setPayments(next);
+        }
       })
       .catch((failure) => {
         if (active) {
           reportUnavailable("card", "load", failure);
+          setBrowserUnsupported(
+            errorDiagnostics(failure).errorCode === "square_browser_unsupported",
+          );
           setCardLoadError(true);
           setExpressLoading(false);
         }
@@ -801,6 +829,9 @@ export function SquarePaymentMethods({
       if (!active) return;
       discard();
       reportUnavailable("card", phase, failure);
+      setCardUnsupported(
+        errorDiagnostics(failure).errorCode === "square_browser_unsupported",
+      );
       setCardLoadError(true);
     }
     const deadline = window.setTimeout(
@@ -957,8 +988,7 @@ export function SquarePaymentMethods({
         if (active) {
           setMethodErrors((errors) => ({
             ...errors,
-            afterpay:
-              "Afterpay is unavailable for this checkout. You can retry or choose another method.",
+            afterpay: methodLoadFailure("Afterpay", methodError),
           }));
         }
       });
@@ -1141,8 +1171,7 @@ export function SquarePaymentMethods({
         if (active) {
           setMethodErrors((errors) => ({
             ...errors,
-            cashAppPay:
-              "Cash App Pay is unavailable for this checkout. You can retry or choose another method.",
+            cashAppPay: methodLoadFailure("Cash App Pay", methodError),
           }));
         }
       });
@@ -1436,7 +1465,16 @@ export function SquarePaymentMethods({
     let shippingConfirmation: string | undefined;
     let shippingAddressOverride = false;
     for (;;) {
+      const addressContextKey = JSON.stringify([
+        method,
+        fulfillment,
+        buyerEmail.trim().toLowerCase(),
+        currentQuote.quoteFingerprint,
+        currentAddress ? shippingAddressKey(currentAddress) : null,
+      ]);
       try {
+        if (rejectedAddress.current?.key === addressContextKey)
+          throw rejectedAddress.current.error;
         const context = {
           quote: currentQuote,
           buyerEmail,
@@ -1463,6 +1501,11 @@ export function SquarePaymentMethods({
           throw failure;
         }
         requireReviewOwner();
+        if (failure.code === "SHIPPING_ADDRESS_INVALID" && !failure.suggestedAddress) {
+          rejectedAddress.current = { key: addressContextKey, error: failure };
+        }
+        const addressResult = failure.suggestedAddress ? "suggestion" : "invalid";
+        paymentDiagnostics.current?.addressReview(addressResult, "shown");
         setAddressReview(failure);
         setPaymentDialogOpen(true);
         const choice = await new Promise<{
@@ -1473,8 +1516,17 @@ export function SquarePaymentMethods({
           addressContinuation.current = resolve;
         });
         if (!choice) {
+          paymentDiagnostics.current?.addressReview(addressResult, "canceled");
           throw new CheckoutCancelled();
         }
+        paymentDiagnostics.current?.addressReview(
+          addressResult,
+          choice.override
+            ? "kept_entered"
+            : choice.confirmation
+              ? "accepted_suggestion"
+              : "corrected",
+        );
         requireReviewOwner();
         const previousTotal = currentQuote.totals.totalCents;
         const context = await resolveWalletShippingContactRef.current(
@@ -1927,7 +1979,8 @@ export function SquarePaymentMethods({
     });
   }
 
-  const disabled = !exactQuote || isPaying || (isGuest && !turnstileToken);
+  const disabled =
+    browserUnsupported || !exactQuote || isPaying || (isGuest && !turnstileToken);
   const selectedPayment = selectedMethod === "card" ? card : afterpay;
   const cashAppDisabled =
     disabled ||
@@ -1941,6 +1994,7 @@ export function SquarePaymentMethods({
     : "Pay now";
 
   function submitRegularPayment() {
+    if (browserUnsupported) return;
     if (
       paymentInFlight.current ||
       recoveryRequired ||
@@ -1970,8 +2024,15 @@ export function SquarePaymentMethods({
     }
   }
 
+  const canSwitchBrowser =
+    !isPaying &&
+    !providerActive &&
+    !recoveryRequired &&
+    !originalRetry &&
+    !paymentDialogOpen;
   return (
     <>
+      <InstagramCheckoutNotice available={canSwitchBrowser} />
       <CheckoutPaymentDialog
         open={!accessSuspended && paymentDialogOpen}
         preparing={preparing}
@@ -2024,6 +2085,7 @@ export function SquarePaymentMethods({
         onRetry={appleLoadError ? () => setAppleRetry((n) => n + 1) : undefined}
         applePayReady={Boolean(applePay)}
         disabled={
+          browserUnsupported ||
           isPaying ||
           !quoteReady ||
           (!!originalRetry && originalRetry.method !== "applePay") ||
@@ -2053,6 +2115,9 @@ export function SquarePaymentMethods({
           cardHost={cardHost}
           cardLoading={!card && !cardLoadError}
           cardLoadError={cardLoadError}
+          browserUnsupported={browserUnsupported}
+          cardUnsupported={cardUnsupported}
+          canSwitchBrowser={canSwitchBrowser}
           onRetryCard={() => {
             if (paymentInFlight.current || !cardLoadError) return;
             setCardLoadError(false);
@@ -2068,7 +2133,7 @@ export function SquarePaymentMethods({
             (!originalRetry || originalRetry.method === "cashAppPay")
           }
           methodMessage={
-            selectedMethod === "card"
+            browserUnsupported || selectedMethod === "card"
               ? null
               : fulfillment === "ship" && !shippingAddress
                 ? "Enter your shipping address to continue."
@@ -2078,7 +2143,9 @@ export function SquarePaymentMethods({
                     ? "Enter your billing address to continue."
                     : !exactQuote
                       ? "Updating your total�"
-                      : (methodErrors[selectedMethod] ??
+                      : ((methodErrors[selectedMethod]?.unsupported && !canSwitchBrowser
+                          ? "This payment method cannot load in this browser. Check your original order before trying another payment."
+                          : methodErrors[selectedMethod]?.message) ??
                         ((selectedMethod === "cashAppPay" ? !cashAppPay : !afterpay)
                           ? "Loading payment method�"
                           : isGuest && !turnstileToken
@@ -2088,7 +2155,10 @@ export function SquarePaymentMethods({
                             : null))
           }
           onRetryMethod={
-            selectedMethod !== "card" && methodErrors[selectedMethod]
+            selectedMethod !== "card" &&
+            methodErrors[selectedMethod] &&
+            !methodErrors[selectedMethod]?.unsupported &&
+            !browserUnsupported
               ? () =>
                   setMethodRetries((value) => ({
                     ...value,
@@ -2102,6 +2172,9 @@ export function SquarePaymentMethods({
           billingAddress={billingAddress}
           isPaying={isPaying}
           payDisabled={
+            browserUnsupported ||
+            (selectedMethod !== "card" &&
+              methodErrors[selectedMethod]?.unsupported === true) ||
             isPaying ||
             recoveryRequired ||
             (!!originalRetry && originalRetry.method !== selectedMethod) ||

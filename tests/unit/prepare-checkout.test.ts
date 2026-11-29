@@ -952,6 +952,32 @@ describe("prepareCheckoutHandler", () => {
 });
 
 describe("shipping deliverability gate", () => {
+  it.each(["valid", "invalid", "suggestion", "unavailable"] as const)(
+    "records only the authoritative %s classification",
+    async (status) => {
+      const sink = jest.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        const deps = dependencies();
+        const body = await (request() as Request).json();
+        deps.validateShippingAddress.mockResolvedValue({
+          status,
+          address: body.shippingAddress,
+        });
+        await prepareCheckoutHandler(request(), deps, { reviewOnly: true });
+        const rows = sink.mock.calls.map(([line]) => JSON.parse(String(line)));
+        expect(rows).toContainEqual(
+          expect.objectContaining({
+            event: "checkout_address_validation",
+            addressResult: status,
+          }),
+        );
+        expect(JSON.stringify(rows)).not.toContain("buyer@example.com");
+        expect(JSON.stringify(rows)).not.toContain("Main Street");
+      } finally {
+        sink.mockRestore();
+      }
+    },
+  );
   it("continues an accepted suggestion without another address check or quota", async () => {
     const deps = dependencies();
     const body = await (request() as Request).json();

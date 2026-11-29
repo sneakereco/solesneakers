@@ -34,6 +34,7 @@ export const errorCodes = [
   "checkout_retry_qualification_unavailable",
   "square_configuration_invalid",
   "square_merchant_configuration_invalid",
+  "square_browser_unsupported",
   "terminal_attempt_outcome",
   "invalid_verified_payment",
   "missing_recovery_attempt",
@@ -110,6 +111,9 @@ export function errorDiagnostics(error: unknown) {
     code ??
     known ??
     analyticsCode ??
+    (value.name === "BrowserNotSupportedError"
+      ? "square_browser_unsupported"
+      : undefined) ??
     (errorType === "TimeoutError"
       ? "timeout"
       : errorType === "AbortError"

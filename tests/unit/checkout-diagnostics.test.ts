@@ -5,6 +5,7 @@ import {
   reportCheckoutDiagnostic,
 } from "@/Modules/Checkout/Source/Features/Operations/browser-diagnostics";
 import { getRateLimitPolicyForRequest } from "@/proxy/rate-limit";
+import { errorDiagnostics } from "@/Modules/Checkout/Source/Features/Operations/error-diagnostics";
 
 const observation = {
   paymentMethod: "card",
@@ -44,6 +45,9 @@ it.each([
   { ...observation, sourceId: "PRIVATE" },
   { ...observation, phase: "PRIVATE" },
   { ...observation, latencyMs: Infinity },
+  { ...observation, addressResult: "PRIVATE" },
+  { ...observation, addressAction: "PRIVATE" },
+  { ...observation, browserContainer: "instagram" },
 ])("rejects unbounded client observations", async (body) => {
   expect(
     (
@@ -106,3 +110,57 @@ it("retains phase and cancellation evidence once per interaction", () => {
   ]);
   expect(new Set(rows.map((row) => row.interactionId)).size).toBe(1);
 });
+
+it("records bounded address choices and reserves a terminal event after repeated reviews", () => {
+  const fetcher = jest
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(new Response(null, { status: 204 }));
+  const tracker = createCheckoutDiagnostics("card");
+  tracker.phase("review");
+  for (let i = 0; i < 20; i++) tracker.addressReview("invalid", "shown");
+  tracker.finish("canceled");
+  const rows = fetcher.mock.calls.map(([, options]) =>
+    JSON.parse(options!.body as string),
+  );
+  expect(rows.length).toBeLessThanOrEqual(12);
+  expect(rows).toContainEqual(
+    expect.objectContaining({ addressResult: "invalid", addressAction: "shown" }),
+  );
+  expect(rows.at(-1)).toMatchObject({ outcome: "canceled" });
+});
+
+it("classifies Square's unsupported browser error without keeping its message", () => {
+  expect(
+    errorDiagnostics({ name: "BrowserNotSupportedError", message: "PRIVATE" }),
+  ).toMatchObject({ errorCode: "square_browser_unsupported" });
+});
+
+it.each([
+  ["Version/18.0 Mobile Safari/604.1 Instagram 350.0", "safari", "instagram"],
+  ["Android Chrome/130.0 Mobile Safari/537.36 Instagram 350.0", "chromium", "instagram"],
+  ["Version/18.0 Mobile Safari/604.1", "safari", "unidentified"],
+])(
+  "classifies the container from request headers without storing the user agent",
+  async (agent, browserFamily, browserContainer) => {
+    const info = jest.spyOn(console, "info").mockImplementation(() => {});
+    const response = await POST(
+      new NextRequest("https://shop.test/api/checkout/diagnostics", {
+        method: "POST",
+        body: JSON.stringify({
+          ...observation,
+          addressResult: "suggestion",
+          addressAction: "accepted_suggestion",
+        }),
+        headers: { "user-agent": agent + " PRIVATE_MARKER" },
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(JSON.parse(info.mock.calls[0][0])).toMatchObject({
+      browserFamily,
+      browserContainer,
+      addressResult: "suggestion",
+      addressAction: "accepted_suggestion",
+    });
+    expect(JSON.stringify(info.mock.calls)).not.toContain("PRIVATE_MARKER");
+  },
+);
