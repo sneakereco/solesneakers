@@ -2,25 +2,63 @@ begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
 
--- Writers and shoppers coordinate on the same row used by sale commands.
--- A statement trigger runs before catalog tuples are locked, including on raw imports.
+-- The WHEN conditions use the DML caller's privileges, before entering the
+-- definer trigger. Owners/service routines bypass RLS; authenticated staff use
+-- the same predicate as the catalog write policies.
 create function pricing_private.guard_price_statement() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  update pricing_private.pricing_state set revision=revision+1 where singleton;
+  perform singleton from pricing_private.pricing_state where singleton for update;
   if not found then raise exception 'pricing_state_missing'; end if;
   return null;
 end;
 $$;
 revoke all on function pricing_private.guard_price_statement() from public,anon,authenticated,service_role;
 create trigger guard_product_price before insert or delete or update of id,tenant_id,category
-  on public.products for each statement execute function pricing_private.guard_price_statement();
+  on public.products for each statement
+  when (not pg_catalog.row_security_active('public.products') or public.is_admin())
+  execute function pricing_private.guard_price_statement();
 create trigger guard_variant_price before insert or delete or update of id,tenant_id,product_id,sale_price_cents
-  on public.product_variants for each statement execute function pricing_private.guard_price_statement();
+  on public.product_variants for each statement
+  when (not pg_catalog.row_security_active('public.product_variants') or public.is_admin())
+  execute function pricing_private.guard_price_statement();
 create trigger guard_sale_price before insert or update or delete
   on pricing_private.sale_rules for each statement execute function pricing_private.guard_price_statement();
 create trigger guard_exclusion_price before insert or update or delete
   on pricing_private.sale_rule_exclusions for each statement execute function pricing_private.guard_price_statement();
+
+-- Only material changes publish a revision, while the pre-statement lock is
+-- still held. Stock-only checkout updates touch neither the guard nor revision.
+create function pricing_private.advance_price_revision() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update pricing_private.pricing_state set revision=revision+1 where singleton;
+  return null;
+end;
+$$;
+revoke all on function pricing_private.advance_price_revision() from public,anon,authenticated,service_role;
+create trigger product_price_membership after insert or delete on public.products
+  for each row execute function pricing_private.advance_price_revision();
+create trigger product_price_change after update of id,tenant_id,category on public.products
+  for each row when ((old.id,old.tenant_id,old.category) is distinct from (new.id,new.tenant_id,new.category))
+  execute function pricing_private.advance_price_revision();
+create trigger variant_price_membership after insert or delete on public.product_variants
+  for each row execute function pricing_private.advance_price_revision();
+create trigger variant_price_change after update of id,tenant_id,product_id,sale_price_cents on public.product_variants
+  for each row when ((old.id,old.tenant_id,old.product_id,old.sale_price_cents)
+    is distinct from (new.id,new.tenant_id,new.product_id,new.sale_price_cents))
+  execute function pricing_private.advance_price_revision();
+create trigger sale_price_membership after insert or delete on pricing_private.sale_rules
+  for each row execute function pricing_private.advance_price_revision();
+create trigger sale_price_change after update on pricing_private.sale_rules
+  for each row when ((old.id,old.owner_id,old.name,old.product_id,old.category,old.percentage,old.starts_at,old.ends_at,old.stopped_at,old.revision)
+    is distinct from (new.id,new.owner_id,new.name,new.product_id,new.category,new.percentage,new.starts_at,new.ends_at,new.stopped_at,new.revision))
+  execute function pricing_private.advance_price_revision();
+create trigger exclusion_price_membership after insert or delete on pricing_private.sale_rule_exclusions
+  for each row execute function pricing_private.advance_price_revision();
+create trigger exclusion_price_change after update on pricing_private.sale_rule_exclusions
+  for each row when (old.* is distinct from new.*)
+  execute function pricing_private.advance_price_revision();
 
 -- The specialty creator takes its campaign lock before inserting catalog rows. Acquire
 -- the exclusive guard at entry. Existing specialty edits change stock and display fields.

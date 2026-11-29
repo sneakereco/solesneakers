@@ -428,9 +428,49 @@ test("discounted checkout allocation", async (t) => {
             [accepted.orderId],
           );
           await assert.rejects(reserve(shopper, old), changed);
-          const another = await seed();
-          await sale(another);
-          assert.equal((await reserve(other, await quote(another))).reused, false);
+          const {
+            rows: [marked],
+          } = await shopper.query("select public.mark_checkout_expiry($1) result", [
+            accepted.orderId,
+          ]);
+          assert.equal(marked.result.kind, "inquire");
+          assert.equal(
+            (
+              await shopper.query("select public.finish_checkout_expiry($1) result", [
+                accepted.orderId,
+              ])
+            ).rows[0].result,
+            "released",
+          );
+          const hold = async (orderId) =>
+            (
+              await admin.query(
+                "select r.status, v.stock from inventory_reservations r join product_variants v on v.id=r.variant_id where r.order_id=$1 and v.id=$2",
+                [orderId, item.variantId],
+              )
+            ).rows[0];
+          assert.deepEqual(await hold(accepted.orderId), {
+            status: "released",
+            stock: 1,
+          });
+
+          const requoted = await quote(item);
+          assert.notEqual(requoted.idempotencyKey, old.idempotencyKey);
+          const renewed = await reserve(other, requoted);
+          assert.equal(renewed.reused, false);
+          assert.notEqual(renewed.orderId, accepted.orderId);
+          assert.deepEqual(await hold(renewed.orderId), { status: "active", stock: 0 });
+          const {
+            rows: [line],
+          } = await admin.query(
+            "select unit_price, pricing_snapshot from order_items where order_id=$1 and variant_id=$2",
+            [renewed.orderId, item.variantId],
+          );
+          assert.equal(Number(line.unit_price), 160);
+          assert.deepEqual(line.pricing_snapshot, requoted.items[0].pricing);
+          assert.equal(line.pricing_snapshot.regularUnitCents, 20000);
+          assert.equal(line.pricing_snapshot.unitPriceCents, 16000);
+          assert.equal(line.pricing_snapshot.savingsUnitCents, 4000);
         },
       );
       await t.test(
@@ -474,11 +514,138 @@ test("discounted checkout allocation", async (t) => {
           );
         },
       );
+      const catalogUser = async (role) => {
+        const { userId } = await seedOrder({});
+        if (role === "admin") {
+          await admin.query("update profiles set role='admin' where id=$1", [userId]);
+        }
+        const client = await connect("authenticated");
+        await client.query("select set_config('request.jwt.claim.sub',$1,false)", [
+          userId,
+        ]);
+        assert.equal(
+          (await client.query("select public.is_admin() staff")).rows[0].staff,
+          role === "admin",
+        );
+        return { userId, client };
+      };
+      await t.test(
+        "unmodified catalog prices preserve the staff preview and shopper requests pass a held guard",
+        async () => {
+          const item = await seed();
+          const { userId, client: staff } = await catalogUser("admin");
+          const { client: customer } = await catalogUser("customer");
+          const proposed = {
+            name: "Unchanged preview",
+            scope: { kind: "product", productId: item.productId },
+            percentage: 20,
+            startsAt: null,
+            endsAt: null,
+            excludedProductIds: [],
+          };
+          const preview = (
+            await shopper.query(
+              "select public.preview_inventory_sale($1,1,25,null,null) result",
+              [proposed],
+            )
+          ).rows[0].result;
+          const revision = async () =>
+            (
+              await admin.query(
+                "select revision::text from pricing_private.pricing_state",
+              )
+            ).rows[0].revision;
+          assert.equal(await revision(), preview.pricingRevision);
+          assert.equal(
+            (
+              await staff.query("update products set category=category where id=$1", [
+                item.productId,
+              ])
+            ).rowCount,
+            1,
+          );
+          assert.equal(
+            (
+              await staff.query(
+                "update product_variants set sale_price_cents=sale_price_cents where id=$1",
+                [item.variantId],
+              )
+            ).rowCount,
+            1,
+          );
+          assert.equal(
+            (
+              await staff.query(
+                "update product_variants set sale_price_cents=sale_price_cents where false",
+              )
+            ).rowCount,
+            0,
+          );
+          assert.equal(
+            await revision(),
+            preview.pricingRevision,
+            "unchanged staff writes must preserve the preview revision",
+          );
+
+          await admin.query("begin");
+          try {
+            await admin.query(
+              "select singleton from pricing_private.pricing_state for update",
+            );
+            for (const reader of [customer, await connect("anon")]) {
+              const {
+                rows: [permissions],
+              } = await reader.query(
+                "select has_table_privilege('public.products','update') products, has_table_privilege('public.product_variants','update') variants, row_security_active('public.products') product_rls, row_security_active('public.product_variants') variant_rls",
+              );
+              assert.deepEqual(permissions, {
+                products: true,
+                variants: true,
+                product_rls: true,
+                variant_rls: true,
+              });
+              await reader.query("set lock_timeout='500ms'");
+              assert.equal(
+                (
+                  await reader.query(
+                    "update products set category=category where id=$1",
+                    [item.productId],
+                  )
+                ).rowCount,
+                0,
+              );
+              assert.equal(
+                (
+                  await reader.query(
+                    "update product_variants set sale_price_cents=sale_price_cents where id=$1",
+                    [item.variantId],
+                  )
+                ).rowCount,
+                0,
+              );
+            }
+          } finally {
+            await admin.query("rollback");
+          }
+          assert.equal(await revision(), preview.pricingRevision);
+          const saved = (
+            await shopper.query(
+              "select public.apply_inventory_sale_mutation($1,$2,'create',null,null,$3,$4) result",
+              [userId, randomUUID(), preview.pricingRevision, proposed],
+            )
+          ).rows[0].result;
+          assert.equal(saved.name, proposed.name);
+          assert.equal(
+            await revision(),
+            (BigInt(preview.pricingRevision) + 1n).toString(),
+          );
+        },
+      );
       await t.test(
         "price writers wait before locking catalog tuples, and stock-only writes leave the revision intact",
         async () => {
           const item = await seed();
-          const writer = await connect(),
+          const { client: writer } = await catalogUser("admin"),
             pid = (await writer.query("select pg_backend_pid() pid")).rows[0].pid;
           await admin.query("begin");
           let waiting;
