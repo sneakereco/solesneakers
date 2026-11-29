@@ -40,7 +40,7 @@ test("measurement diagnostics identify the replay assertion and last completed s
       "PASS installed PostHog boundary: sanitized event dispatched; SDK failure preserved cart and checkout",
       "Installed PostHog checkout replay wire and lifecycle checks passed. private-value",
       "AssertionError [ERR_ASSERTION]: private-payload",
-      "    at file:///home/runner/work/solesneakers/solesneakers/tests/browser/checkout-replay.mjs:387:14",
+      "    at file:///home/runner/work/solesneakers/solesneakers/tests/browser/checkout-replay.mjs:387:14 {",
       "    at /other/tests/browser/checkout-replay-secret.mjs:38:1",
     ].join("\n"),
   );

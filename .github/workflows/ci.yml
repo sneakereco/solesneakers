@@ -213,12 +213,12 @@ jobs:
           exit "$status"
           CHECK
           chmod 700 "$RUNNER_TEMP/checkout-check"
-      - name: Checkout Chromium gates
-        if: needs.scope.outputs.chromium == 'true'
-        run: npm run test:checkout:browser -- --shard=${{ env.CI_CHECKOUT_SHARD }}/4
       - name: Measurement browser suites
         if: env.CI_CHECKOUT_SHARD == '2'
         run: '"$RUNNER_TEMP/checkout-check" measurement npm run test:measurement:browser'
+      - name: Checkout Chromium gates
+        if: needs.scope.outputs.chromium == 'true'
+        run: npm run test:checkout:browser -- --shard=${{ env.CI_CHECKOUT_SHARD }}/4
       - name: Analytics browser suites
         if: env.CI_CHECKOUT_SHARD == '2'
         run: npm run test:analytics:browser
