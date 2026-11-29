@@ -1,9 +1,9 @@
 # Product and category discounts
 
 Date: 2026-11-28
-Status: proposed design; the user selected reusable sale rules and the defaults below. This document awaits approval before an implementation plan or product changes.
+Status: approved by the user on 2026-11-28. The implementation plan is [product/category discounts](../plans/2026-11-28-product-category-discounts.md); execution method and plan review are still pending.
 
-Builder check: a fresh reviewer reported no important unanswered questions for planning. The coordinator calls below still require the user's document approval.
+Builder check: a fresh reviewer reported no important unanswered questions for planning. The user's document approval includes the coordinator calls below.
 
 ## Intent and scope
 
