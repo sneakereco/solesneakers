@@ -277,6 +277,12 @@ export async function runCheckoutDatabaseChecks(gate, flags = []) {
         "pricing",
         "src/Modules/Pricing/Tests/Features/ResolvePrices/pricing.postgres.test.mjs",
       ],
+      [
+        2,
+        2,
+        "sale-commands",
+        "src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs",
+      ],
       [2, 3, "reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
       [
         3,

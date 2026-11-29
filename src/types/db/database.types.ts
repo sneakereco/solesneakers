@@ -2734,6 +2734,18 @@ export type Database = {
         }
         Returns: Json
       }
+      apply_inventory_sale_mutation: {
+        Args: {
+          p_action: string
+          p_actor_id: string
+          p_draft?: Json
+          p_expected_pricing_revision?: string
+          p_expected_revision?: number
+          p_mutation_id: string
+          p_sale_id?: string
+        }
+        Returns: Json
+      }
       attach_square_checkout_order: {
         Args: {
           p_order_id: string
@@ -2855,8 +2867,22 @@ export type Database = {
       is_admin_for_tenant: { Args: { target_tenant: string }; Returns: boolean }
       is_dev: { Args: never; Returns: boolean }
       is_super_admin: { Args: never; Returns: boolean }
+      list_inventory_sales: {
+        Args: { p_limit?: number; p_page?: number; p_status?: string }
+        Returns: Json
+      }
       mark_checkout_expiry: { Args: { p_order_id: string }; Returns: Json }
       oldest_checkout_recovery_due_ms: { Args: never; Returns: number }
+      preview_inventory_sale: {
+        Args: {
+          p_draft: Json
+          p_expected_revision?: number
+          p_limit?: number
+          p_page?: number
+          p_sale_id?: string
+        }
+        Returns: Json
+      }
       process_square_dispute_event: {
         Args: {
           p_amount_cents: number
@@ -2912,6 +2938,10 @@ export type Database = {
         Returns: Json
       }
       read_checkout_health: { Args: never; Returns: Json }
+      read_inventory_sale_mutation: {
+        Args: { p_actor_id: string; p_mutation_id: string }
+        Returns: Json
+      }
       read_specialty_claim_result: {
         Args: { p_attempt_id: string; p_recovery_hash: string }
         Returns: Json

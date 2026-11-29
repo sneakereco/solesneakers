@@ -16,13 +16,24 @@ export const saleScopeSchema = z.discriminatedUnion("kind", [
 ]);
 export type SaleScope = z.infer<typeof saleScopeSchema>;
 
+const saleInstantSchema = utcInstantSchema.refine(
+  (instant) => !instant.startsWith("0000-") && !/\.\d{7}/.test(instant),
+  "Expected a calendar instant with at most six fractional digits",
+);
+
+// Compare canonical UTC wall time and pad the fraction to PostgreSQL precision.
+function comparableInstant(instant: string) {
+  const [time, fraction = ""] = instant.replace(/(?:Z|\+00:00)$/, "").split(".");
+  return (time.length === 16 ? time + ":00" : time) + fraction.padEnd(6, "0");
+}
+
 export const saleDraftSchema = z
   .strictObject({
     name: z.string().trim().pipe(saleNameSchema),
     scope: saleScopeSchema,
     percentage: z.number().int().min(1).max(99),
-    startsAt: utcInstantSchema.nullable(),
-    endsAt: utcInstantSchema.nullable(),
+    startsAt: saleInstantSchema.nullable(),
+    endsAt: saleInstantSchema.nullable(),
     excludedProductIds: z.array(priceIdSchema).transform((ids) => [...new Set(ids)]),
   })
   .refine(
@@ -33,24 +44,30 @@ export const saleDraftSchema = z
     (sale) =>
       !sale.startsAt ||
       !sale.endsAt ||
-      Date.parse(sale.endsAt) > Date.parse(sale.startsAt),
+      comparableInstant(sale.endsAt) > comparableInstant(sale.startsAt),
     "Sale must end after it starts",
   );
 export type SaleDraft = z.infer<typeof saleDraftSchema>;
 
+export const saleStatusSchema = z.enum(["scheduled", "active", "ended", "stopped"]);
+
 export const saleRecordSchema = saleDraftSchema.safeExtend({
   id: priceIdSchema,
   revision: z.number().int().positive(),
-  startsAt: utcInstantSchema,
-  createdAt: utcInstantSchema,
-  stoppedAt: utcInstantSchema.nullable(),
-  status: z.enum(["scheduled", "active", "ended", "stopped"]),
+  startsAt: saleInstantSchema,
+  createdAt: saleInstantSchema,
+  stoppedAt: saleInstantSchema.nullable(),
+  status: saleStatusSchema,
+  createdBy: priceIdSchema.optional(),
+  updatedBy: priceIdSchema.optional(),
+  updatedAt: saleInstantSchema.optional(),
 });
 export type SaleRecord = z.infer<typeof saleRecordSchema>;
 
 const count = z.number().int().nonnegative();
 export const salePreviewSchema = z.strictObject({
   pricingRevision: pricingRevisionSchema,
+  evaluatedAt: saleInstantSchema,
   membershipProductCount: count,
   purchasableProductCount: count,
   discountedVariantCount: count,

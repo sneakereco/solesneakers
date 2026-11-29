@@ -27,6 +27,10 @@ const suites = [
     "pricing",
     "src/Modules/Pricing/Tests/Features/ResolvePrices/pricing.postgres.test.mjs",
   ],
+  [
+    "sale-commands",
+    "src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs",
+  ],
   ["reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
   [
     "authority",
