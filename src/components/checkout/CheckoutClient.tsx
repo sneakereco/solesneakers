@@ -561,25 +561,39 @@ function OwnerCheckout({
     needsRecovery,
   });
 
-  const priceRefresh = useRef<typeof resolvedQuote>(null);
+  const quoteObservation = useMemo(
+    () => ({ key: quoteKey, observation: isCurrent }),
+    [quoteKey, isCurrent],
+  );
+  const activeQuoteObservation = useRef<typeof quoteObservation | null>(null);
+  useLayoutEffect(() => {
+    activeQuoteObservation.current = quoteObservation;
+    return () => {
+      activeQuoteObservation.current = null;
+    };
+  }, [quoteObservation]);
+
+  const priceRefresh = useRef<typeof quoteObservation | null>(null);
   const reconcileChangedQuote = useCallback(
-    (error: CheckoutCartPriceChanged) => {
-      if (!isCurrent() || currentBasket.current !== basketKey) return;
-      requestSequence.current += 1;
-      const observation = { key: quoteKey, observation: isCurrent };
-      setResolvedQuote(observation);
-      setQuoteState({ status: "error", message: error.message });
-      // A validation returning the same values can restart the quote effect.
-      // Allow one automatic refresh for this quote and owner observation.
+    (error: CheckoutCartPriceChanged, requestId: number) => {
       if (
-        priceRefresh.current?.key === quoteKey &&
-        priceRefresh.current.observation === isCurrent
+        activeQuoteObservation.current !== quoteObservation ||
+        requestSequence.current !== requestId ||
+        !isCurrent() ||
+        currentBasket.current !== basketKey
       )
         return;
-      priceRefresh.current = observation;
+      const shouldRefresh = priceRefresh.current !== quoteObservation;
+      requestSequence.current += 1;
+      setResolvedQuote(quoteObservation);
+      setQuoteState({ status: "error", message: error.message });
+      // A validation returning the same values can restart the quote effect.
+      // Keep the retry control visible if its new quote still disagrees.
+      if (!shouldRefresh) return;
+      priceRefresh.current = quoteObservation;
       void latestCart.current.recheckAvailability().catch(() => false);
     },
-    [basketKey, isCurrent, quoteKey],
+    [basketKey, isCurrent, quoteObservation],
   );
 
   useEffect(() => {
@@ -588,9 +602,13 @@ function OwnerCheckout({
     }
     const requestId = ++requestSequence.current;
     const controller = new AbortController();
+    const currentRequest = () =>
+      !controller.signal.aborted &&
+      requestSequence.current === requestId &&
+      activeQuoteObservation.current === quoteObservation;
     const delay = fulfillment === "ship" && shippingAddress ? 300 : 0;
     const timer = window.setTimeout(() => {
-      if (!isCurrent() || requestSequence.current !== requestId) return;
+      if (!currentRequest() || !isCurrent()) return;
       setQuoteState((current) => ({
         status: "loading",
         quote: current.quote,
@@ -605,20 +623,18 @@ function OwnerCheckout({
         controller.signal,
       )
         .then((quote) => {
-          if (!controller.signal.aborted && requestSequence.current === requestId) {
-            setResolvedQuote({ key: quoteKey, observation: isCurrent });
+          if (currentRequest()) {
+            setResolvedQuote(quoteObservation);
             setQuoteState({ status: "ready", quote });
           }
         })
         .catch((error: unknown) => {
-          if (controller.signal.aborted || requestSequence.current !== requestId) {
-            return;
-          }
+          if (!currentRequest()) return;
           if (error instanceof CheckoutCartPriceChanged) {
-            reconcileChangedQuote(error);
+            reconcileChangedQuote(error, requestId);
             return;
           }
-          setResolvedQuote({ key: quoteKey, observation: isCurrent });
+          setResolvedQuote(quoteObservation);
           setQuoteState({
             status: "error",
             message:
@@ -633,11 +649,11 @@ function OwnerCheckout({
       window.clearTimeout(timer);
       controller.abort();
     };
-    // quoteKey is the canonical trigger and prevents stale address responses.
+    // The quote observation changes with the canonical request and verified owner.
   }, [
     isReady,
     isCurrent,
-    quoteKey,
+    quoteObservation,
     checkoutItems,
     items,
     reconcileChangedQuote,
@@ -649,10 +665,7 @@ function OwnerCheckout({
 
   // A matching basket can return before the quote from its new observation does.
   const quotePending =
-    !isReady ||
-    resolvedQuote?.key !== quoteKey ||
-    resolvedQuote.observation !== isCurrent ||
-    quoteState.status === "loading";
+    !isReady || resolvedQuote !== quoteObservation || quoteState.status === "loading";
   const requireOwner = useCheckoutOwnerAccess(
     initialData.ownerId,
     quotePending && !stockBlocked && !needsRecovery,
@@ -686,7 +699,8 @@ function OwnerCheckout({
     try {
       assertQuoteMatchesObservedCart(quote, items);
     } catch (error) {
-      if (error instanceof CheckoutCartPriceChanged) reconcileChangedQuote(error);
+      if (error instanceof CheckoutCartPriceChanged)
+        reconcileChangedQuote(error, requestSequence.current);
       throw error;
     }
   }
@@ -694,6 +708,7 @@ function OwnerCheckout({
   async function requestWalletQuote(
     nextAddress: WalletShippingDestination | CheckoutPaymentAddress,
   ) {
+    const requestId = requestSequence.current;
     const quote = await requestCheckoutQuote(
       {
         items: checkoutItems,
@@ -702,7 +717,8 @@ function OwnerCheckout({
       },
       items,
     ).catch((error: unknown) => {
-      if (error instanceof CheckoutCartPriceChanged) reconcileChangedQuote(error);
+      if (error instanceof CheckoutCartPriceChanged)
+        reconcileChangedQuote(error, requestId);
       throw error;
     });
     await requireOwner();
