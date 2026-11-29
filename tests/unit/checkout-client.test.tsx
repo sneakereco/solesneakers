@@ -183,10 +183,46 @@ describe("checkout quote pricing", () => {
     },
   };
 
+  const observed = [{ ...input.items[0], priceCents: price.unitPriceCents }];
+
   afterEach(() => jest.restoreAllMocks());
   it("accepts a complete exact quote with authoritative line prices", async () => {
     jest.spyOn(global, "fetch").mockResolvedValue(Response.json(exact));
-    await expect(requestCheckoutQuote(input)).resolves.toEqual(exact);
+    await expect(requestCheckoutQuote(input, observed)).resolves.toEqual(exact);
+  });
+  it("rejects a valid exact quote whose unit differs from the observed basket", async () => {
+    jest.spyOn(global, "fetch").mockResolvedValue(Response.json(exact));
+    await expect(
+      requestCheckoutQuote(input, [
+        {
+          ...input.items[0],
+          priceCents: 15_000,
+        },
+      ]),
+    ).rejects.toThrow("Cart prices changed. Review your cart before paying.");
+  });
+  it("compares each variant even when the merchandise subtotal is unchanged", async () => {
+    const another = {
+      ...price,
+      variantId: "55555555-5555-4555-8555-555555555555",
+    };
+    const items = [
+      { ...input.items[0], quantity: 1 },
+      {
+        ...input.items[0],
+        variantId: another.variantId,
+        quantity: 1,
+      },
+    ];
+    jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(Response.json({ ...exact, prices: [price, another] }));
+    await expect(
+      requestCheckoutQuote({ ...input, items }, [
+        { ...items[0], priceCents: 15000 },
+        { ...items[1], priceCents: 17000 },
+      ]),
+    ).rejects.toThrow("Cart prices changed. Review your cart before paying.");
   });
   it("invalidates the prior quote after accepting a new price on identical variants and quantities", () => {
     const original = {
@@ -243,7 +279,7 @@ describe("checkout quote pricing", () => {
     ],
   ])("rejects an otherwise exact quote with %s", async (_label, response) => {
     jest.spyOn(global, "fetch").mockResolvedValue(Response.json(response));
-    await expect(requestCheckoutQuote(input)).rejects.toThrow(
+    await expect(requestCheckoutQuote(input, observed)).rejects.toThrow(
       "Unable to verify checkout totals.",
     );
   });

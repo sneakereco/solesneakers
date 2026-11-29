@@ -989,3 +989,85 @@ test("repricing the same items requires review and a fresh exact quote before pa
   await expect(page.getByRole("button", { name: "Pay $25.00 now" })).toBeEnabled();
   await expect(page.getByText("−$5.00", { exact: true })).toHaveCount(0);
 });
+
+test("an exact quote arriving before cart repricing requires deliberate acceptance", async (t) => {
+  const { ctx, open, calls } = await finalFixture(t);
+  const sale = {
+    ...shoe,
+    pricing: {
+      productId: shoe.productId,
+      variantId: shoe.variantId,
+      regularUnitCents: 1250,
+      unitPriceCents: 1000,
+      savingsUnitCents: 250,
+      appliedSale: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Holiday sale",
+        revision: 1,
+        percentage: 20,
+      },
+    },
+  };
+  const regular = { ...shoe, priceCents: 1250 };
+  const picked = [];
+  const quoteRequests = [];
+  const acceptedQuote = Promise.withResolvers();
+  t.after(acceptedQuote.resolve);
+  let stopped = false;
+  await ctx.route(origin + "/api/cart/validate", (route) => {
+    const catalog = stopped ? regular : sale;
+    picked.push(catalog.priceCents);
+    return route.fulfill({
+      json: {
+        items: route
+          .request()
+          .postDataJSON()
+          .items.map((line) => ({
+            ...catalog,
+            ...line,
+            maxStock: 10,
+          })),
+        removed: [],
+      },
+    });
+  });
+  await ctx.route(origin + "/api/checkout/quote", async (route) => {
+    const { items } = route.request().postDataJSON();
+    stopped = true;
+    quoteRequests.push(items);
+    if (quoteRequests.length > 1) await acceptedQuote.promise;
+    const pricing = fixtureQuotePricing(items, [regular]);
+    const subtotalCents = pricing.merchandise.subtotalCents;
+    return route.fulfill({
+      json: {
+        completeness: "exact",
+        quoteFingerprint: "b".repeat(64),
+        totals: {
+          subtotalCents,
+          shippingCents: 0,
+          taxCents: 0,
+          totalCents: subtotalCents,
+        },
+        ...pricing,
+      },
+    });
+  });
+
+  const page = await open();
+  await expect.poll(() => quoteRequests.length).toBe(1);
+  assert.equal(picked[0], sale.priceCents);
+  const accept = page.getByRole("button", { name: "Accept updated price" });
+  await expect(accept).toBeVisible();
+  assert.ok(picked.includes(regular.priceCents));
+  await expect(page.getByText(/price changed from.*10.00.*12.50/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  assert.equal(calls.reviews.length, 0);
+  assert.equal(calls.submissions.length, 0);
+
+  await accept.click();
+  await expect.poll(() => quoteRequests.length).toBe(2);
+  assert.deepEqual(quoteRequests[0], quoteRequests[1]);
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  acceptedQuote.resolve();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).toBeEnabled();
+});

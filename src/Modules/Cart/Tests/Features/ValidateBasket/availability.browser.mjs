@@ -57,7 +57,66 @@ test("the cart drawer shows selected-size savings and the net subtotal", async (
   await expect(drawer.getByText("Merchandise subtotal", { exact: true })).toBeVisible();
   await expect(drawer.getByText("−$80.00", { exact: true })).toBeVisible();
   await expect(drawer.locator("s")).toHaveText("$400.00");
+  await expect(
+    drawer.getByRole("article").getByText("Save $80.00", { exact: true }),
+  ).toBeVisible();
   await expect(drawer.getByRole("link", { name: "Checkout $320.00" })).toBeVisible();
+});
+test("the full cart shows two individual sale savings and one aggregate subtraction", async (t) => {
+  const first = { ...runner, quantity: 2, maxStock: 3, priceCents: 16000 };
+  const second = { ...other, sizeLabel: "11", priceCents: 13500 };
+  const sales = [
+    {
+      line: first,
+      regular: 20000,
+      savings: 4000,
+      percentage: 20,
+      id: "44444444-4444-4444-8444-444444444444",
+      name: "Running sale",
+    },
+    {
+      line: second,
+      regular: 15000,
+      savings: 1500,
+      percentage: 10,
+      id: "55555555-5555-4555-8555-555555555555",
+      name: "Court sale",
+    },
+  ];
+  const current = sales.map(({ line, regular, savings, percentage, id, name }) => ({
+    ...line,
+    pricing: {
+      productId: line.productId,
+      variantId: line.variantId,
+      regularUnitCents: regular,
+      unitPriceCents: line.priceCents,
+      savingsUnitCents: savings,
+      appliedSale: { id, name, revision: 1, percentage },
+    },
+  }));
+  const { page, close } = await mountCheckoutBrowser({
+    path: "/cart",
+    view: "fullCart",
+    guestItems: [first, second],
+    route: (route) => route.fulfill({ json: { items: current, removed: [] } }),
+  });
+  t.after(close);
+  const lines = page.getByRole("region", { name: "Cart items" }).getByRole("article");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.nth(0).getByText("Size: 10")).toBeVisible();
+  await expect(lines.nth(0).locator("s")).toHaveText("$400.00");
+  await expect(lines.nth(0).getByText("$320.00", { exact: true })).toBeVisible();
+  await expect(lines.nth(0).getByText("Save $80.00", { exact: true })).toBeVisible();
+  await expect(lines.nth(1).getByText("Size: 11")).toBeVisible();
+  await expect(lines.nth(1).locator("s")).toHaveText("$150.00");
+  await expect(lines.nth(1).getByText("$135.00", { exact: true })).toBeVisible();
+  await expect(lines.nth(1).getByText("Save $15.00", { exact: true })).toBeVisible();
+  const summary = page.getByRole("complementary");
+  await expect(summary.getByText("Regular subtotal", { exact: true })).toBeVisible();
+  await expect(summary.getByText("$550.00", { exact: true })).toBeVisible();
+  await expect(summary.getByText("−$95.00", { exact: true })).toBeVisible();
+  await expect(summary.getByText("Merchandise subtotal", { exact: true })).toBeVisible();
+  await expect(summary.getByText("$455.00", { exact: true })).toBeVisible();
 });
 test("legacy reply carrying retired placeholder loads the real current image on the full cart page", async (t) => {
   const { page, close } = await mountCheckoutBrowser({

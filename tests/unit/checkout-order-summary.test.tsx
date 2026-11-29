@@ -141,6 +141,7 @@ it("shows accepted quantity-extended savings once and uses the accepted selected
   expect(html).toContain(">Merchandise subtotal<");
   expect(html).toContain("$400.00");
   expect(html).toContain("−$80.00");
+  expect(html).toContain("Save $80.00");
   expect(html).toContain("$320.00");
   expect(html).toContain("$15.00");
   expect(html).toContain("$22.40");

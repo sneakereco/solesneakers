@@ -14,6 +14,7 @@ import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { ModalPortal, useOverlayTransition } from "@/components/ui/ModalPortal";
 
 import { useCart } from "./CartProvider";
+import { BasketLinePrice } from "./BasketLinePrice";
 import { CartFeedback } from "./CartFeedback";
 import { CartSkeleton } from "./CartSkeleton";
 import { ShippingEstimate } from "./ShippingEstimate";
@@ -154,26 +155,10 @@ export function CartDrawer({ isOpen, onClose, invoker }: CartDrawerProps) {
                             </p>
                           )}
                         </FeedbackLink>
-                        <p className="shrink-0 text-sm font-medium">
-                          {item.availability ? (
-                            "Unavailable"
-                          ) : (
-                            <>
-                              {!!item.pricing?.savingsUnitCents && (
-                                <>
-                                  <span className="sr-only">Regular price </span>
-                                  <s className="mr-2 text-zinc-600">
-                                    {formatPrice(
-                                      item.pricing.regularUnitCents * item.quantity,
-                                    )}
-                                  </s>
-                                  <span className="sr-only">Sale price </span>
-                                </>
-                              )}
-                              {formatPrice(item.priceCents * item.quantity)}
-                            </>
-                          )}
-                        </p>
+                        <BasketLinePrice
+                          item={item}
+                          className="shrink-0 text-sm font-medium"
+                        />
                       </div>
 
                       <p className="mt-3 text-xs text-zinc-500">

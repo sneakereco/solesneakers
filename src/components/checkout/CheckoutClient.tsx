@@ -1,7 +1,14 @@
 "use client";
 import { BasketAccessNotice, type ValidationOrder } from "@/Modules/Cart/Source/Client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/contexts/SessionContext";
 import { useCheckoutOwnerAccess } from "@/Modules/Checkout/Source/Features/Preparation/use-checkout-owner-access";
@@ -133,8 +140,35 @@ const checkoutQuoteReply = z.discriminatedUnion("completeness", [
   }),
 ]);
 
+type ObservedCheckoutLine = Pick<CartItem, "productId" | "variantId" | "priceCents">;
+
+class CheckoutCartPriceChanged extends CheckoutCartUnavailable {
+  constructor() {
+    super("Cart prices changed. Review your cart before paying.");
+  }
+}
+
+function assertQuoteMatchesObservedCart(
+  quote: CheckoutQuoteResponse,
+  observedItems: readonly ObservedCheckoutLine[],
+) {
+  if (
+    quote.prices.length !== observedItems.length ||
+    !quote.prices.every(({ productId, variantId, unitPriceCents }, index) => {
+      const observed = observedItems[index];
+      return (
+        observed.productId === productId &&
+        observed.variantId === variantId &&
+        observed.priceCents === unitPriceCents
+      );
+    })
+  )
+    throw new CheckoutCartPriceChanged();
+}
+
 export async function requestCheckoutQuote(
   input: CheckoutQuoteRequest,
+  observedItems: readonly ObservedCheckoutLine[],
   signal?: AbortSignal,
 ): Promise<CheckoutQuoteResponse> {
   return withRequestDeadline(async (requestSignal) => {
@@ -176,6 +210,7 @@ export async function requestCheckoutQuote(
         totals.subtotalCents + totals.shippingCents + (totals.taxCents ?? 0)
     )
       throw invalid();
+    assertQuoteMatchesObservedCart(parsed.data, observedItems);
     return parsed.data;
   }, signal);
 }
@@ -526,6 +561,27 @@ function OwnerCheckout({
     needsRecovery,
   });
 
+  const priceRefresh = useRef<typeof resolvedQuote>(null);
+  const reconcileChangedQuote = useCallback(
+    (error: CheckoutCartPriceChanged) => {
+      if (!isCurrent() || currentBasket.current !== basketKey) return;
+      requestSequence.current += 1;
+      const observation = { key: quoteKey, observation: isCurrent };
+      setResolvedQuote(observation);
+      setQuoteState({ status: "error", message: error.message });
+      // A validation returning the same values can restart the quote effect.
+      // Allow one automatic refresh for this quote and owner observation.
+      if (
+        priceRefresh.current?.key === quoteKey &&
+        priceRefresh.current.observation === isCurrent
+      )
+        return;
+      priceRefresh.current = observation;
+      void latestCart.current.recheckAvailability().catch(() => false);
+    },
+    [basketKey, isCurrent, quoteKey],
+  );
+
   useEffect(() => {
     if (!isReady || checkoutItems.length === 0 || stockBlocked || needsRecovery) {
       return;
@@ -534,7 +590,7 @@ function OwnerCheckout({
     const controller = new AbortController();
     const delay = fulfillment === "ship" && shippingAddress ? 300 : 0;
     const timer = window.setTimeout(() => {
-      if (!isCurrent()) return;
+      if (!isCurrent() || requestSequence.current !== requestId) return;
       setQuoteState((current) => ({
         status: "loading",
         quote: current.quote,
@@ -545,6 +601,7 @@ function OwnerCheckout({
           fulfillment,
           shippingAddress,
         },
+        items,
         controller.signal,
       )
         .then((quote) => {
@@ -555,6 +612,10 @@ function OwnerCheckout({
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted || requestSequence.current !== requestId) {
+            return;
+          }
+          if (error instanceof CheckoutCartPriceChanged) {
+            reconcileChangedQuote(error);
             return;
           }
           setResolvedQuote({ key: quoteKey, observation: isCurrent });
@@ -578,6 +639,8 @@ function OwnerCheckout({
     isCurrent,
     quoteKey,
     checkoutItems,
+    items,
+    reconcileChangedQuote,
     fulfillment,
     shippingAddress,
     stockBlocked,
@@ -619,6 +682,37 @@ function OwnerCheckout({
     setAddress((current) => ({ ...current, [field]: value }));
   }
 
+  function requireObservedQuote(quote: CheckoutQuoteResponse) {
+    try {
+      assertQuoteMatchesObservedCart(quote, items);
+    } catch (error) {
+      if (error instanceof CheckoutCartPriceChanged) reconcileChangedQuote(error);
+      throw error;
+    }
+  }
+
+  async function requestWalletQuote(
+    nextAddress: WalletShippingDestination | CheckoutPaymentAddress,
+  ) {
+    const quote = await requestCheckoutQuote(
+      {
+        items: checkoutItems,
+        fulfillment: "ship",
+        shippingAddress: nextAddress,
+      },
+      items,
+    ).catch((error: unknown) => {
+      if (error instanceof CheckoutCartPriceChanged) reconcileChangedQuote(error);
+      throw error;
+    });
+    await requireOwner();
+    if (basketKey !== currentBasket.current)
+      throw new CheckoutCartUnavailable(
+        "Your cart changed. Review your items before paying.",
+      );
+    return quote;
+  }
+
   async function quoteWalletShippingDestination(nextAddress: WalletShippingDestination) {
     await requireOwner();
     if (originalRetry) {
@@ -634,12 +728,7 @@ function OwnerCheckout({
         throw Error("Use the original shipping address for this payment.");
       return { quote: originalRetry.quote };
     }
-    const nextQuote = await requestCheckoutQuote({
-      items: checkoutItems,
-      fulfillment: "ship",
-      shippingAddress: nextAddress,
-    });
-    await requireOwner();
+    const nextQuote = await requestWalletQuote(nextAddress);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate shipping for this destination.");
     }
@@ -665,12 +754,7 @@ function OwnerCheckout({
         buyerEmail: walletEmail,
       };
     }
-    const nextQuote = await requestCheckoutQuote({
-      items: checkoutItems,
-      fulfillment: "ship",
-      shippingAddress: nextAddress,
-    });
-    await requireOwner();
+    const nextQuote = await requestWalletQuote(nextAddress);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate an exact total for this address.");
     }
@@ -695,6 +779,7 @@ function OwnerCheckout({
     assertCurrentBasket();
     const selectedQuote = context.quote ?? exactQuote;
     if (!selectedQuote) throw Error("Complete your address to calculate your total.");
+    requireObservedQuote(selectedQuote);
     const selectedAddress = context.shippingAddress ?? shippingAddress;
     const { response, data } = await postCheckoutJson(
       "/api/checkout/review",
@@ -804,6 +889,7 @@ function OwnerCheckout({
     if (!buyerEmail || !selectedQuote) {
       throw new Error("Complete your contact and delivery details before paying.");
     }
+    if (!originalRetry) requireObservedQuote(selectedQuote);
     if (fulfillment === "ship" && !selectedShippingAddress) {
       throw new Error("Enter a complete US shipping address before paying.");
     }

@@ -1,5 +1,6 @@
 import { BasketLineReview, needsBasketReview } from "@/Modules/Cart/Source/Client";
 import Image from "next/image";
+import { BasketLinePrice } from "@/components/cart/BasketLinePrice";
 import { Skeleton } from "@/components/ui/Skeleton";
 
 import type { CheckoutQuoteResponse } from "@/lib/checkout/checkout-request";
@@ -62,7 +63,7 @@ export function CheckoutOrderSummary({
       <div className="w-full max-w-[25rem]">
         <div className="space-y-5">
           {items.map((item) => {
-            const price = prices.get(item.variantId) ?? item.pricing;
+            const price = prices.get(item.variantId);
             return (
               <div key={`${item.productId}-${item.variantId}`} className="flex gap-4">
                 <div className="relative h-20 w-20 shrink-0 rounded-xl border border-zinc-200 bg-white">
@@ -86,26 +87,11 @@ export function CheckoutOrderSummary({
                     item.previousPriceCents !== undefined ||
                     item.orderScoped) && <BasketLineReview item={item} />}
                 </div>
-                <p className="text-sm font-medium">
-                  {item.availability ? (
-                    "Unavailable"
-                  ) : (
-                    <>
-                      {!!price?.savingsUnitCents && (
-                        <>
-                          <span className="sr-only">Regular price </span>
-                          <s className="mr-2 text-zinc-600">
-                            {formatPrice(price.regularUnitCents * item.quantity)}
-                          </s>
-                          <span className="sr-only">Sale price </span>
-                        </>
-                      )}
-                      {formatPrice(
-                        (price?.unitPriceCents ?? item.priceCents) * item.quantity,
-                      )}
-                    </>
-                  )}
-                </p>
+                <BasketLinePrice
+                  item={item}
+                  price={price}
+                  className="text-sm font-medium"
+                />
               </div>
             );
           })}
