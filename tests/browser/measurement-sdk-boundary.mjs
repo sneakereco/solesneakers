@@ -9,6 +9,8 @@ import {
 import { gunzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
 
 const projectKey = `phc_${"a".repeat(24)}`;
 
@@ -106,7 +108,7 @@ const bundle = await build({
           }
         };
         const cfg=configuredMeasurement();
-        const accepted={choice:"accepted",receiptId:"123e4567-e89b-42d3-a456-426614174000"};
+        const accepted={choice:"accepted",receiptId:"123e4567-e89b-42d3-a456-426614174000",consentVersion:2};
         window.actions={epoch:getVerifiedMeasurementEpoch,nativeId:()=>posthog.get_distinct_id(),nativeSession:()=>posthog.get_session_id(),context:getCheckoutTrackingContext,withdraw:revokeMeasurement,account:setMeasurementAccount,identify:identifyConsentingCustomer,capture:captureCheckoutStarted,accept:()=>initializeMeasurement(cfg,accepted)};
         if(window.fixtureMode==="provider"||window.fixtureMode==="lifecycle"){
           const root=createRoot(document.getElementById("root"));
@@ -136,7 +138,7 @@ const bundle = await build({
         initializeMeasurement(cfg,{choice:"unknown"});
         captureCheckoutStarted();
         if(posthog.__loaded || localStorage.length || sessionStorage.length) throw new Error("measurement initialized before consent");
-        initializeMeasurement(cfg,{choice:"accepted",receiptId:"123e4567-e89b-42d3-a456-426614174000"});
+        initializeMeasurement(cfg,accepted);
         test.posthogConfig = {
           token: posthog.config.token,
           apiHost: posthog.config.api_host,
@@ -235,6 +237,7 @@ const bundle = await build({
   define: {
     "process.env.NODE_ENV": '"test"',
     "process.env.NEXT_PUBLIC_POSTHOG_ENABLED": '"true"',
+    "process.env.NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED": '"false"',
     "process.env.NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT": '"staging"',
     "process.env.NEXT_PUBLIC_POSTHOG_PROJECT_KEY": JSON.stringify(projectKey),
     "process.env.NEXT_PUBLIC_POSTHOG_HOST": '"https://us.i.posthog.com"',
@@ -609,16 +612,26 @@ try {
   assert.equal(transportRequests.length, sentCount);
   const context = await browser.newContext();
   const flow = await context.newPage();
+  const privacyStyles = await postcss([
+    tailwindcss({
+      content: [
+        "./src/Modules/Analytics/Source/Features/VisitorMeasurement/ConsentBanner.tsx",
+      ],
+    }),
+  ]).process("@tailwind utilities;", { from: undefined });
   const flowWire = [];
+  let optionalRequests = 0;
   const expectedPageEvents = ["public_page_viewed", "storefront_viewed"];
   let delayPageViews = false;
   let choice = { choice: "unknown" };
-  let offline = true;
+  let offline = false;
+  let preferencesUnavailable = false;
   let preferencePosts = 0;
   await flow.context().route("**/*", async (route) => {
     const req = route.request(),
       url = new URL(req.url());
-    if (url.hostname === "us.i.posthog.com") {
+    if (url.hostname.endsWith(".posthog.com")) {
+      optionalRequests++;
       const bytes = req.postDataBuffer();
       if (bytes) {
         const method = req.method();
@@ -639,14 +652,15 @@ try {
     if (url.pathname === "/api/analytics/preferences") {
       if (req.method() === "POST") {
         preferencePosts++;
-        const next = req.postDataJSON().choice;
+        const { choice: next, consentVersion } = req.postDataJSON();
+        if (next === "accepted") assert.equal(consentVersion, 2);
         if (next === "declined" && offline)
           return route.fulfill({ status: 503, json: {} });
         choice =
           next === "accepted"
-            ? { choice: next, receiptId: anon.receiptId }
+            ? { choice: next, receiptId: anon.receiptId, consentVersion }
             : { choice: next };
-      }
+      } else if (preferencesUnavailable) return route.fulfill({ status: 503, json: {} });
       return route.fulfill({ json: choice });
     }
     return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
@@ -663,27 +677,74 @@ try {
     await flow.addScriptTag({ content: bundle.outputFiles[0].text });
   }
   await flow.goto("https://soles-stg.vercel.app/store?utm_campaign=test-campaign");
+  await flow.addStyleTag({ content: privacyStyles.css });
   await mountFlow("admin");
   await flow.waitForTimeout(120);
-  assert.equal(await flow.getByText("Shopping analytics").count(), 0);
+  assert.equal(
+    await flow.getByRole("heading", { name: /Shopping analytics/ }).count(),
+    0,
+  );
   await flow.evaluate(() => {
     window.fixtureSession = { role: null, user: null, isLoading: false };
     window.renderProvider();
   });
   await flow.getByRole("button", { name: "Allow analytics" }).waitFor();
-  assert.equal(flowWire.length, 0);
-  assert.deepEqual(
-    await flow.evaluate(() => [
-      Object.keys(localStorage),
-      Object.keys(sessionStorage),
-      document.cookie,
-    ]),
-    [[], [], ""],
-  );
+  async function assertOptionalOff(stage) {
+    await flow.evaluate(() => window.actions.capture());
+    assert.equal(await flow.evaluate(() => window.actions.context()), null, stage);
+    assert.equal(optionalRequests, 0, stage);
+    assert.deepEqual(
+      await flow.evaluate(() => [
+        Object.keys(localStorage),
+        Object.keys(sessionStorage),
+        document.cookie,
+      ]),
+      [[], [], ""],
+      stage,
+    );
+  }
+  await assertOptionalOff("ignored notice");
+  const closeChoices = flow.getByRole("button", { name: "Close privacy choices" });
+  const openChoices = flow.getByRole("button", { name: "Privacy choices", exact: true });
+  await closeChoices.focus();
+  await flow.keyboard.press("Enter");
+  await openChoices.waitFor();
+  assert.equal(preferencePosts, 0);
+  assert.equal(await openChoices.getAttribute("title"), "Privacy choices");
+  assert.ok(await openChoices.evaluate((button) => document.activeElement === button));
+  const tooltip = openChoices.getByText("Privacy choices");
+  await tooltip.waitFor({ state: "visible" });
+  await openChoices.evaluate((button) => button.blur());
+  await tooltip.waitFor({ state: "hidden" });
+  await openChoices.hover();
+  await tooltip.waitFor({ state: "visible" });
+  const hitArea = await openChoices.boundingBox();
+  assert.ok(hitArea && hitArea.width >= 44 && hitArea.height >= 44);
+  await assertOptionalOff("dismissed notice");
+  await flow.evaluate(() => window.dispatchEvent(new Event("sole:open-privacy-choices")));
+  await closeChoices.waitFor();
+  await flow.keyboard.press("Escape");
+  await openChoices.waitFor();
+  await flow.keyboard.press("Space");
+  await closeChoices.waitFor();
+  assert.ok(await closeChoices.evaluate((button) => document.activeElement === button));
+  await flow.getByRole("button", { name: "Decline analytics and recordings" }).click();
+  await openChoices.waitFor();
+  assert.equal(choice.choice, "declined");
+  assert.equal(preferencePosts, 1);
+  await assertOptionalOff("declined notice");
+
+  // A cached client can still receive a legacy accepted response during rollout.
+  choice = { choice: "accepted", receiptId: anon.receiptId, consentVersion: 1 };
+  await flow.reload();
+  await mountFlow();
+  await closeChoices.waitFor();
+  await assertOptionalOff("legacy grant");
+  assert.equal(preferencePosts, 1);
   await flow.evaluate(() => window.actions.capture());
   delayPageViews = true;
-  await flow.getByRole("button", { name: "Allow analytics" }).click();
-  await flow.getByRole("button", { name: "Privacy choices" }).waitFor();
+  await flow.getByRole("button", { name: "Allow analytics and recordings" }).click();
+  await openChoices.waitFor();
   const pageEvents = () => posthogEvents(flowWire).map(({ event }) => event);
   await waitForPostHogPost(flow, "page views after consent", () => {
     const events = pageEvents();
@@ -691,6 +752,28 @@ try {
   });
   delayPageViews = false;
   assert.deepEqual(pageEvents().sort(), expectedPageEvents);
+  await openChoices.click();
+  await closeChoices.click();
+  assert.equal(
+    await flow.evaluate(() => window.actions.context()?.receiptId),
+    anon.receiptId,
+  );
+  assert.equal(preferencePosts, 2);
+  await flow.evaluate(() => {
+    history.pushState(null, "", "/account");
+    window.renderProvider();
+  });
+  await flow.waitForFunction(() => window.actions.context() === null);
+  await openChoices.waitFor({ timeout: 1500 });
+  await openChoices.click();
+  await flow.getByRole("button", { name: "Decline analytics and recordings" }).waitFor();
+  await closeChoices.click();
+  await flow.evaluate(() => {
+    history.pushState(null, "", "/store");
+    window.renderProvider();
+  });
+  await flow.waitForFunction(() => !!window.actions.context());
+
   const peer = await flow.context().newPage();
   await peer.goto("https://soles-stg.vercel.app/store");
   await peer.evaluate(() => {
@@ -698,8 +781,23 @@ try {
   });
   await peer.addScriptTag({ content: bundle.outputFiles[0].text });
   await peer.waitForFunction(() => !!window.actions?.context());
-  await flow.getByRole("button", { name: "Privacy choices" }).click();
-  await flow.getByRole("button", { name: "Decline", exact: true }).click();
+  offline = true;
+  preferencesUnavailable = true;
+  const failedRefresh = flow.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/analytics/preferences" &&
+      response.request().method() === "GET" &&
+      response.status() === 503,
+  );
+  await flow.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await failedRefresh;
+  await flow.waitForFunction(() => window.actions.context() === null);
+  await openChoices.waitFor({ timeout: 1500 });
+  await flow.evaluate(() => window.dispatchEvent(new Event("sole:open-privacy-choices")));
+  await closeChoices.waitFor();
+  await flow.keyboard.press("Escape");
+  await openChoices.click();
+  await flow.getByRole("button", { name: "Decline analytics and recordings" }).click();
   await flow.getByRole("button", { name: "Retry saving" }).waitFor();
   assert.equal(await flow.evaluate(() => window.actions.context()), null);
   await peer.getByRole("button", { name: "Retry saving" }).waitFor();
@@ -711,10 +809,55 @@ try {
   await flow.getByRole("button", { name: "Retry saving" }).waitFor();
   assert.equal(flowWire.length, priorCount);
   offline = false;
+  preferencesUnavailable = false;
   await flow.getByRole("button", { name: "Retry saving" }).click();
   await flow.getByRole("button", { name: "Privacy choices" }).waitFor();
   assert.equal(choice.choice, "declined");
-  assert.ok(preferencePosts >= 4);
+  assert.ok(preferencePosts >= 5);
+  preferencesUnavailable = true;
+  const failedInitialRead = flow.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/analytics/preferences" &&
+      response.request().method() === "GET" &&
+      response.status() === 503,
+  );
+  await flow.reload();
+  await mountFlow();
+  await failedInitialRead;
+  await openChoices.waitFor();
+  await flow.evaluate(() => window.dispatchEvent(new Event("sole:open-privacy-choices")));
+  await flow.getByRole("button", { name: "Decline analytics and recordings" }).waitFor();
+  assert.equal(await flow.evaluate(() => window.actions.context()), null);
+
+  preferencesUnavailable = false;
+  await flow.getByRole("button", { name: "Allow analytics and recordings" }).click();
+  await flow.waitForFunction(() => !!window.actions.context());
+  await peer.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await peer.waitForFunction(() => !!window.actions.context());
+  await flow.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "sole_analytics_withdrawal_pending") {
+        throw new DOMException("Blocked fixture preference storage", "SecurityError");
+      }
+      setItem.call(this, key, value);
+    };
+  });
+  await openChoices.click();
+  await flow.getByRole("button", { name: "Decline analytics and recordings" }).click();
+  await openChoices.waitFor();
+  assert.equal(choice.choice, "declined");
+  assert.equal(
+    await peer.evaluate(() =>
+      document.cookie.includes("sole_analytics_withdrawal_pending="),
+    ),
+    false,
+    "the fallback pending cookie cleared after acknowledgement",
+  );
+  await peer.waitForFunction(() => window.actions.context() === null, null, {
+    timeout: 1500,
+  });
+  assert.equal(await peer.evaluate(() => window.actions.epoch()), null);
   for (const tested of [page, peer, flow])
     assert.equal(
       await tested.evaluate(() => window.measurementSdkBoundaryTest.rawEntryPersisted),

@@ -5,6 +5,7 @@ import { planProvisioning } from "../../scripts/provision-admin-analytics.mjs";
 for (const environment of ["staging", "production"]) {
   test(`${environment} keeps PostgreSQL export names while binding saved queries to materialized PostHog tables`, () => {
     const { manifest } = planProvisioning({
+      legacy: true,
       environment,
       at: "2026-11-27T18:00:00Z",
     });
@@ -34,6 +35,7 @@ for (const environment of ["staging", "production"]) {
 
 test("preserves the optional behavior archive source", () => {
   const { manifest } = planProvisioning({
+    legacy: true,
     environment: "staging",
     at: "2026-11-27T12:00:00Z",
     archiveCutoff: "2026-11-27T13:00:00Z",
@@ -47,6 +49,7 @@ test("preserves the optional behavior archive source", () => {
 
 test("renders UTC timestamp parsing through the HogQL function registry", () => {
   const { manifest } = planProvisioning({
+    legacy: true,
     environment: "staging",
     at: "2026-11-27T18:00:00.123456Z",
   });
@@ -76,6 +79,7 @@ test("renders UTC timestamp parsing through the HogQL function registry", () => 
 
 test("native observer matches both exact marker IDs at PostHog millisecond precision", () => {
   const { manifest } = planProvisioning({
+    legacy: true,
     environment: "staging",
     at: "2026-11-27T18:00:00Z",
   });

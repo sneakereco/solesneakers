@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { logError } from "@/lib/utils/log";
 import type { AnalyticsFact } from "./contract";
 import { DATASET_IDS } from "../Configuration/dataset";
+import { readCommerceEnvironment } from "../Configuration/server-config";
 
 type AttemptPayload = Extract<AnalyticsFact, { kind: "payment_attempt" }>["payload"];
 export type OperationalOutcome = AttemptPayload & {
@@ -51,8 +52,8 @@ export function recordOperationalOutcome(
 }
 
 export function scheduleOperationalOutcome(input: OperationalOutcome) {
-  const environment = process.env.NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT;
-  if (environment !== "staging" && environment !== "production") return;
+  const environment = readCommerceEnvironment(process.env);
+  if (!environment) return;
   void recordOperationalOutcome(input, {
     after,
     async publish(outcome) {

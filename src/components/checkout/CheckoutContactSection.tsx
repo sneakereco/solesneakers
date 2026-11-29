@@ -14,7 +14,11 @@ export function CheckoutContactSection({
   onEmailChange(value: string): void;
 }) {
   return (
-    <section className="order-2" aria-labelledby="contact-heading">
+    <section
+      data-checkout-replay-block
+      className="order-2"
+      aria-labelledby="contact-heading"
+    >
       <div className="flex items-center justify-between gap-4">
         <h2 id="contact-heading" className="text-xl font-semibold">
           Contact

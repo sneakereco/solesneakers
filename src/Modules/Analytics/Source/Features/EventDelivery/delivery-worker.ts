@@ -1,18 +1,11 @@
 import "server-only";
 import type { FactRepository } from "../CommerceFacts/repository";
-import type { OrderFact } from "../CommerceFacts/contract";
-import type { TrackingContext } from "../VisitorMeasurement/contract";
 import type {
   DeliveryFailure,
   DeliveryRepository,
   LeasedPublication,
 } from "./delivery-repository";
-import {
-  captureBatch,
-  captureTrackedPurchase,
-  type CaptureDependencies,
-  type PublishedEvent,
-} from "./posthog-capture";
+import { captureTrackedPurchase, type CaptureDependencies } from "./posthog-capture";
 
 export type DeliveryDependencies = CaptureDependencies &
   DeliveryRepository &
@@ -23,71 +16,6 @@ export type DrainResult = {
   failed: number;
   deferred: number;
 };
-class PublicationFailure extends Error {
-  constructor(readonly failure: DeliveryFailure) {
-    super(failure.reason);
-  }
-}
-function businessEvent({ id, environment, fact }: LeasedPublication): PublishedEvent {
-  const properties = {
-    schema_version: 2 as const,
-    storefront: "sole" as const,
-    environment,
-    dataset_id: fact.datasetId,
-    fact_id: fact.factId,
-    fact_revision: fact.revision,
-    effective_at: fact.effectiveAt,
-    recorded_at: fact.recordedAt,
-    currency: fact.currency,
-    buyer_key: fact.buyerKey,
-    order_id: fact.orderId,
-    fact_kind: fact.kind,
-    payload: fact.payload,
-  };
-  // The transport revalidates the same kind/payload discriminated union at the wire boundary.
-  return {
-    uuid: id,
-    event: "sole_analytics_fact_v2",
-    timestamp: fact.effectiveAt,
-    distinctId:
-      "commerce:" +
-      (fact.orderId ??
-        (fact.kind === "payment_attempt"
-          ? fact.payload.attemptId
-          : fact.factId.split(":").at(-1))),
-    properties: properties as PublishedEvent["properties"],
-  };
-}
-type TrackingDependencies = CaptureDependencies &
-  Pick<FactRepository, "getActivePurchaseContext"> & { signal?: AbortSignal };
-export async function publishTrackedPurchase(
-  fact: OrderFact,
-  context: TrackingContext,
-  deps: TrackingDependencies,
-): Promise<"published" | "not-consented"> {
-  if (!fact.orderId || fact.revision !== 1) return "not-consented";
-  const current = await deps.getActivePurchaseContext(fact.datasetId, fact.orderId);
-  if (!current || current.tracking.receiptId !== context.receiptId)
-    return "not-consented";
-  deps.signal?.throwIfAborted();
-  const { visitorId, sessionId, device, discovery, purchaseSession } = current.tracking;
-  const result = await captureTrackedPurchase(
-    {
-      visitorId,
-      sessionId,
-      device,
-      discovery,
-      purchaseSession,
-      uuid: current.publicationId,
-      timestamp: fact.effectiveAt,
-      orderId: fact.orderId,
-      datasetId: fact.datasetId,
-    },
-    deps,
-  );
-  if (result.status !== "accepted") throw new PublicationFailure(result);
-  return "published";
-}
 
 export async function deliverAnalyticsBatch(
   deps: DeliveryDependencies,
@@ -157,45 +85,43 @@ export async function deliverAnalyticsBatch(
       });
       claiming = false;
       result.claimed += jobs.length;
-      if (!jobs.length || !active()) break;
-      const sent = await captureBatch(jobs.map(businessEvent), captureDeps());
-      if (sent.status !== "accepted") {
-        await Promise.all(jobs.map((job) => settle(job, sent)));
-        break;
-      }
-      // Settle ordinary publications immediately. Keep optional lookups/sends bounded.
-      const tracked = jobs.filter(
-        (j) => j.fact.kind === "order" && j.fact.revision === 1 && j.fact.orderId,
-      );
-      const trackedIds = new Set(tracked.map((j) => j.id));
-      await Promise.all(jobs.filter((j) => !trackedIds.has(j.id)).map((j) => settle(j)));
       let sharedFailure: DeliveryFailure | undefined;
-      for (const job of tracked) {
+      for (const job of jobs) {
         if (!active()) break;
-        const fact = job.fact as OrderFact;
+        const { datasetId, orderId, effectiveAt } = job.fact;
+        if (job.fact.kind !== "order" || job.fact.revision !== 1 || !orderId) {
+          await settle(job, { status: "permanent-failure", reason: "invalid-events" });
+          continue;
+        }
         try {
-          const context = await deps.getActivePurchaseContext(
-            fact.datasetId,
-            fact.orderId!,
-          );
-          if (context && !sharedFailure && active())
-            await publishTrackedPurchase(fact, context.tracking, captureDeps());
-          // Accepted business delivery is complete when the current grant is absent.
-          await settle(job, context ? sharedFailure : undefined);
-        } catch (error) {
-          if (
-            error instanceof PublicationFailure &&
-            error.failure.status !== "permanent-failure"
-          ) {
-            // Suppress further provider sends while continuing bounded receipt lookups.
-            sharedFailure = error.failure;
+          // Read the current grant immediately before capture, including on retries.
+          const context = await deps.getActivePurchaseContext(datasetId, orderId);
+          if (!context || sharedFailure) {
+            await settle(job, context ? sharedFailure : undefined);
+            continue;
           }
-          await settle(
-            job,
-            error instanceof PublicationFailure
-              ? error.failure
-              : (sharedFailure ?? { status: "retryable", reason: "network" }),
+          if (!active()) break;
+          const { visitorId, sessionId, device, discovery, purchaseSession } =
+            context.tracking;
+          const sent = await captureTrackedPurchase(
+            {
+              uuid: context.publicationId,
+              timestamp: effectiveAt,
+              datasetId,
+              visitorId,
+              sessionId,
+              device,
+              discovery,
+              purchaseSession,
+            },
+            captureDeps(),
           );
+          const failure = sent.status === "accepted" ? undefined : sent;
+          // Preserve bounded receipt lookups, but stop sends under shared backoff.
+          if (failure && failure.status !== "permanent-failure") sharedFailure = failure;
+          await settle(job, failure);
+        } catch {
+          await settle(job, sharedFailure ?? { status: "retryable", reason: "network" });
         }
       }
       if (jobs.length < size || result.deferred || result.failed) break;

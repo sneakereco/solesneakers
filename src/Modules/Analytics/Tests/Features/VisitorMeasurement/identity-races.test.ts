@@ -33,11 +33,11 @@ it("discards identity responses after account change and after withdrawal", asyn
   const storage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: {
+    value: Object.assign(new EventTarget(), {
       localStorage: storage,
       sessionStorage: storage,
       location: new URL("https://soles-stg.vercel.app/store"),
-    },
+    }),
   });
   Object.defineProperty(globalThis, "document", {
     configurable: true,
@@ -55,7 +55,11 @@ it("discards identity responses after account change and after withdrawal", asyn
   );
   try {
     setMeasurementAccount(null, false);
-    initializeMeasurement(configuredMeasurement()!, { choice: "accepted", receiptId });
+    initializeMeasurement(configuredMeasurement()!, {
+      choice: "accepted",
+      receiptId,
+      consentVersion: 2,
+    });
     expect(getCheckoutTrackingContext()).toMatchObject({
       visitorId: visitor,
       sessionId: session,

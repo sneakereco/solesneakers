@@ -98,7 +98,7 @@ async function exercise(browser, bundle, scenario) {
         return route.fulfill({
           json:
             snapshot === "accepted"
-              ? { choice: snapshot, receiptId }
+              ? { choice: snapshot, receiptId, consentVersion: 2 }
               : { choice: snapshot },
         });
       }

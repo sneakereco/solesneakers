@@ -4,7 +4,12 @@ import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { createFactRepository } from "../CommerceFacts/repository";
 import { readServerAnalyticsConfig } from "../Configuration/server-config";
 import { DATASET_IDS, resolveActiveDataset } from "../Configuration/dataset";
-import { isUuid, type ConsentState } from "./contract";
+import {
+  CURRENT_ANALYTICS_CONSENT_VERSION,
+  isUuid,
+  type ConsentChoice,
+  type ConsentState,
+} from "./contract";
 
 import { configuredMeasurement, isApprovedMeasurementHostname } from "./host-gate";
 export function acceptsMeasurementHost(hostname: string) {
@@ -27,26 +32,38 @@ export async function readServerConsent(): Promise<ConsentState> {
   if (!isUuid(prior)) return { choice: "unknown" };
   const { repo, config } = serverContext();
   const dataset = await resolveActiveDataset(repo, config.environment);
-  return dataset && (await repo.isReceiptActive(dataset.datasetId, prior))
-    ? { choice: "accepted", receiptId: prior }
+  return dataset &&
+    (await repo.isReceiptActive(
+      dataset.datasetId,
+      prior,
+      CURRENT_ANALYTICS_CONSENT_VERSION,
+    ))
+    ? {
+        choice: "accepted",
+        receiptId: prior,
+        consentVersion: CURRENT_ANALYTICS_CONSENT_VERSION,
+      }
     : { choice: "unknown" };
 }
 export async function updateServerConsent(
-  choice: "declined" | "accepted",
-): Promise<ConsentState> {
+  input: ConsentChoice,
+): Promise<Exclude<ConsentState, { choice: "unknown" }>> {
   const prior = await preference();
-  if (choice === "declined") {
+  if (input.choice === "declined") {
     if (isUuid(prior)) {
       const { repo, config } = serverContext();
       // Withdrawal also applies after a dataset has been deactivated.
       await repo.revokeReceipt(DATASET_IDS[config.environment], prior);
     }
-    return { choice };
+    return input;
   }
   const { repo, config } = serverContext();
   const dataset = await resolveActiveDataset(repo, config.environment);
   if (!dataset) throw new Error("Dataset unavailable");
-  if (isUuid(prior) && (await repo.isReceiptActive(dataset.datasetId, prior)))
-    return { choice, receiptId: prior };
-  return { choice, receiptId: (await repo.issueReceipt(dataset.datasetId)).receiptId };
+  const receiptId = await repo.acceptCurrentReceipt(
+    dataset.datasetId,
+    input.consentVersion,
+    isUuid(prior) ? prior : null,
+  );
+  return { ...input, receiptId };
 }

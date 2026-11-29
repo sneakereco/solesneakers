@@ -14,6 +14,8 @@ const prodConnectSrc = [
   "https://static.afterpay.com/modal",
   "https://us.i.posthog.com",
   "https://eu.i.posthog.com",
+  "https://us-assets.i.posthog.com/array/",
+  "https://eu-assets.i.posthog.com/array/",
 ].join(" ");
 
 export const security = {

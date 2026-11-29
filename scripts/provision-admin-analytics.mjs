@@ -27,24 +27,34 @@ const variableDefaults = {
   inventory_enabled: "no",
   page_start: "0",
   page_end: "0",
+  projection: "session",
+  segment_mode: "purchase_session",
   start_inclusive: emptyWindow,
 };
 
 class ProvisionError extends Error {}
 class ReadUnavailable extends ProvisionError {}
 
-export function planProvisioning({ environment, at, archiveCutoff = null }) {
+export function planProvisioning({
+  environment,
+  at,
+  archiveCutoff = null,
+  legacy = false,
+}) {
   try {
     if (!utc.test(at) || (archiveCutoff !== null && !utc.test(archiveCutoff)))
       throw Error();
-    const manifest = buildManifest({
-      environment,
-      datasetId: "sole-" + environment,
-      schemaVersion: 2,
-      financialSource: "warehouse",
-      activatedAt: at,
-      behaviorArchiveCutoff: archiveCutoff,
-    });
+    const manifest = buildManifest(
+      {
+        environment,
+        datasetId: "sole-" + environment,
+        schemaVersion: 2,
+        activatedAt: at,
+        ...(legacy === true ? { financialSource: "warehouse" } : {}),
+        behaviorArchiveCutoff: archiveCutoff,
+      },
+      { legacy },
+    );
     const variables = new Map();
     for (const definition of manifest.endpoints) {
       if (definition.version !== (Object.hasOwn(legacyV1, definition.name) ? 2 : 1))
@@ -424,12 +434,13 @@ export async function provisionAnalytics({
   environment,
   at,
   archiveCutoff,
+  legacy = false,
   write = false,
   env = process.env,
   fetch: request = fetch,
   sleep = delay,
 }) {
-  const plan = planProvisioning({ environment, at, archiveCutoff });
+  const plan = planProvisioning({ environment, at, archiveCutoff, legacy });
   if (write !== true) return { mode: "dry-run", ...plan };
   try {
     return await applyProvisioning(plan, env, request, sleep);
@@ -445,6 +456,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       options: {
         environment: { type: "string" },
         at: { type: "string" },
+        legacy: { type: "boolean" },
         "archive-cutoff": { type: "string" },
         write: { type: "boolean" },
       },

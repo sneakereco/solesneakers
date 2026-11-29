@@ -50,7 +50,7 @@ export function DataCoverage({
         </span>
         {ingestionAsOf !== undefined && (
           <span>
-            Warehouse observed through{" "}
+            Commerce read as of{" "}
             {ingestionAsOf ? (
               <time dateTime={ingestionAsOf}>{formatStoreTime(ingestionAsOf)}</time>
             ) : (
@@ -60,7 +60,7 @@ export function DataCoverage({
         )}
         {behaviorThrough && (
           <span>
-            Tracked activity through{" "}
+            Recorded activity queried through{" "}
             <time dateTime={behaviorThrough}>{formatStoreTime(behaviorThrough)}</time>
           </span>
         )}

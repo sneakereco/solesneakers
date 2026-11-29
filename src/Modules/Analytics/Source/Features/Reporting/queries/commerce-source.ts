@@ -95,7 +95,7 @@ export function commerceSourceFor(attributionColumn: "discovery" | "purchase_ses
 export const commerceSourceSql = commerceSourceFor("purchase_session");
 
 export function endpoint(
-  name: CompiledQuery["endpoint"],
+  name: keyof typeof REPORT_ENDPOINT_VERSIONS,
   sql: string,
 ): SavedReportEndpoint {
   return {

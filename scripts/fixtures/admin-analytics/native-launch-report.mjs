@@ -97,7 +97,45 @@ export async function checkNativeLaunchReport(db) {
       { ...req, report: "overview" },
       { ...audience.deps, now, history: { ...evidence, native: [] } },
     );
-    assert.equal(withoutEvidence.data?.summary.sessions, null);
+    assert.equal(evidence.observation, null);
+    assert.equal(withoutEvidence.state, "unavailable");
+    assert.equal(withoutEvidence.data, null);
+
+    // The empty warehouse fixture matches this exhaustive source snapshot.
+    const warehouse = await one("select public.analytics_refresh_claim($1) v", [ds]);
+    assert.equal(warehouse.prefix, "");
+    const snapshot = await one("select public.analytics_refresh_snapshot($1,$2) v", [
+      ds,
+      warehouse.token,
+    ]);
+    assert.deepEqual(snapshot.finance, []);
+    assert.deepEqual(snapshot.links, []);
+    assert.equal(
+      await one("select public.analytics_refresh_finish($1,$2,'matched',$3) v", [
+        ds,
+        warehouse.token,
+        snapshot.observedAt,
+      ]),
+      true,
+    );
+    const warehouseEvidence = await history();
+    assert.ok(warehouseEvidence.observation);
+    const warehouseNow = new Date(warehouseEvidence.observation.observedAt);
+    const withoutNative = await getReport(
+      { ...req, report: "overview" },
+      {
+        ...audience.deps,
+        now: warehouseNow,
+        history: { ...warehouseEvidence, native: [] },
+      },
+    );
+    assert.equal(withoutNative.data?.summary.confirmedOrders, 0);
+    assert.deepEqual(withoutNative.data?.summary.netMerchandise, {
+      cents: 0,
+      complete: true,
+      missingCount: 0,
+    });
+    assert.equal(withoutNative.data?.summary.sessions, null);
     await db.query(
       `insert into analytics_reporting.verified_behavior_intervals values
        ($1,'native',statement_timestamp()-interval '3 months',statement_timestamp()-interval '2 months',statement_timestamp()),

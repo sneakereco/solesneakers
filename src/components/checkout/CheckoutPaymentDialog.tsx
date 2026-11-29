@@ -16,6 +16,7 @@ import {
 import { CheckoutAddressReview } from "@/components/checkout/CheckoutAddressReview";
 import type { ShippingAddress } from "@/lib/checkout/shipping-address-validation";
 import type { ShippingAddressValidationError } from "@/lib/checkout/shipping-address-validation";
+import { stopCheckoutReplayForPayment } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-controller";
 
 type PaymentDialogProps = {
   open: boolean;
@@ -55,6 +56,7 @@ export function CheckoutPaymentProvider({ children }: { children: ReactNode }) {
 export function CheckoutPaymentDialog(props: PaymentDialogProps) {
   const setDialog = useContext(PaymentDialogContext);
   useLayoutEffect(() => {
+    if (props.open) stopCheckoutReplayForPayment();
     setDialog?.(props);
     // Keep the host mounted during route handoffs; the next screen owns its state.
   }, [setDialog, props]);
@@ -108,6 +110,7 @@ function PaymentDialogContent({
       )}
       <dialog
         data-checkout
+        data-checkout-replay-block
         ref={dialog}
         aria-labelledby="checkout-payment-title"
         aria-describedby="checkout-payment-description"

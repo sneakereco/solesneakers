@@ -7,7 +7,7 @@ it("serializes simultaneous grants so another tab can reuse the first response c
     const cookie = receipt;
     await new Promise((resolve) => setTimeout(resolve, 5));
     receipt = cookie ?? "123e4567-e89b-42d3-a456-" + String(++issued).padStart(12, "0");
-    return Response.json({ choice: "accepted", receiptId: receipt });
+    return Response.json({ choice: "accepted", receiptId: receipt, consentVersion: 2 });
   });
   let tail = Promise.resolve<unknown>(undefined);
   const locks = {
@@ -49,10 +49,10 @@ it("refuses concurrent new grants without Web Locks and still withdraws a previo
   });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: {
+    value: Object.assign(new EventTarget(), {
       navigator: {},
       localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-    },
+    }),
   });
   try {
     const choices = await Promise.allSettled([

@@ -24,6 +24,9 @@ it("protects configuration inspection and does not claim or publish jobs", async
     environment: "staging",
     configurationSha256: "a".repeat(64),
     publicBuildSha256: "b".repeat(64),
+    replayEnabled: false,
+    runtimeReplayEnabled: false,
+    nativeRetention: null,
   });
   try {
     expect(
@@ -104,7 +107,7 @@ it.each([false, true])(
   "reports the atomic newly exhausted count through the worker and authorized cron, including mixed=%s",
   async (mixed) => {
     const config = readServerAnalyticsConfig(validEnv)!;
-    const fact = { ...base, revision: 2, kind: "order", payload: payloads.order };
+    const fact = { ...base, revision: 1, kind: "order", payload: payloads.order };
     const jobs = mixed
       ? [
           {
@@ -121,7 +124,7 @@ it.each([false, true])(
       .fn()
       .mockImplementation((name: string) =>
         Promise.resolve(
-          name === "analytics_claim_batch"
+          name === "analytics_claim_purchase_batch"
             ? { data: { exhausted: 1, jobs }, error: null }
             : { data: true, error: null },
         ),
@@ -158,7 +161,7 @@ it.each([false, true])(
         failed: 1,
         deferred: 0,
       });
-      expect(fetch).toHaveBeenCalledTimes(mixed ? 1 : 0);
+      expect(fetch).not.toHaveBeenCalled();
     } finally {
       if (previous === undefined) delete process.env.CRON_SECRET;
       else process.env.CRON_SECRET = previous;

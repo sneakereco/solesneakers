@@ -1,5 +1,9 @@
 import "server-only";
 import type { DatasetScope } from "../CommerceFacts/contract";
+import {
+  rollingNativeRetentionFloor,
+  type NativeRetentionPolicy,
+} from "../Configuration/native-retention";
 import type {
   ReportRequest,
   ReportId,
@@ -33,12 +37,18 @@ const filterKeys = [
   "sizeId",
 ] as const;
 
+export type DirectReportCoverage = {
+  behaviorConfigured: boolean;
+  nativeRetention: NativeRetentionPolicy | null;
+};
+
 export function resolveReportCoverage(
   request: ReportRequest,
   dataset: DatasetScope | null,
-  history: HistoryEvidence,
+  history: HistoryEvidence | undefined,
   now: Date,
   comparisonOnly: boolean,
+  direct?: DirectReportCoverage,
 ) {
   const coverage: CoverageIssue[] = [];
   const filters: ReportFilters = Object.fromEntries(
@@ -53,7 +63,11 @@ export function resolveReportCoverage(
     attributedOrders: null,
     unattributedOrders: null,
   };
-  const freshness = warehouseFreshness(history.observation, now);
+  // Retain the observation interpretation for legacy fixture/observer callers.
+  const freshness = warehouseFreshness(
+    direct ? null : (history?.observation ?? null),
+    now,
+  );
   const base = {
     behaviorThrough: null as string | null,
     range: request.range,
@@ -102,7 +116,7 @@ export function resolveReportCoverage(
         "This period ends before analytics activation.",
       ),
     };
-  if (!liveOnly && dataset.financialSource !== "warehouse")
+  if (!direct && !liveOnly && dataset.financialSource !== "warehouse")
     return {
       kind: "failure" as const,
       envelope: fail(
@@ -128,7 +142,7 @@ export function resolveReportCoverage(
       metric: "comparison",
       message: "Comparison coverage begins at activation.",
     });
-  if (freshness.status !== "current")
+  if (!direct && freshness.status !== "current")
     coverage.push({
       code: "unverified-ingestion",
       message:
@@ -137,10 +151,51 @@ export function resolveReportCoverage(
           : "Warehouse ingestion is unverified. Any commerce values shown reflect only records visible to the report.",
     });
   const nowMicros = micros(now.toISOString());
+  const policy = direct?.nativeRetention;
+  const behaviorFloor = direct
+    ? [
+        dataset.behaviorArchiveCutoff,
+        policy?.retainedFrom,
+        policy?.months ? rollingNativeRetentionFloor(now, policy.months) : null,
+      ].reduce<string>(
+        (floor, boundary) =>
+          boundary && micros(boundary) > micros(floor) ? boundary : floor,
+        dataset.activatedAt,
+      )
+    : dataset.activatedAt;
   const behaviorEnd = (from: string, to: string, metric: string, allowPrefix = false) => {
     const lo = micros(from) > micros(dataset.activatedAt) ? from : dataset.activatedAt;
     const hi = micros(to) < nowMicros ? to : now.toISOString();
     if (micros(hi) <= micros(lo)) return null;
+    if (direct) {
+      if (!direct.behaviorConfigured) {
+        coverage.push({
+          code: "component-unavailable",
+          metric,
+          message: "Recorded consented activity is unavailable.",
+        });
+        return null;
+      }
+      if (micros(lo) < micros(behaviorFloor)) {
+        coverage.push({
+          code: "incomplete-coverage",
+          metric,
+          message:
+            "The native activity query covers recorded history from " +
+            behaviorFloor +
+            ".",
+        });
+        if (micros(hi) <= micros(behaviorFloor)) return null;
+      }
+      coverage.push({
+        code: "incomplete-coverage",
+        metric,
+        message:
+          "Traffic reflects recorded consented activity. Purchase conversion uses recorded purchase events matched to confirmed orders.",
+      });
+      return hi;
+    }
+    if (!history) return null;
     const result = behaviorReportAvailability(dataset, { start: lo, end: hi }, history);
     if (result.available) return hi;
     const [gap] = result.gaps;
@@ -198,7 +253,17 @@ export function resolveReportCoverage(
       "comparison",
     );
   const compar = comparisonThrough !== null;
-  if (report === "customers" && !comparisonOnly) {
+  if (report === "customers" && !comparisonOnly && direct) {
+    const lo = nowMicros - 300000000n;
+    if (direct.behaviorConfigured && lo >= micros(behaviorFloor))
+      activeWindow = { start: stamp(lo), end: now.toISOString() };
+    else
+      coverage.push({
+        code: "component-unavailable",
+        metric: "activeFiveMinuteVisitors",
+        message: "The recent five-minute activity window is unavailable.",
+      });
+  } else if (report === "customers" && !comparisonOnly && history) {
     const latest = history.native.reduce((end, interval) => {
       const stop = micros(interval.end) < nowMicros ? micros(interval.end) : nowMicros;
       return micros(interval.start) < stop && stop > end ? stop : end;
@@ -237,7 +302,7 @@ export function resolveReportCoverage(
       code: "before-dataset-start",
       metric: "period",
       message:
-        "The selected period predates activation. Only the independently verified recent activity window is available.",
+        "The selected period predates activation. Only recent recorded activity is available.",
     });
   }
   if (behavioral)
@@ -299,8 +364,9 @@ export function resolveReportCoverage(
     coverage,
     fail,
     freshness,
-    warehouseObserved: freshness.status !== "unknown",
+    warehouseObserved: !!direct || freshness.status !== "unknown",
     behavior,
+    behaviorFloor,
     compar,
     comparisonThrough,
     activeWindow,

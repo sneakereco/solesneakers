@@ -123,6 +123,20 @@ try {
     (await db.query("select pg_try_advisory_lock(25111800) as locked")).rows[0].locked,
     "another fixture runner is active",
   );
+  for (const file of [
+    "check-direct-commerce.sql",
+    "check-mixed-commerce.sql",
+    "check-consent-disclosure.sql",
+    "check-purchase-claim.sql",
+  ]) {
+    await db.query(
+      readFileSync(
+        new URL("./fixtures/admin-analytics/" + file, import.meta.url),
+        "utf8",
+      ),
+    );
+    console.log("PASS " + file);
+  }
   await db.query(
     readFileSync(
       new URL("./fixtures/admin-analytics/check-cost-acls.sql", import.meta.url),

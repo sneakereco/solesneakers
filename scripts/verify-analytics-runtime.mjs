@@ -62,6 +62,7 @@ import {
   analyticsConfigurationFingerprint,
   analyticsPublicBuildFingerprint,
 } from "../src/Modules/Analytics/Source/Features/Configuration/deployment-identity.ts";
+import { readNativeRetentionPolicy } from "../src/Modules/Analytics/Source/Features/Configuration/native-retention.ts";
 
 export async function verifyAnalyticsRuntime(environment, env, transport = fetch) {
   const project = {
@@ -100,6 +101,8 @@ export async function verifyAnalyticsRuntime(environment, env, transport = fetch
   const enabled =
     env.NEXT_PUBLIC_POSTHOG_ENABLED === "true" &&
     !(environment === "production" && incomplete);
+  const replayEnabled = enabled && env.NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED === "true";
+  const nativeRetention = enabled ? readNativeRetentionPolicy(env) : null;
   const publicConfig = enabled
     ? {
         environment: env.NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT,
@@ -110,6 +113,10 @@ export async function verifyAnalyticsRuntime(environment, env, transport = fetch
   if (
     data.enabled !== enabled ||
     data.environment !== (enabled ? environment : null) ||
+    (data.replayEnabled === undefined ? false : data.replayEnabled) !== replayEnabled ||
+    (data.runtimeReplayEnabled === undefined ? false : data.runtimeReplayEnabled) !==
+      replayEnabled ||
+    JSON.stringify(data.nativeRetention ?? null) !== JSON.stringify(nativeRetention) ||
     (enabled && data.configurationSha256 !== analyticsConfigurationFingerprint(env)) ||
     data.publicBuildSha256 !== analyticsPublicBuildFingerprint(publicConfig)
   )
@@ -117,6 +124,7 @@ export async function verifyAnalyticsRuntime(environment, env, transport = fetch
   return {
     environment,
     enabled,
+    replayEnabled,
     runtimeVerified: true,
     compiledPublicSettingsVerified: true,
   };

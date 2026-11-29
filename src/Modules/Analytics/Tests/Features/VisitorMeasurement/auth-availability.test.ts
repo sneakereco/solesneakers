@@ -33,6 +33,7 @@ jest.mock(
     readServerConsent: () =>
       Promise.resolve({
         choice: "accepted",
+        consentVersion: 2,
         receiptId: "123e4567-e89b-42d3-a456-426614174000",
       }),
   }),

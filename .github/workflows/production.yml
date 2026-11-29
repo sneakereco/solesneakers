@@ -122,21 +122,39 @@ jobs:
         run: |
           # The production environment's Doppler token injects values on this runner, while Vercel
           # builds remotely. An incomplete measurement config must release with it off.
+          commerce_env=(
+            --env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=production"
+            --build-env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=production"
+          )
           measurement_build_env=(--build-env "NEXT_PUBLIC_POSTHOG_ENABLED=false")
+          replay_enabled=false
           if [ -n "${NEXT_PUBLIC_POSTHOG_ENABLED:-}" ] &&
-             [ -n "${NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT:-}" ] &&
+             [ "${NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT:-}" = "production" ] &&
              [ -n "${NEXT_PUBLIC_POSTHOG_PROJECT_KEY:-}" ] &&
              [ -n "${NEXT_PUBLIC_POSTHOG_HOST:-}" ]; then
             measurement_build_env=(
               --build-env "NEXT_PUBLIC_POSTHOG_ENABLED=$NEXT_PUBLIC_POSTHOG_ENABLED"
-              --build-env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=$NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT"
               --build-env "NEXT_PUBLIC_POSTHOG_PROJECT_KEY=$NEXT_PUBLIC_POSTHOG_PROJECT_KEY"
               --build-env "NEXT_PUBLIC_POSTHOG_HOST=$NEXT_PUBLIC_POSTHOG_HOST"
             )
+            if [ "$NEXT_PUBLIC_POSTHOG_ENABLED" = "true" ] &&
+               [ "${NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED:-}" = "true" ]; then
+              replay_enabled=true
+            fi
+            if [ "$NEXT_PUBLIC_POSTHOG_ENABLED" = "true" ] &&
+               [ -n "${POSTHOG_NATIVE_RETENTION_MONTHS:-}" ]; then
+              commerce_env+=(
+                --env "POSTHOG_NATIVE_RETENTION_MONTHS=$POSTHOG_NATIVE_RETENTION_MONTHS"
+                --env "POSTHOG_NATIVE_RETAINED_FROM=$POSTHOG_NATIVE_RETAINED_FROM"
+              )
+            fi
           else
             echo "::notice::Production measurement config incomplete; deploying with measurement disabled"
           fi
-          deployment_url="$(npx --yes vercel@59.16.0 deploy --prod --yes --token="$VERCEL_TOKEN" "${measurement_build_env[@]}")"
+          deployment_url="$(npx --yes vercel@59.16.0 deploy --prod --yes --token="$VERCEL_TOKEN" \
+            "${commerce_env[@]}" "${measurement_build_env[@]}" \
+            --env "NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED=$replay_enabled" \
+            --build-env "NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED=$replay_enabled")"
           echo "deployment_url=$deployment_url" >> "$GITHUB_OUTPUT"
 
   verify:

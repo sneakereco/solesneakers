@@ -11,6 +11,7 @@ import { usePathname } from "next/navigation";
 import { useSession } from "@/contexts/SessionContext";
 import { SESSION_REVALIDATING } from "@/lib/auth/session-events";
 import { isAdminRole } from "@/config/constants/roles";
+import { useHydrated } from "@/components/ui/useHydrated";
 import { configuredMeasurement, isApprovedMeasurementHostname } from "./host-gate";
 import { getAnalyticsConsent, setAnalyticsConsent } from "./consent";
 import {
@@ -22,8 +23,8 @@ import {
   setMeasurementAccount,
   suspendMeasurementAccount,
 } from "./client";
-import { safePathname, type ConsentState } from "./contract";
-import { withdrawalKey } from "./preference-marker";
+import { safePathname, type ConsentReadState } from "./contract";
+import { listenForFallbackWithdrawal, withdrawalKey } from "./preference-marker";
 import { ConsentBanner } from "./ConsentBanner";
 import { CheckoutMeasurement, ViewGrant } from "./view-grant";
 
@@ -40,14 +41,19 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
   } = useSession();
   const userId = user?.id ?? null;
   const pathname = usePathname();
-  const allowed = Boolean(
+  const hydrated = useHydrated();
+  const measurementPath = safePathname(pathname);
+  const preferencePath =
+    measurementPath || pathname === "/account" || pathname?.startsWith("/account/");
+  const canSetPreferences = Boolean(
     config &&
-      typeof window !== "undefined" &&
+      hydrated &&
       isApprovedMeasurementHostname(window.location.hostname, config.environment) &&
-      safePathname(pathname) &&
+      preferencePath &&
       !(role && isAdminRole(role)),
   );
-  const [state, setState] = useState<ConsentState | null>(null);
+  const allowed = canSetPreferences && Boolean(measurementPath);
+  const [state, setState] = useState<ConsentReadState>({ choice: "loading" });
   const [verified, setVerified] = useState<{
     receiptId: string;
     accountId: string | null;
@@ -56,7 +62,7 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
   const grant =
     allowed &&
     !isLoading &&
-    state?.choice === "accepted" &&
+    state.choice === "accepted" &&
     verified?.receiptId === state.receiptId &&
     sessionAvailable &&
     verified.revision === sessionRevision &&
@@ -64,7 +70,7 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
       ? verified.receiptId
       : null;
   const checkoutPhase =
-    !allowed || (state && state.choice !== "accepted")
+    !allowed || (state.choice !== "accepted" && state.choice !== "loading")
       ? "off"
       : grant
         ? "ready"
@@ -82,7 +88,7 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
     return () =>
       window.removeEventListener(SESSION_REVALIDATING, suspendMeasurementAccount);
   }, [allowed, isLoading, sessionAvailable, userId]);
-  const accepted = state?.choice === "accepted";
+  const accepted = state.choice === "accepted";
   useEffect(() => {
     if (!accepted || !allowed || !refreshSession) return;
     let refreshing = false;
@@ -106,13 +112,13 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
     };
   }, [accepted, allowed, refreshSession]);
   const refresh = useCallback(() => {
-    if (!allowed || saving.current) return;
+    if (!canSetPreferences || saving.current) return;
     const current = invalidateRequests();
     void getAnalyticsConsent().then(
       (next) => {
         if (current === sequence.current)
           setState((prior) =>
-            prior?.choice === "accepted" &&
+            prior.choice === "accepted" &&
             next.choice === "accepted" &&
             prior.receiptId === next.receiptId
               ? prior
@@ -121,21 +127,26 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
       },
       () => {
         if (current === sequence.current) {
-          setState(null);
+          setState({ choice: "unavailable" });
           setVerified(null);
           suspendMeasurementAccount();
         }
       },
     );
-  }, [allowed, invalidateRequests]);
+  }, [canSetPreferences, invalidateRequests]);
   useEffect(() => {
-    if (allowed) refresh();
+    if (canSetPreferences) refresh();
+    function withdrawFromPeer(pending: boolean) {
+      invalidateRequests();
+      revokeMeasurement();
+      setVerified(null);
+      setState(pending ? { choice: "declined", pending: true } : { choice: "declined" });
+    }
+    const stopFallbackListener = listenForFallbackWithdrawal(withdrawFromPeer);
     const stored = (e: StorageEvent) => {
       if (e.key === withdrawalKey) {
         if (e.newValue === "1") {
-          revokeMeasurement();
-          setVerified(null);
-          setState({ choice: "declined", pending: true });
+          withdrawFromPeer(true);
           return;
         }
         refresh();
@@ -146,19 +157,25 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
     window.addEventListener("storage", stored);
     return () => {
       invalidateRequests();
+      stopFallbackListener?.();
       window.removeEventListener("online", refresh);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("storage", stored);
     };
-  }, [allowed, refresh, invalidateRequests]);
+  }, [canSetPreferences, refresh, invalidateRequests]);
   useEffect(() => {
-    if (state?.choice !== "declined" || !state.pending) return;
+    if (state.choice !== "declined" || !state.pending) return;
     const timer = window.setTimeout(refresh, 30000);
     return () => window.clearTimeout(timer);
   }, [state, refresh]);
   useEffect(() => {
     let current = true;
-    if (!allowed || !state || !config) {
+    if (
+      !allowed ||
+      !config ||
+      state.choice === "loading" ||
+      state.choice === "unavailable"
+    ) {
       lastPage.current = "";
       return;
     }
@@ -211,7 +228,7 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
     }
   }, [allowed, isLoading, grant, pathname]);
   async function choose(choice: "accepted" | "declined") {
-    if (saving.current) return;
+    if (saving.current) return false;
     saving.current = true;
     setBusy(true);
     setError(false);
@@ -222,9 +239,12 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
     }
     try {
       const next = await setAnalyticsConsent(choice);
-      if (current === sequence.current) setState(next);
+      if (current !== sequence.current) return false;
+      setState(next);
+      return next.choice === choice && (next.choice !== "declined" || !next.pending);
     } catch {
       if (current === sequence.current) setError(true);
+      return false;
     } finally {
       saving.current = false;
       setBusy(false);
@@ -235,7 +255,7 @@ export function MeasurementProvider({ children }: { children: ReactNode }) {
       <CheckoutMeasurement.Provider value={checkoutPhase}>
         {children}
       </CheckoutMeasurement.Provider>
-      {allowed && !isLoading && state && (
+      {canSetPreferences && !isLoading && (
         <ConsentBanner state={state} busy={busy} error={error} onChoice={choose} />
       )}
     </ViewGrant.Provider>

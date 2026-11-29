@@ -9,6 +9,7 @@ import {
 } from "../../scripts/provision-admin-analytics.mjs";
 
 const args = { environment: "staging", at: "2026-12-01T12:00:00Z" };
+const legacyArgs = { ...args, legacy: true };
 const projectKey = "phc_fixturecapturekey0123456789";
 const runtimeKey = "phs_fixtureruntimekey0123456789";
 const operatorKey = "phx_fixtureoperatorkey0123456789";
@@ -29,6 +30,15 @@ const revisedNames = [
   "sole_analytics_visitor_series",
 ];
 const activeName = "sole_analytics_active";
+const behaviorNames = [
+  "sole_behavior_acquisition",
+  "sole_behavior_acquisition_series",
+  "sole_behavior_active",
+  "sole_behavior_product_activity",
+  "sole_behavior_purchase_evidence",
+  "sole_behavior_sessions",
+  "sole_behavior_visitor_series",
+];
 const activeV1 = readFileSync(
   new URL("./fixtures/analytics-active-v1.sql", import.meta.url),
   "utf8",
@@ -149,7 +159,10 @@ function provider() {
         });
       return Response.json({ results: url.search ? rows.slice(3) : rows, next: null });
     }
-    assert.match(url.pathname, /^\/api\/projects\/501\/endpoints\/sole_analytics_\w+\/$/);
+    assert.match(
+      url.pathname,
+      /^\/api\/projects\/501\/endpoints\/sole_(?:analytics|behavior)_\w+\/$/,
+    );
     const name = url.pathname.split("/").at(-2);
     const endpoint = endpoints.get(name);
     if (!endpoint) return no(404);
@@ -205,6 +218,10 @@ function write(p, settings = env, scope = {}) {
   });
 }
 
+function writeLegacy(p, settings = env, scope = {}) {
+  return write(p, settings, { ...scope, legacy: true });
+}
+
 function installLegacyActive(p) {
   const final = p.endpoints.get(activeName);
   const legacy = {
@@ -217,17 +234,20 @@ function installLegacyActive(p) {
   return legacy;
 }
 
-test("preview matches the canonical definitions without reading credentials or fetching", async () => {
-  const manifest = buildManifest({
-    environment: args.environment,
-    datasetId: "sole-staging",
-    activatedAt: args.at,
-    schemaVersion: 2,
-    financialSource: "warehouse",
-    behaviorArchiveCutoff: null,
-  });
+test("legacy preview matches the canonical definitions without reading credentials or fetching", async () => {
+  const manifest = buildManifest(
+    {
+      environment: args.environment,
+      datasetId: "sole-staging",
+      activatedAt: args.at,
+      schemaVersion: 2,
+      financialSource: "warehouse",
+      behaviorArchiveCutoff: null,
+    },
+    { legacy: true },
+  );
   const preview = await provisionAnalytics({
-    ...args,
+    ...legacyArgs,
     env: new Proxy({}, { get: () => assert.fail("dry run read credentials") }),
     fetch: () => assert.fail("dry run accessed network"),
   });
@@ -261,27 +281,119 @@ test("preview matches the canonical definitions without reading credentials or f
     variables.get("end_exclusive").default_value,
   );
   assert.match(variables.get("start_inclusive").default_value, /T00:00:00Z$/);
-  assert.deepEqual(planProvisioning(args).manifest, manifest);
+  assert.deepEqual(planProvisioning(legacyArgs).manifest, manifest);
 });
 
-test("actual CLI dry run needs no credentials and rejects invalid calendar instants", () => {
-  const run = (at) =>
+test("CLI previews default to behavior and reserve archive options for legacy definitions", () => {
+  const run = (script, at, ...flags) =>
     spawnSync(
       process.execPath,
-      ["scripts/provision-admin-analytics.mjs", "--environment", "staging", "--at", at],
-      { env: {}, encoding: "utf8", timeout: 15000 },
+      [script, "--environment", "staging", "--at", at, ...flags],
+      { env: {}, encoding: "utf8", timeout: 30000 },
     );
-  const valid = run(args.at);
-  assert.equal(valid.status, 0, valid.stderr);
-  assert.equal(JSON.parse(valid.stdout).manifest.endpoints.length, 22);
-  assert.equal(run("2026-02-30T00:00:00Z").status, 1);
+  for (const script of [
+    "scripts/provision-admin-analytics.mjs",
+    "scripts/admin-analytics-manifest.mjs",
+  ]) {
+    const valid = run(script, args.at);
+    assert.equal(valid.status, 0, valid.stderr);
+    const preview = JSON.parse(valid.stdout);
+    assert.deepEqual(
+      (preview.manifest ?? preview).endpoints.map(({ name }) => name).sort(),
+      behaviorNames,
+    );
+    const legacy = run(
+      script,
+      args.at,
+      "--legacy",
+      "--archive-cutoff",
+      "2026-12-01T00:00:00Z",
+    );
+    assert.equal(legacy.status, 0, legacy.stderr);
+    const oldPreview = JSON.parse(legacy.stdout);
+    assert.equal((oldPreview.manifest ?? oldPreview).endpoints.length, 22);
+    assert.equal(
+      run(script, args.at, "--archive-cutoff", "2026-12-01T00:00:00Z").status,
+      1,
+    );
+    assert.equal(run(script, "2026-02-30T00:00:00Z").status, 1);
+  }
+});
+
+test("default installs and verifies only the seven native behavior definitions", async () => {
+  const p = provider();
+  const existingLegacy = { version: 2, query: { query: "legacy query" } };
+  p.endpoints.set(activeName, existingLegacy);
+  const manifest = buildManifest({
+    environment: args.environment,
+    datasetId: "sole-staging",
+    activatedAt: args.at,
+    schemaVersion: 2,
+  });
+  const preview = await provisionAnalytics({
+    ...args,
+    env: new Proxy({}, { get: () => assert.fail("dry run read credentials") }),
+    fetch: () => assert.fail("dry run accessed network"),
+  });
+  assert.equal(preview.mode, "dry-run");
+  assert.deepEqual(preview.manifest, manifest);
+  assert.deepEqual(manifest.sources, {});
+  assert.equal(Object.hasOwn(manifest, "optionalMinimizedArchiveSql"), false);
+  assert.equal(Object.hasOwn(manifest.scope, "financialSource"), false);
+  assert.equal(Object.hasOwn(manifest.scope, "behaviorArchiveCutoff"), false);
+  const first = await write(p);
+  assert.equal(first.createdEndpoints, 7);
+  assert.equal(first.revisedEndpoints, 0);
+  assert.equal(first.verifiedEndpoints, 7);
+  assert.deepEqual(
+    p.writes
+      .filter(({ path }) => path.endsWith("/endpoints/"))
+      .map(({ body }) => body.name)
+      .sort(),
+    behaviorNames,
+  );
+  assert.equal(p.endpoints.get(activeName), existingLegacy);
+  assert.equal(
+    p.reads.some((path) => path.includes("/endpoints/sole_analytics_")),
+    false,
+  );
+  for (const name of behaviorNames) {
+    const definition = manifest.endpoints.find((candidate) => candidate.name === name);
+    const stored = p.endpoints.get(name);
+    assert.equal(stored.version, 1);
+    assert.equal(stored.is_materialized, false);
+    assert.equal(stored.query.query, definition.sql);
+    assert.match(stored.query.query, /\bFROM events\b/);
+    assert.doesNotMatch(
+      stored.query.query,
+      /analytics_(?:financial|purchase_link|behavior)_export|sole_analytics_probe_v1/,
+    );
+    assert.ok(p.reads.includes(base + `endpoints/${name}/?version=1`));
+  }
+  const priorWrites = p.writes.length;
+  assert.equal((await write(p)).verifiedEndpoints, 7);
+  assert.equal(p.writes.length, priorWrites);
+});
+
+test("default refuses a conflicting pinned native definition before adding any endpoint", async () => {
+  const p = provider();
+  await write(p);
+  p.writes.length = 0;
+  p.endpoints.delete("sole_behavior_sessions");
+  const stale = p.endpoints.get("sole_behavior_active");
+  p.endpoints.set("sole_behavior_active", {
+    ...stale,
+    query: { ...stale.query, query: "SELECT 0" },
+  });
+  await assert.rejects(write(p), /pinned PostHog Endpoint definition/);
+  assert.equal(p.writes.length, 0);
 });
 
 test("fresh install seeds each v2, publishes its exact pinned definition and re-runs without writes", async () => {
   const p = provider();
   const scope = { archiveCutoff: "2026-12-01T00:00:00Z" };
-  const expected = planProvisioning({ ...args, ...scope }).manifest;
-  const first = await write(p, env, scope);
+  const expected = planProvisioning({ ...legacyArgs, ...scope }).manifest;
+  const first = await writeLegacy(p, env, scope);
   assert.equal(first.createdEndpoints, 22);
   assert.equal(first.revisedEndpoints, 9);
   assert.equal(first.verifiedEndpoints, 22);
@@ -314,7 +426,7 @@ test("fresh install seeds each v2, publishes its exact pinned definition and re-
   );
   const before = p.writes.length;
   p.control.paginate = true;
-  const second = await write(p, env, scope);
+  const second = await writeLegacy(p, env, scope);
   assert.equal(second.createdEndpoints, 0);
   assert.equal(second.revisedEndpoints, 0);
   assert.equal(second.createdVariables, 0);
@@ -325,10 +437,10 @@ test("fresh install seeds each v2, publishes its exact pinned definition and re-
 
 test("publishes a known legacy definition once and preserves the executable v1 query and bindings", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   const legacy = installLegacyActive(p);
   p.writes.length = 0;
-  const result = await write(p);
+  const result = await writeLegacy(p);
   assert.equal(result.createdEndpoints, 0);
   assert.equal(result.revisedEndpoints, 1);
   assert.equal(result.verifiedEndpoints, 22);
@@ -352,7 +464,7 @@ test("publishes a known legacy definition once and preserves the executable v1 q
 
 test("preflight rejects unknown v1 SQL, wrong scopes and malformed legacy bindings before writes", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   const legacy = installLegacyActive(p);
   p.endpoints.delete("sole_analytics_journey");
   p.writes.length = 0;
@@ -383,7 +495,7 @@ test("preflight rejects unknown v1 SQL, wrong scopes and malformed legacy bindin
     },
   ]) {
     p.endpoints.set(activeName, { ...legacy, query });
-    await assert.rejects(write(p), /definition/);
+    await assert.rejects(writeLegacy(p), /definition/);
     assert.equal(p.writes.length, 0);
   }
 });
@@ -391,17 +503,17 @@ test("preflight rejects unknown v1 SQL, wrong scopes and malformed legacy bindin
 test("resumes an exact interrupted bootstrap seed and rejects malformed seed bindings", async () => {
   const p = provider();
   p.control.rejectPatchWithoutWrite = true;
-  await assert.rejects(write(p), /unconfirmed/);
+  await assert.rejects(writeLegacy(p), /unconfirmed/);
   assert.equal(p.writes.filter(({ method }) => method === "PATCH").length, 1);
   const seed = p.endpoints.get("sole_analytics_sessions");
   assert.equal(seed.version, 1);
   p.writes.length = 0;
   p.control.rejectPatchWithoutWrite = false;
   p.endpoints.set(seed.name, { ...seed, query: { ...seed.query, variables: {} } });
-  await assert.rejects(write(p), /definition/);
+  await assert.rejects(writeLegacy(p), /definition/);
   assert.equal(p.writes.length, 0);
   p.endpoints.set(seed.name, seed);
-  assert.equal((await write(p)).verifiedEndpoints, 22);
+  assert.equal((await writeLegacy(p)).verifiedEndpoints, 22);
   assert.equal(
     p.writes.filter(({ method, body }) => method === "POST" && body.name === seed.name)
       .length,
@@ -412,12 +524,12 @@ test("resumes an exact interrupted bootstrap seed and rejects malformed seed bin
 
 test("reconciles a lost PATCH acknowledgement without sending a duplicate PATCH", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   installLegacyActive(p);
   p.writes.length = 0;
   p.reads.length = 0;
   p.control.losePatchResponse = true;
-  const result = await write(p);
+  const result = await writeLegacy(p);
   assert.equal(result.revisedEndpoints, 0);
   assert.equal(result.verifiedEndpoints, 22);
   assert.equal(p.writes.length, 1);
@@ -431,12 +543,12 @@ for (const [label, version] of [
 ]) {
   test(`retries the readback after a ${label} current version recheck without another PATCH`, async () => {
     const p = provider();
-    await write(p);
+    await writeLegacy(p);
     installLegacyActive(p);
     p.writes.length = 0;
     p.reads.length = 0;
     p.control.lagCurrent = { name: activeName, version };
-    const result = await write(p);
+    const result = await writeLegacy(p);
     assert.equal(result.revisedEndpoints, 1);
     assert.equal(result.verifiedEndpoints, 22);
     assert.deepEqual(
@@ -450,11 +562,11 @@ for (const [label, version] of [
 
 test("rejects a concurrently published revision above the target after one PATCH", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   installLegacyActive(p);
   p.writes.length = 0;
   p.control.advanceAfterPatch = true;
-  await assert.rejects(write(p), /current PostHog Endpoint definition/);
+  await assert.rejects(writeLegacy(p), /current PostHog Endpoint definition/);
   assert.deepEqual(
     p.writes.map(({ method }) => method),
     ["PATCH"],
@@ -463,21 +575,21 @@ test("rejects a concurrently published revision above the target after one PATCH
 
 test("rejects v3 published during an already-v2 preflight pinned read without writing", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   p.writes.length = 0;
   p.control.advanceOnPinned = { name: activeName, version: 2, remainingReads: 1 };
-  await assert.rejects(write(p), /current PostHog Endpoint definition/);
+  await assert.rejects(writeLegacy(p), /current PostHog Endpoint definition/);
   assert.equal(p.endpoints.get(activeName).version, 3);
   assert.equal(p.writes.length, 0);
 });
 
 test("rejects v2 published during the last legacy pinned read without PATCH", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   installLegacyActive(p);
   p.writes.length = 0;
   p.control.advanceOnPinned = { name: activeName, version: 1, remainingReads: 2 };
-  await assert.rejects(write(p), /current PostHog Endpoint definition/);
+  await assert.rejects(writeLegacy(p), /current PostHog Endpoint definition/);
   assert.equal(p.writes.filter(({ method }) => method === "PATCH").length, 0);
   assert.equal(p.endpoints.get(activeName).version, 2);
 });
@@ -485,10 +597,10 @@ test("rejects v2 published during the last legacy pinned read without PATCH", as
 test("foreign project, key reuse, foreign pagination and invalid variable type fail before writes", async () => {
   const p = provider();
   p.control.foreignProject = true;
-  await assert.rejects(write(p), /pairing/);
+  await assert.rejects(writeLegacy(p), /pairing/);
   p.control.foreignProject = false;
   await assert.rejects(
-    write(p, { ...env, POSTHOG_PROVISIONING_KEY: operatorKey }),
+    writeLegacy(p, { ...env, POSTHOG_PROVISIONING_KEY: operatorKey }),
     /credential/,
   );
   for (const next of [
@@ -497,7 +609,7 @@ test("foreign project, key reuse, foreign pagination and invalid variable type f
     host + base + "insight_variables/",
   ]) {
     p.control.next = next;
-    await assert.rejects(write(p), /pagination/);
+    await assert.rejects(writeLegacy(p), /pagination/);
   }
   p.control.next = null;
   p.variables.set("dataset_id", {
@@ -505,14 +617,14 @@ test("foreign project, key reuse, foreign pagination and invalid variable type f
     id: "11a87d84-6ef4-4c36-8dfd-987654321000",
     type: "Boolean",
   });
-  await assert.rejects(write(p), /variable/);
+  await assert.rejects(writeLegacy(p), /variable/);
   assert.equal(p.writes.length, 0);
 });
 
 test("rejects oversize streamed JSON before entering the write phase", async () => {
   const p = provider();
   p.control.oversizedPage = true;
-  await assert.rejects(write(p), (error) => {
+  await assert.rejects(writeLegacy(p), (error) => {
     assert.match(error.message, /response size/);
     assert.doesNotMatch(error.message, new RegExp(canary));
     return true;
@@ -522,7 +634,7 @@ test("rejects oversize streamed JSON before entering the write phase", async () 
 
 test("existing query, pins and activity/materialization conflicts stay untouched", async () => {
   const p = provider();
-  await write(p);
+  await writeLegacy(p);
   p.writes.length = 0;
   const target = "sole_analytics_journey";
   const good = p.endpoints.get(target);
@@ -536,11 +648,11 @@ test("existing query, pins and activity/materialization conflicts stay untouched
     { materialization: { enabled: true } },
   ]) {
     p.endpoints.set(target, { ...good, ...diff });
-    await assert.rejects(write(p), /definition/);
+    await assert.rejects(writeLegacy(p), /definition/);
   }
   p.endpoints.set(target, good);
   p.control.currentVersion = 2;
-  await assert.rejects(write(p), /definition/);
+  await assert.rejects(writeLegacy(p), /definition/);
   assert.equal(p.writes.length, 0);
 });
 
@@ -550,7 +662,7 @@ test("reconciles variable duplicates and ambiguous endpoint writes using GET onl
     p.control.variableConflict = true;
     p.control.pinnedDelayed = true;
     p.control[key] = true;
-    assert.equal((await write(p)).verifiedEndpoints, 22);
+    assert.equal((await writeLegacy(p)).verifiedEndpoints, 22);
     assert.equal(p.writes.length, 22 + 9 + p.variables.size);
   }
 });
@@ -558,7 +670,7 @@ test("reconciles variable duplicates and ambiguous endpoint writes using GET onl
 test("an unresolved write never triggers another POST or exposes response bodies", async () => {
   const p = provider();
   p.control.rejectWithoutWrite = true;
-  await assert.rejects(write(p), (error) => {
+  await assert.rejects(writeLegacy(p), (error) => {
     assert.match(error.message, /unconfirmed/);
     assert.doesNotMatch(error.stack, new RegExp(canary));
     return true;

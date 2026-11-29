@@ -25,6 +25,7 @@ const checkoutTracking = (visitorId: string) => ({
 });
 const mockGetDataset = jest.fn();
 const mockActive = jest.fn();
+const mockAccept = jest.fn();
 const mockRevoke = jest.fn();
 const mockProfile = jest.fn();
 let mockCookie: string | undefined;
@@ -49,7 +50,7 @@ jest.mock("@/Modules/Analytics/Source/Features/CommerceFacts/repository", () => 
   ...jest.requireActual("@/Modules/Analytics/Source/Features/CommerceFacts/repository"),
   createFactRepository: () => ({
     getDataset: mockGetDataset,
-    issueReceipt: () => Promise.resolve({ receiptId: id }),
+    acceptCurrentReceipt: mockAccept,
     isReceiptActive: mockActive,
     revokeReceipt: mockRevoke,
   }),
@@ -68,6 +69,9 @@ function post(body: unknown, source = origin) {
 function getIdentity(search = "") {
   return identity(new NextRequest(origin + "/api/analytics/identity" + search));
 }
+function getPreference() {
+  return GET(new NextRequest(origin + "/api/analytics/preferences"));
+}
 beforeEach(() => {
   process.env = { ...originalEnv, ...validEnv };
   mockCookie = undefined;
@@ -79,16 +83,23 @@ beforeEach(() => {
     activatedAt: "2020-01-01T00:00:00Z",
   });
   mockActive.mockResolvedValue(true);
+  mockAccept.mockResolvedValue(id);
   mockRevoke.mockResolvedValue(true);
 });
 afterEach(() => {
   process.env = originalEnv;
 });
 it("binds the preference cookie to the activated server-selected dataset and revokes it before acknowledgment", async () => {
-  const accepted = await post({ choice: "accepted" });
-  expect(await accepted.json()).toEqual({ choice: "accepted", receiptId: id });
+  const accepted = await post({ choice: "accepted", consentVersion: 2 });
+  expect(await accepted.json()).toEqual({
+    choice: "accepted",
+    receiptId: id,
+    consentVersion: 2,
+  });
   expect(mockGetDataset).toHaveBeenCalledWith("sole-staging");
-  expect(accepted.headers.get("set-cookie")).toMatch(/httponly/i);
+  expect(accepted.headers.get("set-cookie")).toMatch(
+    /__Host-sole_analytics=.*Path=\/.*Secure.*HttpOnly.*SameSite=lax/i,
+  );
   mockCookie = id;
   mockRevoke.mockRejectedValueOnce(new Error("offline"));
   expect((await post({ choice: "declined" })).status).toBe(503);
@@ -96,9 +107,37 @@ it("binds the preference cookie to the activated server-selected dataset and rev
   expect(await declined.json()).toEqual({ choice: "declined" });
   expect(mockRevoke).toHaveBeenCalledWith("sole-staging", id);
   mockActive.mockResolvedValue(false);
-  expect(
-    await (await GET(new NextRequest(origin + "/api/analytics/preferences"))).json(),
-  ).toEqual({ choice: "unknown" });
+  expect(await (await getPreference()).json()).toEqual({ choice: "unknown" });
+});
+it.each([undefined, 1, 3, "2"])(
+  "rejects acceptance for an old or invalid disclosure version (%s)",
+  async (consentVersion) => {
+    mockCookie = id;
+    const response = await post({ choice: "accepted", consentVersion });
+    expect(response.status).toBe(400);
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(mockAccept).not.toHaveBeenCalled();
+  },
+);
+it("reads the current version and explicitly upgrades a legacy receipt in place", async () => {
+  mockCookie = id;
+  mockActive.mockImplementation((_dataset, _receipt, version) =>
+    Promise.resolve(version !== 2),
+  );
+  const previous = await getPreference();
+  expect(await previous.json()).toEqual({ choice: "unknown" });
+  expect(previous.headers.has("set-cookie")).toBe(false);
+  expect(mockAccept).not.toHaveBeenCalled();
+
+  const expected = { choice: "accepted", receiptId: id, consentVersion: 2 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await (await post({ choice: "accepted", consentVersion: 2 })).json()).toEqual(
+      expected,
+    );
+    expect(mockAccept).toHaveBeenLastCalledWith("sole-staging", 2, id);
+  }
+  mockActive.mockResolvedValue(true);
+  expect(await (await getPreference()).json()).toEqual(expected);
 });
 it("requires matching origin, exact body and an activated dataset", async () => {
   expect(await post({ choice: "accepted" }, "https://external.example")).toHaveProperty(
@@ -114,7 +153,7 @@ it("requires matching origin, exact body and an activated dataset", async () => 
     environment: "staging",
     activatedAt: "2099-01-01T00:00:00Z",
   });
-  expect((await post({ choice: "accepted" })).status).toBe(503);
+  expect((await post({ choice: "accepted", consentVersion: 2 })).status).toBe(503);
 });
 it("resolves only the consenting verified customer and never takes contact from the request", async () => {
   expect((await getIdentity()).status).toBe(403);

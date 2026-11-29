@@ -64,7 +64,7 @@ export function CheckoutDeliverySection({
   }
 
   return (
-    <fieldset className="order-3 mt-8">
+    <fieldset data-checkout-replay-block className="order-3 mt-8">
       <legend className="text-xl font-semibold">Delivery</legend>
       <div className="mt-4 grid grid-cols-2 rounded-xl bg-[#e8e8e8] p-1">
         {(["ship", "pickup"] as const).map((method) => (

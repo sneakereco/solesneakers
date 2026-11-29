@@ -6,7 +6,6 @@ import type { DatasetScope } from "../../../Source/Features/CommerceFacts/contra
 import type { CompiledQuery } from "../../../Source/Features/Reporting/query-contract";
 import { financialEndpoints } from "../../../Source/Features/Reporting/queries/financial";
 import { commerceHealthEndpoints } from "../../../Source/Features/Reporting/queries/commerce-health";
-import { executeCommerceReport } from "../../../Source/Features/Reporting/report-service";
 
 export const day = "2026-06-10T12:00:00.000Z";
 export const older = "2026-05-01T12:00:00.000Z";
@@ -166,6 +165,9 @@ export function fixture() {
       });
     },
     async report(report: "sales" | "payments" | "health", extra = "") {
+      const { executeCommerceReport } = await import(
+        "../../../Source/Features/Reporting/report-service"
+      );
       return executeCommerceReport(request(report, extra), scope, (q) => this.execute(q));
     },
   };

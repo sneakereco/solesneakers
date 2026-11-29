@@ -312,7 +312,7 @@ export function CheckoutHealthReport({
           />
         )}
         <p className="analytics-muted">
-          Warehouse observed through{" "}
+          Commerce read as of{" "}
           {ingestionAsOf ? (
             <time dateTime={ingestionAsOf}>{formatStoreTime(ingestionAsOf)}</time>
           ) : (

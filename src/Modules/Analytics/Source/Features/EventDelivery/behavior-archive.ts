@@ -90,11 +90,35 @@ export function compileBehaviorArchive(scope: DatasetScope): string {
   );
 }
 
+// Native event UUIDs and Postgres UUID columns can arrive with different connector
+// types. Normalize optional and required identifiers before either history read.
+const idColumns = new Set<string>([
+  "event_uuid",
+  "session_id",
+  "product_id",
+  "variant_id",
+  "concept_id",
+]);
+const reportColumns = columns
+  .map((k) => (idColumns.has(k) ? "toString(" + k + ") AS " + k : k))
+  .join(",");
+const observationColumns = columns.join(",");
+const start = parseHogqlInstant("{variables.start_inclusive}");
+const end = parseHogqlInstant("{variables.end_exclusive}");
+const deduplicateObservations = (source: string, projection: string) =>
+  `SELECT ${observationColumns} FROM (SELECT ${projection},row_number() OVER (PARTITION BY dataset_id,event_uuid ORDER BY occurred_at) AS observation_rank FROM (${source})) WHERE observation_rank=1`;
+
+export function compileNativeBehaviorSql(scope: DatasetScope): string {
+  const recent = nativeProjection(scope, `timestamp >= ${start} AND timestamp < ${end}`);
+  return deduplicateObservations(
+    `SELECT ${reportColumns} FROM (${recent})`,
+    observationColumns,
+  );
+}
+
 // Endpoint SQL uses a fixed query shape. Provision this for the activated dataset and
 // re-version if its storage cutoff changes. Request variables remain scalar instants.
 export function compileBehaviorHistorySql(scope: DatasetScope): string {
-  const start = parseHogqlInstant("{variables.start_inclusive}");
-  const end = parseHogqlInstant("{variables.end_exclusive}");
   const cutoff = scope.behaviorArchiveCutoff;
   const bound = cutoff
     ? parseHogqlInstant(`'${datasetScopeSchema.parse(scope).behaviorArchiveCutoff}'`)
@@ -104,23 +128,14 @@ export function compileBehaviorHistorySql(scope: DatasetScope): string {
     `timestamp >= ${start} AND timestamp < ${end}` +
       (bound ? ` AND timestamp >= ${bound}` : ""),
   );
-  // Native event UUIDs and Postgres UUID columns can arrive with different connector
-  // types. Normalize optional and required identifiers before the history union.
-  const idColumns = new Set<string>([
-    "event_uuid",
-    "session_id",
-    "product_id",
-    "variant_id",
-    "concept_id",
-  ]);
-  const reportColumns = columns
-    .map((k) => (idColumns.has(k) ? "toString(" + k + ") AS " + k : k))
-    .join(",");
   const archive = bound
     ? ` UNION ALL SELECT ${reportColumns} FROM analytics_behavior_export
  WHERE dataset_id='${scope.datasetId}' AND occurred_at >= ${start} AND occurred_at < ${end} AND occurred_at < ${bound}`
     : "";
-  return `SELECT ${columns.join(",")} FROM (SELECT *,row_number() OVER (PARTITION BY dataset_id,event_uuid ORDER BY occurred_at) AS observation_rank FROM (SELECT ${reportColumns} FROM (${recent})${archive})) WHERE observation_rank=1`;
+  return deduplicateObservations(
+    `SELECT ${reportColumns} FROM (${recent})${archive}`,
+    "*",
+  );
 }
 export function behaviorReportAvailability(
   scope: DatasetScope,
