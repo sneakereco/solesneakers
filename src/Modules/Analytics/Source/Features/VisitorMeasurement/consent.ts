@@ -1,7 +1,11 @@
 "use client";
-import { isUuid, type ConsentState } from "./contract";
+import { CURRENT_ANALYTICS_CONSENT_VERSION, isUuid, type ConsentState } from "./contract";
 import { revokeMeasurement } from "./client";
-import { markWithdrawal, withdrawalPending } from "./preference-marker";
+import {
+  markWithdrawal,
+  notifyFallbackWithdrawal,
+  withdrawalPending,
+} from "./preference-marker";
 
 async function requestChoice(
   choice?: "accepted" | "declined",
@@ -15,18 +19,28 @@ async function requestChoice(
       ? {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ choice }),
+          body: JSON.stringify(
+            choice === "accepted"
+              ? { choice, consentVersion: CURRENT_ANALYTICS_CONSENT_VERSION }
+              : { choice },
+          ),
         }
       : {}),
   });
   if (!response.ok) throw new Error("Preference unavailable");
   const data = await response.json();
-  if (
-    data?.choice === "accepted" &&
-    isUuid(data.receiptId) &&
-    (!choice || choice === "accepted")
-  )
-    return { choice: "accepted", receiptId: data.receiptId };
+  if (data?.choice === "accepted" && (!choice || choice === "accepted")) {
+    if (
+      data.consentVersion === CURRENT_ANALYTICS_CONSENT_VERSION &&
+      isUuid(data.receiptId)
+    )
+      return {
+        choice: "accepted",
+        receiptId: data.receiptId,
+        consentVersion: CURRENT_ANALYTICS_CONSENT_VERSION,
+      };
+    if (!choice) return { choice: "unknown" };
+  }
   if (data?.choice === "declined" && (!choice || choice === "declined"))
     return { choice: "declined" };
   if (!choice && data?.choice === "unknown") return { choice: "unknown" };
@@ -62,18 +76,21 @@ export async function setAnalyticsConsent(
   choice: "accepted" | "declined",
 ): Promise<ConsentState> {
   if (choice === "declined") {
-    markWithdrawal(true);
+    const stored = markWithdrawal(true);
     revokeMeasurement();
+    if (!stored) notifyFallbackWithdrawal(true);
     try {
       const state = await writeChoice(choice);
       markWithdrawal(false);
+      if (!stored) notifyFallbackWithdrawal(false);
       return state;
     } catch {
       return { choice: "declined", pending: true };
     }
   }
   if (withdrawalPending()) return { choice: "declined", pending: true };
-  return writeChoice(choice);
+  const state = await writeChoice(choice);
+  return withdrawalPending() ? { choice: "declined", pending: true } : state;
 }
 export async function getAnalyticsConsent(): Promise<ConsentState> {
   if (withdrawalPending()) return setAnalyticsConsent("declined");

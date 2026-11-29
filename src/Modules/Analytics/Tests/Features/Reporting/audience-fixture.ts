@@ -1,7 +1,10 @@
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { fixture, scope, sale, day } from "./commerce-fixture";
 import { compileBehaviorArchive } from "../../../Source/Features/EventDelivery/behavior-archive";
-import type { CompiledQuery } from "../../../Source/Features/Reporting/query-contract";
+import type {
+  CompiledQuery,
+  SavedReportEndpoint,
+} from "../../../Source/Features/Reporting/query-contract";
 import type { ReportingDependencies } from "../../../Source/Features/Reporting/report-service";
 import { visitorEndpoints } from "../../../Source/Features/Reporting/queries/visitors";
 import { acquisitionEndpoints } from "../../../Source/Features/Reporting/queries/acquisition";
@@ -106,6 +109,9 @@ export function makeAudienceFixture(
   const execute = async (query: CompiledQuery) => {
     const def = defs.find((e) => e.name === query.endpoint);
     if (!def) return f.execute(query);
+    return executeDefinition(def, query);
+  };
+  const executeDefinition = (def: SavedReportEndpoint, query: CompiledQuery) => {
     const sql = sqliteSql(def.sql);
     const st = db.prepare(sql);
     const rs = st.all(query.variables as Record<string, string>);
@@ -182,6 +188,7 @@ export function makeAudienceFixture(
   return {
     ...f,
     execute,
+    executeDefinition,
     deps,
     event,
     sid,

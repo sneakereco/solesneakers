@@ -4,7 +4,40 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 const feature = (path) =>
   requireAnalytics("../src/Modules/Analytics/Source/Features/" + path + ".ts");
-export function buildManifest(scope) {
+
+function verifyDefinitions(endpoints, versions) {
+  if (
+    endpoints.length !== Object.keys(versions).length ||
+    Object.entries(versions).some(
+      ([name, version]) =>
+        endpoints.filter((e) => e.name === name && e.version === version).length !== 1,
+    )
+  )
+    throw Error("Incomplete definition manifest");
+  return endpoints;
+}
+
+function buildBehaviorManifest(scope) {
+  if (scope.behaviorArchiveCutoff !== undefined && scope.behaviorArchiveCutoff !== null)
+    throw Error("Behavior archives are available only in the legacy manifest.");
+  const { environment, datasetId, schemaVersion, activatedAt } = scope;
+  const behaviorScope = { environment, datasetId, schemaVersion, activatedAt };
+  const { behaviorEndpoints } = feature("Reporting/queries/native-behavior");
+  const { BEHAVIOR_ENDPOINT_VERSIONS } = feature("Reporting/query-contract");
+  const endpoints = behaviorEndpoints({
+    ...behaviorScope,
+    financialSource: "events",
+    behaviorArchiveCutoff: null,
+  });
+  return {
+    scope: behaviorScope,
+    sources: {},
+    endpoints: verifyDefinitions(endpoints, BEHAVIOR_ENDPOINT_VERSIONS),
+    materialized: false,
+  };
+}
+
+function buildLegacyManifest(scope) {
   const { datasetScopeSchema } = feature("CommerceFacts/contract");
   datasetScopeSchema.parse(scope);
   if (
@@ -36,41 +69,42 @@ export function buildManifest(scope) {
     ...feature("Reporting/queries/products").productEndpoints(scope),
     ...feature("Reporting/queries/acquisition").acquisitionEndpoints(scope),
   ];
-  if (
-    endpoints.length !== Object.keys(REPORT_ENDPOINT_VERSIONS).length ||
-    Object.entries(REPORT_ENDPOINT_VERSIONS).some(
-      ([name, version]) =>
-        endpoints.filter((e) => e.name === name && e.version === version).length !== 1,
-    )
-  )
-    throw Error("Incomplete definition manifest");
   return {
     scope,
     sources: warehouseSources,
-    endpoints,
+    endpoints: verifyDefinitions(endpoints, REPORT_ENDPOINT_VERSIONS),
     materialized: false,
     optionalMinimizedArchiveSql: compileBehaviorArchive(scope),
   };
 }
+
+export function buildManifest(scope, { legacy = false } = {}) {
+  return legacy === true ? buildLegacyManifest(scope) : buildBehaviorManifest(scope);
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   try {
     const { values } = parseArgs({
       options: {
         environment: { type: "string" },
         at: { type: "string" },
+        legacy: { type: "boolean" },
         "archive-cutoff": { type: "string" },
       },
     });
     console.log(
       JSON.stringify(
-        buildManifest({
-          environment: values.environment,
-          datasetId: "sole-" + values.environment,
-          schemaVersion: 2,
-          financialSource: "warehouse",
-          activatedAt: values.at,
-          behaviorArchiveCutoff: values["archive-cutoff"] ?? null,
-        }),
+        buildManifest(
+          {
+            environment: values.environment,
+            datasetId: "sole-" + values.environment,
+            schemaVersion: 2,
+            activatedAt: values.at,
+            ...(values.legacy ? { financialSource: "warehouse" } : {}),
+            behaviorArchiveCutoff: values["archive-cutoff"] ?? null,
+          },
+          { legacy: values.legacy },
+        ),
         null,
         2,
       ),

@@ -92,7 +92,7 @@ test("keeps session evidence and overlapping operational outcomes independent", 
 test("reports the latest fulfillment states and recorded duration with honest age coverage", async () => {
   const html = await render("health", "dateBasis=activity&compare=true");
   expect(html).toContain("Originally confirmed Jun 10, 2026");
-  expect(html).toContain("Warehouse observed through");
+  expect(html).toContain("Commerce read as of");
   expect(html).toContain("Backlog age unavailable");
   const preference = html.match(
     /aria-label="Fulfillment preference shares".*?<\/section>/,

@@ -5,6 +5,10 @@ import RefundsPage from "@/app/(store)/legal/refunds/page";
 import ShippingPage from "@/app/(store)/legal/shipping/page";
 import TermsPage from "@/app/(store)/legal/terms/page";
 
+jest.mock("@/contexts/SessionContext", () => ({
+  useSession: () => ({ status: "ready", role: null }),
+}));
+
 describe("storefront legal policies", () => {
   it("matches the current business identity and customer data practices", () => {
     const privacy = renderToStaticMarkup(<PrivacyPage />);
@@ -15,7 +19,7 @@ describe("storefront legal policies", () => {
     expect(privacy).toContain("Cloudflare security services");
     expect(privacy).not.toContain("Cloudflare Web Analytics");
     expect(privacy).toContain("do not sell personal information");
-    expect(privacy).toContain("Last updated: November 27, 2026");
+    expect(privacy).toContain("Last updated: November 28, 2026");
     expect(privacy).not.toContain("if your implementation");
   });
 

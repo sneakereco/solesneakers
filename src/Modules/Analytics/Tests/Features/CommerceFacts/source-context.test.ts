@@ -17,7 +17,8 @@ const tracking = {
   purchaseSession: null,
 } as const;
 const deps = {
-  consent: () => Promise.resolve({ choice: "accepted", receiptId: id } as const),
+  consent: () =>
+    Promise.resolve({ choice: "accepted", receiptId: id, consentVersion: 2 } as const),
   identity: () => Promise.resolve({ buyerKey }),
 };
 

@@ -78,7 +78,7 @@ export function createDeliveryRepository(db: AdminSupabaseClient, datasetId: str
       leaseSeconds: number,
       onTransitions?: (counts: { failed: number; deferred: number }) => void,
     ): Promise<LeasedPublication[]> {
-      const { data, error } = await db.rpc("analytics_claim_batch", {
+      const { data, error } = await db.rpc("analytics_claim_purchase_batch", {
         p_dataset_id: scope,
         p_limit: z.number().int().min(1).max(200).parse(limit),
         p_lease_seconds: z.number().int().min(1).max(300).parse(leaseSeconds),
@@ -97,7 +97,13 @@ export function createDeliveryRepository(db: AdminSupabaseClient, datasetId: str
       let unaddressable = 0;
       for (const raw of batch.jobs) {
         const result = leased.safeParse(raw);
-        if (result.success && result.data.fact.datasetId === scope) {
+        if (
+          result.success &&
+          result.data.fact.datasetId === scope &&
+          result.data.fact.kind === "order" &&
+          result.data.fact.revision === 1 &&
+          result.data.fact.orderId
+        ) {
           const row = result.data;
           jobs.push({
             id: row.publication_id,

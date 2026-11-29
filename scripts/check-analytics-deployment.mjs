@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { createHash } from "node:crypto";
+import { readNativeRetentionPolicy } from "../src/Modules/Analytics/Source/Features/Configuration/native-retention.ts";
 
 const operatorOnly = [
   "POSTHOG_OPERATOR_API_KEY",
@@ -44,6 +45,13 @@ export function checkDeployment(environment, env, deployed) {
   ];
   const declaredFlag = env.NEXT_PUBLIC_POSTHOG_ENABLED;
   if (declaredFlag && !["true", "false"].includes(declaredFlag)) throw Error();
+  const replayFlag = env.NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED;
+  if (replayFlag && !["true", "false"].includes(replayFlag)) throw Error();
+  if (
+    (env.POSTHOG_NATIVE_RETENTION_MONTHS || env.POSTHOG_NATIVE_RETAINED_FROM) &&
+    !readNativeRetentionPolicy(env)
+  )
+    throw Error();
   // production.yml explicitly builds with capture off if any public setting is missing.
   const incomplete = !declaredFlag || publicSettings.some((key) => !env[key]);
   const buildFlag = environment === "production" && incomplete ? "false" : declaredFlag;

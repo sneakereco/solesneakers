@@ -1,4 +1,7 @@
-jest.mock("next/navigation", () => ({ useRouter: () => ({ replace: jest.fn() }) }));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: jest.fn() }),
+  usePathname: () => "/checkout",
+}));
 
 import { renderToStaticMarkup } from "react-dom/server";
 

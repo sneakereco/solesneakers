@@ -2,7 +2,10 @@ import "server-only";
 import { createBuyerKey } from "./buyer-key";
 import { privateTrackingSchema } from "./repository";
 import { DATASET_IDS } from "../Configuration/dataset";
-import { readAnalyticsIdentitySecret } from "../Configuration/server-config";
+import {
+  readAnalyticsIdentitySecret,
+  readCommerceEnvironment,
+} from "../Configuration/server-config";
 import { readServerConsent } from "../VisitorMeasurement/server-consent";
 import { resolveConsentedIdentity } from "../VisitorMeasurement/identity";
 import {
@@ -92,8 +95,8 @@ export async function resolveCheckoutSourceContext(
   totals: CheckoutTotals,
   raw: unknown,
 ) {
-  const env = process.env.NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT;
-  if (env !== "staging" && env !== "production") return null;
+  const env = readCommerceEnvironment(process.env);
+  if (!env) return null;
   return buildSourceContext({
     datasetId: DATASET_IDS[env],
     buyerEmail,

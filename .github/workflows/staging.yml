@@ -105,18 +105,31 @@ jobs:
         id: deploy
         shell: bash
         run: |
-          for key in NEXT_PUBLIC_POSTHOG_ENABLED NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT NEXT_PUBLIC_POSTHOG_PROJECT_KEY NEXT_PUBLIC_POSTHOG_HOST; do
-            if [ -z "${!key:-}" ]; then
-              echo "::error::Missing $key from staging Doppler config"
-              exit 1
+          commerce_env=(
+            --env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=staging"
+            --build-env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=staging"
+          )
+          measurement_build_env=(--build-env "NEXT_PUBLIC_POSTHOG_ENABLED=$NEXT_PUBLIC_POSTHOG_ENABLED")
+          replay_enabled=false
+          if [ "$NEXT_PUBLIC_POSTHOG_ENABLED" = "true" ]; then
+            measurement_build_env+=(
+              --build-env "NEXT_PUBLIC_POSTHOG_PROJECT_KEY=$NEXT_PUBLIC_POSTHOG_PROJECT_KEY"
+              --build-env "NEXT_PUBLIC_POSTHOG_HOST=$NEXT_PUBLIC_POSTHOG_HOST"
+            )
+            if [ "${NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED:-}" = "true" ]; then
+              replay_enabled=true
             fi
-          done
-
+            if [ -n "${POSTHOG_NATIVE_RETENTION_MONTHS:-}" ]; then
+              commerce_env+=(
+                --env "POSTHOG_NATIVE_RETENTION_MONTHS=$POSTHOG_NATIVE_RETENTION_MONTHS"
+                --env "POSTHOG_NATIVE_RETAINED_FROM=$POSTHOG_NATIVE_RETAINED_FROM"
+              )
+            fi
+          fi
           deployment_url="$(npx --yes vercel@59.16.0 deploy --prod --yes --token="$VERCEL_TOKEN" \
-            --build-env "NEXT_PUBLIC_POSTHOG_ENABLED=$NEXT_PUBLIC_POSTHOG_ENABLED" \
-            --build-env "NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT=$NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT" \
-            --build-env "NEXT_PUBLIC_POSTHOG_PROJECT_KEY=$NEXT_PUBLIC_POSTHOG_PROJECT_KEY" \
-            --build-env "NEXT_PUBLIC_POSTHOG_HOST=$NEXT_PUBLIC_POSTHOG_HOST")"
+            "${commerce_env[@]}" "${measurement_build_env[@]}" \
+            --env "NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED=$replay_enabled" \
+            --build-env "NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED=$replay_enabled")"
           echo "deployment_url=$deployment_url" >> "$GITHUB_OUTPUT"
 
   verify:

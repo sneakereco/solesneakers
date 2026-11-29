@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { createScopedSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { createFactRepository } from "../CommerceFacts/repository";
 import { readServerAnalyticsConfig } from "../Configuration/server-config";
+import { readNativeRetentionPolicy } from "../Configuration/native-retention";
 import { resolveActiveDataset } from "../Configuration/dataset";
 import { createDeliveryRepository } from "./delivery-repository";
 import { deliverAnalyticsBatch } from "./delivery-worker";
@@ -15,12 +16,18 @@ import { configuredMeasurement } from "../VisitorMeasurement/host-gate";
 // Protected cron inspection proves the running environment and compiled public
 // settings without returning credentials or triggering a publication.
 export function analyticsRuntimeIdentity() {
-  const config = readServerAnalyticsConfig(process.env);
+  const env = process.env;
+  const config = readServerAnalyticsConfig(env);
+  const publicConfig = configuredMeasurement();
   return {
     enabled: config !== null,
     environment: config?.environment ?? null,
-    configurationSha256: analyticsConfigurationFingerprint(process.env),
-    publicBuildSha256: analyticsPublicBuildFingerprint(configuredMeasurement()),
+    configurationSha256: analyticsConfigurationFingerprint(env),
+    publicBuildSha256: analyticsPublicBuildFingerprint(publicConfig),
+    replayEnabled:
+      !!publicConfig && process.env.NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED === "true",
+    runtimeReplayEnabled: !!config && env.NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED === "true",
+    nativeRetention: config ? readNativeRetentionPolicy(env) : null,
   };
 }
 

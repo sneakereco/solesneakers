@@ -1,10 +1,21 @@
 import scalars from "../CommerceFacts/fact-scalar-schemas.json";
 import type { PrivateTrackingContext } from "../CommerceFacts/repository";
 
+export const CURRENT_ANALYTICS_CONSENT_VERSION = 2;
+export const OPEN_PRIVACY_CHOICES = "sole:open-privacy-choices";
+
 export type ConsentState =
   | { choice: "unknown" }
   | { choice: "declined"; pending?: true }
-  | { choice: "accepted"; receiptId: string };
+  | {
+      choice: "accepted";
+      receiptId: string;
+      consentVersion: typeof CURRENT_ANALYTICS_CONSENT_VERSION;
+    };
+export type ConsentChoice =
+  | { choice: "declined" }
+  | { choice: "accepted"; consentVersion: typeof CURRENT_ANALYTICS_CONSENT_VERSION };
+export type ConsentReadState = ConsentState | { choice: "loading" | "unavailable" };
 export type TrackingContext = PrivateTrackingContext;
 export type Dimensions = NonNullable<TrackingContext["discovery"]>;
 export type AcquisitionContext = Pick<

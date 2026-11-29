@@ -5,6 +5,7 @@ import {
   warehouseFreshness,
   type HistoryEvidence,
 } from "../EventDelivery/history-source";
+import { analyticsInstantMicros as micros } from "../EventDelivery/instant";
 import type {
   ReportRequest,
   ReportDataMap,
@@ -12,8 +13,9 @@ import type {
   ReportId,
   CustomerPeriod,
 } from "../ReportContract/types";
-import type { getReport } from "./report-service";
-import { resolveReportCoverage } from "./report-coverage";
+import type { getReport, ReportQueryContext } from "./report-service";
+import { resolveReportCoverage, type DirectReportCoverage } from "./report-coverage";
+import type { BehaviorEvidence } from "./behavior-evidence";
 import {
   CSV_EXECUTION,
   ExportScopeError,
@@ -27,8 +29,27 @@ import {
   QUERY_TIMEOUT_MS,
 } from "./posthog-query";
 import { reserveReportProject, type ReportStore } from "./report-store";
+import { CommerceQueryError } from "./commerce-query";
 
 type Envelope = ReportEnvelope<ReportDataMap[ReportId]>;
+type CommerceTransport = (
+  query: CompiledQuery,
+  timeoutMs: number,
+  behavior?: BehaviorEvidence,
+) => Promise<unknown>;
+type TransportLanes = {
+  provider: (query: CompiledQuery) => Promise<unknown>;
+  commerce: (query: CompiledQuery, behavior?: BehaviorEvidence) => Promise<unknown>;
+};
+type DirectTransport = DirectReportCoverage & {
+  privacyEpoch: string | null;
+  executeCommerce: CommerceTransport;
+  route: (
+    query: CompiledQuery,
+    context: ReportQueryContext,
+    lanes: TransportLanes,
+  ) => Promise<unknown>;
+};
 export interface ReportLoaderDependencies {
   dataset: DatasetScope | null;
   history: HistoryEvidence;
@@ -37,6 +58,7 @@ export interface ReportLoaderDependencies {
   service: typeof getReport;
   store: ReportStore | null;
   execute: (query: CompiledQuery, timeoutMs: number) => Promise<unknown>;
+  direct?: DirectTransport;
   mode?: CsvExecution;
   deadline?: number;
 }
@@ -65,6 +87,9 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const REPORT_STORE_TIMEOUT_MS = 1000;
 // Releasing the last permit and finishing the cache owner run in sequence.
 const REPORT_SETTLEMENT_RESERVE_MS = 2 * REPORT_STORE_TIMEOUT_MS + 250;
+const MIXED_COMMERCE_RESERVE_MS = 3500;
+const MAX_CONCURRENT_COMMERCE = 64;
+let commerceInFlight = 0;
 const temporary = () =>
   new PostHogQueryError({ status: "retryable", reason: "provider-unavailable" });
 const deadlineError = () =>
@@ -147,13 +172,14 @@ function execution(
   project: string,
   deadline: number,
   queryDeadline = deadline,
+  maxCalls = 10,
 ) {
-  const store = deps.store!;
+  const store = deps.store;
   // Fit admission before the report's query deadline so it cannot consume
   // the time reserved for mapping the result and settling Redis.
   const admissionDeadline =
     queryDeadline < deadline ? queryDeadline - REPORT_STORE_TIMEOUT_MS : queryDeadline;
-  const localProject = reserveReportProject(project, store, deadline);
+  let localProject: ReturnType<typeof reserveReportProject> | undefined;
   const lanes = [Promise.resolve(), Promise.resolve()];
   let calls = 0,
     stopped = false,
@@ -162,15 +188,17 @@ function execution(
     exportError = false;
   const execute = (q: CompiledQuery) => {
     const index = calls++ % 2;
-    if (calls > 10) return Promise.reject(temporary());
+    if (calls > maxCalls) return Promise.reject(temporary());
     const task = lanes[index].then(async () => {
-      if (stopped || !localProject) throw temporary();
+      if (stopped || !store) throw temporary();
+      const gate = (localProject ??= reserveReportProject(project, store, deadline));
+      if (!gate) throw temporary();
       const id = randomUUID();
       let acquired = false;
       try {
         for (let delay = 150; ; delay = Math.min(delay * 2, 500)) {
           if (stopped || performance.now() >= admissionDeadline) throw deadlineError();
-          if (await localProject.blocked()) throw temporary();
+          if (await gate.blocked()) throw temporary();
           if (stopped || performance.now() >= admissionDeadline) throw deadlineError();
           const admission = await store.admit(project, id);
           if (admission === "ok") {
@@ -181,7 +209,7 @@ function execution(
           const remaining = admissionDeadline - performance.now();
           if (remaining > 0) await sleep(Math.min(delay, remaining));
         }
-        if (localProject.isBlocked()) throw temporary();
+        if (gate.isBlocked()) throw temporary();
         const remaining = Math.floor(queryDeadline - performance.now());
         if (stopped || remaining < 1) throw deadlineError();
         const raw = await deps.execute(q, Math.min(QUERY_TIMEOUT_MS, remaining));
@@ -198,7 +226,7 @@ function execution(
             // Only the coordinated transition may release this permit, even if
             // the response to that Redis write is lost.
             acquired = false;
-            await localProject.rateLimited(
+            await gate.rateLimited(
               id,
               Math.min(3600000, Math.max(1000, error.retryAfterMs ?? 60000)),
             );
@@ -227,6 +255,48 @@ function execution(
   };
 }
 
+function commerceExecution(
+  execute: CommerceTransport,
+  deadline: number,
+  mode?: CsvExecution,
+) {
+  const lanes = [Promise.resolve(), Promise.resolve()];
+  let calls = 0;
+  let stopped = false;
+  return {
+    execute(query: CompiledQuery, behavior?: BehaviorEvidence) {
+      const index = calls++ % lanes.length;
+      const task = lanes[index].then(async () => {
+        const remaining = Math.floor(deadline - performance.now());
+        if (stopped || remaining < 1) throw deadlineError();
+        if (commerceInFlight >= MAX_CONCURRENT_COMMERCE)
+          throw new CommerceQueryError("retryable", "database-unavailable");
+        commerceInFlight++;
+        try {
+          const raw = await execute(
+            query,
+            Math.min(QUERY_TIMEOUT_MS, remaining),
+            behavior,
+          );
+          if (mode === CSV_EXECUTION) checkRankedExport(query, raw);
+          return raw;
+        } finally {
+          commerceInFlight--;
+        }
+      });
+      lanes[index] = task.then(
+        () => {},
+        () => {},
+      );
+      return task;
+    },
+    close: () => {
+      stopped = true;
+      return Promise.all(lanes);
+    },
+  };
+}
+
 export function createObservationQueryBudget(
   deps: Pick<ReportLoaderDependencies, "project" | "store" | "execute">,
   deadline: number,
@@ -243,7 +313,15 @@ export async function loadAnalyticsReport(
 ): Promise<Envelope> {
   const now = deps.clock(),
     deadline = deps.deadline ?? performance.now() + 20000;
-  const resolved = resolveReportCoverage(request, deps.dataset, deps.history, now, false);
+  const { direct } = deps;
+  const resolved = resolveReportCoverage(
+    request,
+    deps.dataset,
+    deps.history,
+    now,
+    false,
+    direct,
+  );
   if (resolved.kind === "failure") return resolved.envelope;
   const failed = (): Envelope => ({
     ...resolved.base,
@@ -258,27 +336,118 @@ export async function loadAnalyticsReport(
     ],
   });
   const store = deps.store;
-  if (!store || performance.now() >= deadline) return failed();
+  if ((!store && !direct) || performance.now() >= deadline) return failed();
   const project = providerBudgetKey(deps.project);
-  const key =
-    "sole:report:v2:{" +
-    digest([
+  async function runWorker(queryDeadline: number) {
+    const provider = execution(
+      deps,
       project,
-      reportCacheKey(request, resolved.dataset),
-      deps.mode === CSV_EXECUTION ? "csv" : "json",
-      deps.history,
-      warehouseFreshness(deps.history.observation, now).status,
-    ]) +
+      deadline,
+      direct ? queryDeadline - MIXED_COMMERCE_RESERVE_MS : queryDeadline,
+      direct ? 12 : 10,
+    );
+    const commerce =
+      direct && commerceExecution(direct.executeCommerce, queryDeadline, deps.mode);
+    let transientUnavailable = false;
+    let partial = false;
+    let report: Envelope;
+    try {
+      report = await deps.service(request, {
+        dataset: deps.dataset,
+        history: deps.history,
+        direct,
+        now,
+        execute:
+          direct && commerce
+            ? (query, context) =>
+                direct.route(query, context!, {
+                  provider: provider.execute,
+                  commerce: commerce.execute,
+                })
+            : provider.execute,
+        mode: deps.mode,
+        onTransientUnavailable: () => {
+          transientUnavailable = true;
+        },
+        onSourceFailure: () => {
+          partial = true;
+        },
+      });
+    } finally {
+      await Promise.all([provider.close(), commerce?.close()]);
+    }
+    if (provider.exportFailed()) throw new ExportScopeError();
+    return {
+      report: refreshLive(report, deps.clock().getTime()),
+      transientUnavailable,
+      cacheable: !provider.transientOnly() && (!direct || !partial),
+    };
+  }
+  const behaviorReport = request.report !== "sales" && request.report !== "payments";
+  const { behaviorFloor } = resolved;
+  function clippedNativeScope(start: string, end: string) {
+    if (micros(end) <= micros(behaviorFloor)) return "expired";
+    return micros(start) < micros(behaviorFloor) ? behaviorFloor : null;
+  }
+  const key =
+    (direct ? "sole:report:v3:{" : "sole:report:v2:{") +
+    digest(
+      direct
+        ? [
+            behaviorReport ? project : null,
+            reportCacheKey(request, resolved.dataset),
+            deps.mode === CSV_EXECUTION ? "csv" : "json",
+            direct.privacyEpoch,
+            behaviorReport ? direct.nativeRetention : null,
+            behaviorReport && direct.behaviorConfigured
+              ? [
+                  clippedNativeScope(
+                    request.range.startInclusive,
+                    request.range.endExclusive,
+                  ),
+                  request.compare
+                    ? clippedNativeScope(
+                        request.range.comparisonStartInclusive,
+                        request.range.comparisonEndExclusive,
+                      )
+                    : null,
+                ]
+              : null,
+          ]
+        : [
+            project,
+            reportCacheKey(request, resolved.dataset),
+            deps.mode === CSV_EXECUTION ? "csv" : "json",
+            deps.history,
+            warehouseFreshness(deps.history?.observation ?? null, now).status,
+          ],
+    ) +
     "}";
   const isFresh = (r: Envelope) =>
     deps.clock().getTime() - Date.parse(r.asOf) <
     freshSeconds(request, now.getTime()) * 1000;
-  const cached = async () => decode(await store.read(key), key, deps.clock().getTime());
+  const cached = async () => {
+    try {
+      return decode(await store!.read(key), key, deps.clock().getTime());
+    } catch (error) {
+      if (!direct) throw error;
+      return null;
+    }
+  };
   const run = async () => {
+    if (!store || (direct && direct.privacyEpoch === null))
+      return (await runWorker(deadline - REPORT_STORE_TIMEOUT_MS)).report;
     let prior = await cached();
     if (prior && isFresh(prior)) return prior;
     const owner = randomUUID();
-    if (!(await store.lock(key, owner))) {
+    let locked;
+    try {
+      locked = await store.lock(key, owner);
+    } catch (error) {
+      if (!direct) throw error;
+      return (await runWorker(deadline - REPORT_STORE_TIMEOUT_MS)).report;
+    }
+    if (!locked) {
       // Keep the short grace period when a stale result can already be served.
       const waitUntil = prior ? Math.min(deadline, performance.now() + 1250) : deadline;
       const maxDelay = prior ? 250 : 1000;
@@ -296,32 +465,11 @@ export async function loadAnalyticsReport(
     try {
       prior = await cached();
       if (prior && isFresh(prior)) return prior;
-      const worker = execution(
-        deps,
-        project,
-        deadline,
+      const { report, cacheable, transientUnavailable } = await runWorker(
         deadline - REPORT_SETTLEMENT_RESERVE_MS,
       );
-      let transientUnavailable = false;
-      let report: Envelope;
-      try {
-        report = await deps.service(request, {
-          dataset: deps.dataset,
-          history: deps.history,
-          now,
-          execute: worker.execute,
-          mode: deps.mode,
-          onTransientUnavailable: () => {
-            transientUnavailable = true;
-          },
-        });
-      } finally {
-        await worker.close();
-      }
-      if (worker.exportFailed()) throw new ExportScopeError();
-      report = refreshLive(report, deps.clock().getTime());
       if (report.data) {
-        if (!worker.transientOnly()) {
+        if (cacheable) {
           const candidate = JSON.stringify({ key, report });
           if (Buffer.byteLength(candidate) <= 1024 * 1024) value = candidate;
         }
@@ -337,7 +485,8 @@ export async function loadAnalyticsReport(
       await store.finish(key, owner, value).catch(() => {});
     }
   };
-  let work = flights.get(key);
+  const cacheEnabled = !!store && (!direct || direct.privacyEpoch !== null);
+  let work = cacheEnabled ? flights.get(key) : run();
   if (!work) {
     if (flights.size >= 32) return failed();
     work = run().finally(() => flights.delete(key));

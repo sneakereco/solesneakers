@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  CURRENT_ANALYTICS_CONSENT_VERSION,
+  type ConsentChoice,
+} from "@/Modules/Analytics/Source/Features/VisitorMeasurement/contract";
+import {
   acceptsMeasurementHost,
   preferenceCookie,
   privateHeaders,
@@ -29,18 +33,22 @@ export async function POST(request: NextRequest) {
       { status: 403, headers: privateHeaders },
     );
   const input = await request.json().catch(() => null);
+  let choice: ConsentChoice | null = null;
+  if (input?.choice === "declined" && Object.keys(input).length === 1)
+    choice = { choice: "declined" };
   if (
-    request.nextUrl.search ||
-    !input ||
-    Object.keys(input).length !== 1 ||
-    !["accepted", "declined"].includes(input.choice)
+    input?.choice === "accepted" &&
+    input.consentVersion === CURRENT_ANALYTICS_CONSENT_VERSION &&
+    Object.keys(input).length === 2
   )
+    choice = { choice: "accepted", consentVersion: CURRENT_ANALYTICS_CONSENT_VERSION };
+  if (request.nextUrl.search || !choice)
     return NextResponse.json(
       { error: "Invalid choice" },
       { status: 400, headers: privateHeaders },
     );
   try {
-    const state = await updateServerConsent(input.choice);
+    const state = await updateServerConsent(choice);
     const response = NextResponse.json(state, { headers: privateHeaders });
     response.cookies.set(
       preferenceCookie,

@@ -81,7 +81,11 @@ export function CheckoutPaymentPanel({
   const showSeparateBilling = fulfillment === "pickup" || !sameAsShipping;
 
   return (
-    <section className="order-4 mt-8" aria-labelledby="payment-heading">
+    <section
+      data-checkout-replay-block
+      className="order-4 mt-8"
+      aria-labelledby="payment-heading"
+    >
       <h2 id="payment-heading" className="text-xl font-semibold">
         Payment
       </h2>

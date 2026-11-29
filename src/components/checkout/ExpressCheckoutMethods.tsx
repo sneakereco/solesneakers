@@ -19,6 +19,7 @@ export function ExpressCheckoutMethods({
 }) {
   return (
     <section
+      data-checkout-replay-block
       className="order-1"
       aria-labelledby="express-checkout-heading"
       hidden={!loading && !applePayReady && !onRetry}

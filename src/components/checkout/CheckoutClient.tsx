@@ -70,6 +70,8 @@ import { z } from "zod";
 import { getCheckoutTrackingContext } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/client";
 import { useCheckoutStart } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/use-checkout-start";
 import { hasUsableCheckout } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/triggers";
+import { CheckoutReplay } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/CheckoutReplay";
+import { stopCheckoutReplayForPayment } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-controller";
 
 type Fulfillment = "ship" | "pickup";
 type OriginalRetry = NonNullable<Awaited<ReturnType<typeof lookupOriginalPaymentRetry>>>;
@@ -293,12 +295,13 @@ function OwnerCheckout({
       })),
     [items],
   );
+  const usableCheckout = hasUsableCheckout({
+    cartReady: isReady,
+    itemCount: items.length,
+    isRedirecting: isRedirecting || needsRecovery || stockBlocked,
+  });
   useCheckoutStart(
-    hasUsableCheckout({
-      cartReady: isReady,
-      itemCount: items.length,
-      isRedirecting: isRedirecting || needsRecovery || stockBlocked,
-    }),
+    usableCheckout,
     cart.hasCartView ? JSON.stringify(checkoutItems) : null,
     isCurrent,
   );
@@ -1198,6 +1201,7 @@ function OwnerCheckout({
     }
   }
   function onProcessing(orderId: string, token?: string) {
+    stopCheckoutReplayForPayment();
     credential.current?.(orderId, token);
     setIsRedirecting(true);
   }
@@ -1281,8 +1285,10 @@ function OwnerCheckout({
         hidden={!isReady}
         inert={!isReady}
         data-checkout
+        data-checkout-replay-root
         className="min-h-screen bg-[#f3f3f3]"
       >
+        {usableCheckout && <CheckoutReplay />}
         <CheckoutHeader />
         <main className="grid min-h-[calc(100vh-7rem)] w-full grid-cols-1 bg-[#f3f3f3] text-zinc-950 lg:grid-cols-[53.4%_46.6%]">
           <CheckoutOrderSummary
@@ -1304,7 +1310,11 @@ function OwnerCheckout({
               {isReady &&
                 ((stockBlocked && !originalRetry) || needsRecovery) &&
                 (originalDetails ? (
-                  <section className="mb-4" aria-labelledby="original-checkout-details">
+                  <section
+                    data-checkout-replay-block
+                    className="mb-4"
+                    aria-labelledby="original-checkout-details"
+                  >
                     <h2 id="original-checkout-details" className="font-semibold">
                       Original checkout details
                     </h2>
@@ -1371,6 +1381,9 @@ function OwnerCheckout({
                 resolveWalletShippingContact={resolveWalletShippingContact}
                 prepare={prepare}
                 review={review}
+                onPaymentPending={(pending) => {
+                  if (pending) stopCheckoutReplayForPayment();
+                }}
                 onProcessing={onProcessing}
               >
                 <CheckoutContactSection

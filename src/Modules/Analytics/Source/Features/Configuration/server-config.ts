@@ -91,3 +91,8 @@ export function readServerAnalyticsConfig(env: Record<string, string | undefined
     ? parseServerAnalyticsSettings(env)
     : null;
 }
+
+export function readCommerceEnvironment(env: Record<string, string | undefined>) {
+  const value = env.NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT;
+  return value === "staging" || value === "production" ? value : null;
+}

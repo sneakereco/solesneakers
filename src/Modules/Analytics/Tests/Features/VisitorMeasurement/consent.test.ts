@@ -1,11 +1,28 @@
 jest.mock("posthog-js", () => ({ __esModule: true, default: {} }));
 import {
   getAnalyticsConsent,
+  readCheckoutReceipt,
   setAnalyticsConsent,
 } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/consent";
 import { getCheckoutTrackingContext } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/client";
 
 const receiptId = "123e4567-e89b-42d3-a456-426614174000";
+it.each([undefined, 1, 3])(
+  "ignores an accepted response without the current disclosure version (%s)",
+  async (consentVersion) => {
+    const request = jest
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(Response.json({ choice: "accepted", receiptId, consentVersion })),
+      );
+    try {
+      expect(await getAnalyticsConsent()).toEqual({ choice: "unknown" });
+      expect(await readCheckoutReceipt(new AbortController().signal)).toBeNull();
+    } finally {
+      request.mockRestore();
+    }
+  },
+);
 it("keeps a failed withdrawal pending across reload until the server acknowledges it", async () => {
   const stored = new Map<string, string>();
   const localStorage = {
@@ -15,12 +32,13 @@ it("keeps a failed withdrawal pending across reload until the server acknowledge
   };
   Object.defineProperty(globalThis, "window", {
     configurable: true,
-    value: { localStorage },
+    value: Object.assign(new EventTarget(), { localStorage }),
   });
   const request = jest.spyOn(globalThis, "fetch");
   try {
-    request.mockResolvedValueOnce(Response.json({ choice: "accepted", receiptId }));
-    expect(await getAnalyticsConsent()).toEqual({ choice: "accepted", receiptId });
+    const accepted = { choice: "accepted", receiptId, consentVersion: 2 };
+    request.mockResolvedValueOnce(Response.json(accepted));
+    expect(await getAnalyticsConsent()).toEqual(accepted);
     request.mockRejectedValueOnce(new Error("offline"));
     expect(await setAnalyticsConsent("declined")).toEqual({
       choice: "declined",

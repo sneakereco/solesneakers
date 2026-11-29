@@ -3,8 +3,9 @@ import posthog, { type CaptureResult, type PostHog } from "posthog-js";
 import type { PublicAnalyticsConfig } from "../Configuration/public-config";
 import { configuredMeasurement, isApprovedMeasurementHostname } from "./host-gate";
 import { acquisitionForSession, clearAcquisition } from "./attribution";
-import { withdrawalPending } from "./preference-marker";
+import { MEASUREMENT_REVOKED, withdrawalPending } from "./preference-marker";
 import {
+  CURRENT_ANALYTICS_CONSENT_VERSION,
   isUuid,
   isBuyerKey,
   isVisitorId,
@@ -55,8 +56,9 @@ function ready() {
 }
 
 // Fences delayed observations across consent withdrawal and account revalidation.
-export function getVerifiedMeasurementEpoch(): number | null {
-  return ready() ? generation : null;
+export function getVerifiedMeasurementEpoch(receiptId?: string): number | null {
+  const state = ready();
+  return state && (!receiptId || state.receiptId === receiptId) ? generation : null;
 }
 
 export function filterOutgoingEvent(
@@ -101,7 +103,10 @@ export function initializeMeasurement(
   config: PublicAnalyticsConfig,
   consent: ConsentState,
 ): void {
-  if (consent.choice !== "accepted") {
+  if (
+    consent.choice !== "accepted" ||
+    consent.consentVersion !== CURRENT_ANALYTICS_CONSENT_VERSION
+  ) {
     if (active) revokeMeasurement();
     return;
   }
@@ -249,6 +254,7 @@ export function revokeMeasurement(): void {
   authorizedBuyer = null;
   prior?.abort.abort();
   if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(MEASUREMENT_REVOKED));
   clearAcquisition();
   if (prior) {
     try {

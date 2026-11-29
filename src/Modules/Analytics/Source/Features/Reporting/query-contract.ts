@@ -29,7 +29,19 @@ export const REPORT_ENDPOINT_VERSIONS = {
   sole_analytics_health: 1,
 } as const;
 
-type ReportEndpoint = keyof typeof REPORT_ENDPOINT_VERSIONS;
+export const BEHAVIOR_ENDPOINT_VERSIONS = {
+  sole_behavior_sessions: 1,
+  sole_behavior_purchase_evidence: 1,
+  sole_behavior_acquisition: 1,
+  sole_behavior_acquisition_series: 1,
+  sole_behavior_product_activity: 1,
+  sole_behavior_active: 1,
+  sole_behavior_visitor_series: 1,
+} as const;
+
+export type BehaviorEndpoint = keyof typeof BEHAVIOR_ENDPOINT_VERSIONS;
+const endpointVersions = { ...REPORT_ENDPOINT_VERSIONS, ...BEHAVIOR_ENDPOINT_VERSIONS };
+type ReportEndpoint = keyof typeof endpointVersions;
 
 export const MAX_POSTHOG_QUERY_ROWS = MAX_REPORT_BUCKETS;
 export const CSV_EXECUTION = Symbol("complete-aggregate-export");
@@ -53,8 +65,7 @@ export type EndpointVariable = z.infer<typeof variable>;
 
 const querySchema = z.strictObject({
   endpoint: z.custom<ReportEndpoint>(
-    (value) =>
-      typeof value === "string" && Object.hasOwn(REPORT_ENDPOINT_VERSIONS, value),
+    (value) => typeof value === "string" && Object.hasOwn(endpointVersions, value),
   ),
   version: z.number().int().positive(),
   variables: z
@@ -75,10 +86,7 @@ export function validateCompiledQuery(
 ): CompiledQuery | null {
   const expanded = mode === CSV_EXECUTION && query?.limit > MAX_POSTHOG_QUERY_ROWS;
   const parsed = (expanded ? exportQuerySchema : querySchema).safeParse(query);
-  if (
-    !parsed.success ||
-    REPORT_ENDPOINT_VERSIONS[parsed.data.endpoint] !== parsed.data.version
-  ) {
+  if (!parsed.success || endpointVersions[parsed.data.endpoint] !== parsed.data.version) {
     return null;
   }
   if (

@@ -9,7 +9,7 @@ import type {
 } from "../../ReportContract/types";
 import { RankedBars } from "../charts/ComparisonCharts";
 import { TimeSeriesChart } from "../charts/TimeSeriesChart";
-import { AttributionCoverage } from "../DataCoverage";
+import { AttributionCoverage, componentUnavailable } from "../DataCoverage";
 import { formatCount, formatMoney, formatPercent, moneyCoverage } from "../format";
 import { ReportPanel } from "../ReportPanel";
 import { ReportPager, ReportSort } from "../ReportRankingControls";
@@ -124,6 +124,9 @@ export function AcquisitionReport({
   const view = attribution === "discovery" ? "discovery" : "purchaseSession";
   const selected = data[view];
   const previous = data.comparison?.[view];
+  const currentGroupsAvailable = !componentUnavailable(report.coverage, view);
+  const previousGroupsAvailable =
+    previous && !componentUnavailable(report.coverage, "comparison." + view);
   const { orderScope } = report.scope.attribution;
   const sort = request.sort as AcquisitionSort;
   const resultCount = Math.max(
@@ -193,35 +196,53 @@ export function AcquisitionReport({
           />
         </ReportPanel>
       </div>
-      <div className="analytics-columns">
-        {axes.map(([key, label, dimension]) => (
-          <ReportPanel key={key} title={label}>
-            {key === "sources" && selected.sources.rows.length > 0 && (
-              <RankedBars
-                label={`First five sources on this page by ${sortChoices[sort].toLowerCase()}`}
-                unit={sort === "revenue" ? "usd" : "count"}
-                valueLabel={sortChoices[sort]}
-                rows={selected.sources.rows.slice(0, 5).map((row) => ({
-                  key: row.key,
-                  label: acquisitionLabel(row.label),
-                  value: row[sort],
-                }))}
-              />
-            )}
-            <AcquisitionTable rows={selected[key]} label={label} dimension={dimension} />
-            {previous && (
-              <details className="analytics-chart-data">
-                <summary>Previous period {dimension.toLowerCase()} groups</summary>
+      {!currentGroupsAvailable && (
+        <p className="analytics-muted">
+          Current period acquisition groups are unavailable.
+        </p>
+      )}
+      {previous && !previousGroupsAvailable && (
+        <p className="analytics-muted">
+          Previous period acquisition groups are unavailable.
+        </p>
+      )}
+      {(currentGroupsAvailable || previousGroupsAvailable) && (
+        <div className="analytics-columns">
+          {axes.map(([key, label, dimension]) => (
+            <ReportPanel key={key} title={label}>
+              {key === "sources" && selected.sources.rows.length > 0 && (
+                <RankedBars
+                  label={`First five sources on this page by ${sortChoices[sort].toLowerCase()}`}
+                  unit={sort === "revenue" ? "usd" : "count"}
+                  valueLabel={sortChoices[sort]}
+                  rows={selected.sources.rows.slice(0, 5).map((row) => ({
+                    key: row.key,
+                    label: acquisitionLabel(row.label),
+                    value: row[sort],
+                  }))}
+                />
+              )}
+              {currentGroupsAvailable && (
                 <AcquisitionTable
-                  rows={previous[key]}
-                  label={`Previous period ${label.toLowerCase()}`}
+                  rows={selected[key]}
+                  label={label}
                   dimension={dimension}
                 />
-              </details>
-            )}
-          </ReportPanel>
-        ))}
-      </div>
+              )}
+              {previousGroupsAvailable && (
+                <details className="analytics-chart-data">
+                  <summary>Previous period {dimension.toLowerCase()} groups</summary>
+                  <AcquisitionTable
+                    rows={previous[key]}
+                    label={`Previous period ${label.toLowerCase()}`}
+                    dimension={dimension}
+                  />
+                </details>
+              )}
+            </ReportPanel>
+          ))}
+        </div>
+      )}
       <ReportPager
         request={request}
         onRequestChange={onRequestChange}

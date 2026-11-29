@@ -6,7 +6,7 @@ import { base, id, payloads } from "../CommerceFacts/fixtures";
 
 jest.mock("server-only", () => ({}), { virtual: true });
 const fact = analyticsFactSchema.parse({ ...base, payload: payloads.order });
-it("decodes leased facts and refuses malformed queue rows", async () => {
+it("calls the purchase-only RPC, decodes its leases, and refuses malformed rows", async () => {
   const rpc = jest
     .fn()
     .mockResolvedValueOnce({
@@ -35,6 +35,11 @@ it("decodes leased facts and refuses malformed queue rows", async () => {
     leaseToken: id,
     attempt: 1,
     fact,
+  });
+  expect(rpc).toHaveBeenCalledWith("analytics_claim_purchase_batch", {
+    p_dataset_id: base.datasetId,
+    p_limit: 10,
+    p_lease_seconds: 30,
   });
   await expect(repo.claimPublications(10, 30)).rejects.toThrow();
 });
@@ -67,7 +72,7 @@ it("stores sanitized failures and fences completion by token", async () => {
   });
 });
 
-it("returns healthy leases from a mixed batch and quarantines incompatible facts individually", async () => {
+it("returns healthy purchase leases and quarantines incompatible facts individually", async () => {
   const packet = factParityCases.map((entry, index) => ({
     publication_id: "fdee0191-8256-47cc-9520-" + String(index + 1).padStart(12, "0"),
     lease_token: id,
@@ -77,7 +82,7 @@ it("returns healthy leases from a mixed batch and quarantines incompatible facts
     fact: entry.candidate,
   }));
   const rpc = jest.fn().mockImplementation((method: string) => {
-    if (method === "analytics_claim_batch")
+    if (method === "analytics_claim_purchase_batch")
       return Promise.resolve({ data: { exhausted: 0, jobs: packet }, error: null });
     return Promise.resolve({ data: true, error: null });
   });
@@ -85,13 +90,22 @@ it("returns healthy leases from a mixed batch and quarantines incompatible facts
     { rpc } as unknown as AdminSupabaseClient,
     base.datasetId,
   ).claimPublications(100, 30);
+  const eligible = (value: unknown) => {
+    const result = analyticsFactSchema.safeParse(value);
+    return (
+      result.success &&
+      result.data.kind === "order" &&
+      result.data.revision === 1 &&
+      result.data.orderId !== null
+    );
+  };
   expect(jobs.map((job) => job.id)).toEqual(
-    packet.filter((_, i) => factParityCases[i].valid).map((row) => row.publication_id),
+    packet.filter((row) => eligible(row.fact)).map((row) => row.publication_id),
   );
   const quarantined = rpc.mock.calls.slice(1).map((call) => call[1]);
   expect(quarantined).toEqual(
     packet
-      .filter((_, i) => !factParityCases[i].valid)
+      .filter((row) => !eligible(row.fact))
       .map((row) => ({
         p_dataset_id: base.datasetId,
         p_id: row.publication_id,

@@ -40,17 +40,6 @@ export const orderContextSchema = z.strictObject({
 });
 export type PrivateOrderContext = z.infer<typeof orderContextSchema>;
 
-const receiptRow = z.strictObject({
-  receipt_id: z.uuid(),
-  granted_at: factFields.recordedAt,
-  revoked_at: factFields.recordedAt.nullable(),
-});
-export type ConsentReceipt = {
-  receiptId: string;
-  grantedAt: string;
-  revokedAt: string | null;
-};
-
 export function createFactRepository(db: AdminSupabaseClient) {
   return {
     async appendFact(fact: AnalyticsFact): Promise<string> {
@@ -80,26 +69,30 @@ export function createFactRepository(db: AdminSupabaseClient) {
           })
         : null;
     },
-    async issueReceipt(datasetId: string): Promise<ConsentReceipt> {
-      const { data, error } = await db
-        .from("analytics_consent_receipts")
-        .insert({ dataset_id: datasetIdSchema.parse(datasetId) })
-        .select("receipt_id,granted_at,revoked_at")
-        .single();
-      if (error) throw new Error("Analytics receipt creation failed");
-      const row = receiptRow.parse(data);
-      return {
-        receiptId: row.receipt_id,
-        grantedAt: row.granted_at,
-        revokedAt: row.revoked_at,
-      };
+    async acceptCurrentReceipt(
+      datasetId: string,
+      consentVersion: number,
+      priorReceiptId: string | null,
+    ): Promise<string> {
+      const { data, error } = await db.rpc("analytics_accept_current_consent", {
+        p_dataset_id: datasetIdSchema.parse(datasetId),
+        p_consent_version: consentVersion,
+        ...(priorReceiptId ? { p_prior_receipt_id: z.uuid().parse(priorReceiptId) } : {}),
+      });
+      if (error) throw new Error("Analytics receipt acceptance failed");
+      return z.uuid().parse(data);
     },
-    async isReceiptActive(datasetId: string, receiptId: string): Promise<boolean> {
+    async isReceiptActive(
+      datasetId: string,
+      receiptId: string,
+      consentVersion: number,
+    ): Promise<boolean> {
       const { data, error } = await db
         .from("analytics_consent_receipts")
         .select("receipt_id")
         .eq("dataset_id", datasetIdSchema.parse(datasetId))
         .eq("receipt_id", z.uuid().parse(receiptId))
+        .eq("consent_version", consentVersion)
         .is("revoked_at", null)
         .maybeSingle();
       if (error) throw new Error("Analytics receipt lookup failed");

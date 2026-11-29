@@ -8,6 +8,7 @@ import {
   analyticsConfigurationFingerprint,
   analyticsPublicBuildFingerprint,
 } from "../../src/Modules/Analytics/Source/Features/Configuration/deployment-identity.ts";
+import { rollingNativeRetentionFloor } from "../../src/Modules/Analytics/Source/Features/Configuration/native-retention.ts";
 const env = {
   VERCEL_PROJECT_ID: "prj_1WYPAufHsDO7qrv5FOhSynqeZski",
   CRON_SECRET: "synthetic-secret",
@@ -43,6 +44,67 @@ test("verifies effective private settings and compiled public settings with an a
   assert.equal(calls, 1);
   assert.equal(result.runtimeVerified, true);
   assert.doesNotMatch(JSON.stringify(result), /synthetic|phc_fixture/);
+});
+test("requires both deployed replay settings to match an explicit enablement", async () => {
+  const replay = { ...env, NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED: "true" };
+  for (const settings of [
+    { replayEnabled: false, runtimeReplayEnabled: true },
+    { replayEnabled: true, runtimeReplayEnabled: false },
+    {},
+  ]) {
+    await assert.rejects(
+      verifyAnalyticsRuntime("staging", replay, () =>
+        Promise.resolve(Response.json({ ...identity, ...settings })),
+      ),
+      /analytics_runtime_configuration_mismatch/,
+    );
+  }
+  await verifyAnalyticsRuntime("staging", replay, () =>
+    Promise.resolve(
+      Response.json({
+        ...identity,
+        replayEnabled: true,
+        runtimeReplayEnabled: true,
+      }),
+    ),
+  );
+});
+test("requires the active native retention policy to match deployment", async () => {
+  const retainedFrom = "2026-11-27T18:00:00Z";
+  const retained = {
+    ...env,
+    POSTHOG_NATIVE_RETENTION_MONTHS: "none",
+    POSTHOG_NATIVE_RETAINED_FROM: retainedFrom,
+  };
+  await assert.rejects(
+    verifyAnalyticsRuntime("staging", retained, () =>
+      Promise.resolve(Response.json(identity)),
+    ),
+    /analytics_runtime_configuration_mismatch/,
+  );
+  await verifyAnalyticsRuntime("staging", retained, () =>
+    Promise.resolve(
+      Response.json({
+        ...identity,
+        nativeRetention: { months: null, retainedFrom },
+      }),
+    ),
+  );
+});
+
+test("rolling native retention stays monotonic across a clamped UTC midnight", () => {
+  assert.equal(
+    rollingNativeRetentionFloor(new Date("2026-03-30T23:59:59.999Z"), 1),
+    "2026-02-28T23:59:59.999999Z",
+  );
+  assert.equal(
+    rollingNativeRetentionFloor(new Date("2026-03-31T00:00:00Z"), 1),
+    "2026-02-28T23:59:59.999999Z",
+  );
+  assert.equal(
+    rollingNativeRetentionFloor(new Date("2026-04-01T00:00:00Z"), 1),
+    "2026-03-01T00:00:00.000Z",
+  );
 });
 for (const [name, change] of [
   [
@@ -94,6 +156,7 @@ test("preserves production's explicitly disabled fallback when public configurat
     DEPLOYMENT_URL: "https://www.solesneakersnc.com",
     NEXT_PUBLIC_MEASUREMENT_ENVIRONMENT: "production",
     NEXT_PUBLIC_POSTHOG_PROJECT_KEY: "",
+    NEXT_PUBLIC_POSTHOG_REPLAY_ENABLED: "true",
   };
   const result = await verifyAnalyticsRuntime("production", partial, () =>
     Promise.resolve(
