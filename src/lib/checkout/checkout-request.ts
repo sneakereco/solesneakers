@@ -1,3 +1,7 @@
+import type {
+  MerchandiseSummary,
+  VariantPrice,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import { z } from "zod";
 
 export const checkoutItemSchema = z
@@ -202,7 +206,10 @@ export type CheckoutTotals = {
   taxCents: number;
   totalCents: number;
 };
-export type CheckoutQuoteResponse =
+export type CheckoutQuoteResponse = {
+  merchandise: MerchandiseSummary;
+  prices: VariantPrice[];
+} & (
   | {
       completeness: "preliminary";
       totals: Omit<CheckoutTotals, "taxCents"> & { taxCents: null };
@@ -212,7 +219,8 @@ export type CheckoutQuoteResponse =
       completeness: "exact";
       totals: CheckoutTotals;
       quoteFingerprint: string;
-    };
+    }
+);
 export type ExactCheckoutQuote = Extract<
   CheckoutQuoteResponse,
   { completeness: "exact" }

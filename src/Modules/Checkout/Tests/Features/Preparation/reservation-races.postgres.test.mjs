@@ -663,6 +663,13 @@ test("atomic checkout allocation across independent sessions", async (t) => {
         async () => {
           const x = await item(),
             fixture = req([x]);
+          const {
+            prices: [price],
+          } = (
+            await a.query("select resolve_current_prices($1) result", [
+              { variantIds: [x.variantId] },
+            ])
+          ).rows[0].result;
           const secret = "task-seven-local-identity-fixture-secret";
           const prior = process.env.CHECKOUT_IDENTITY_HMAC_SECRET;
           process.env.CHECKOUT_IDENTITY_HMAC_SECRET = secret;
@@ -675,7 +682,16 @@ test("atomic checkout allocation across independent sessions", async (t) => {
                 headers: incoming.headers,
                 body: Buffer.concat(chunks),
               });
-              const cart = { items: [x], subtotalCents: 1000 },
+              const cart = {
+                  items: [{ ...x, pricing: { ...price, version: 1 } }],
+                  subtotalCents: 1000,
+                  merchandise: {
+                    regularSubtotalCents: 1000,
+                    savingsCents: 0,
+                    subtotalCents: 1000,
+                  },
+                  prices: [price],
+                },
                 totals = {
                   subtotalCents: 1000,
                   shippingCents: 0,
@@ -695,9 +711,18 @@ test("atomic checkout allocation across independent sessions", async (t) => {
               };
               const db = await connect("service_role");
               const repo = new CheckoutPreparationRepository({
-                rpc: async (_, args) => {
+                rpc: async (name, args) => {
                   try {
-                    return { data: await reserve(db, args.p_request), error: null };
+                    assert.equal(name, "reserve_checkout_inventory_v3");
+                    return {
+                      data: (
+                        await db.query(
+                          "select public.reserve_checkout_inventory_v3($1) decision",
+                          [args.r],
+                        )
+                      ).rows[0].decision,
+                      error: null,
+                    };
                   } catch (e) {
                     return {
                       data: null,

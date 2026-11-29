@@ -69,6 +69,9 @@ export function buildSquareCheckoutOrder(
     if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
       throw new Error("square_checkout_order_invalid_quantity");
     }
+    if (item.lineTotalCents !== item.quantity * item.unitPriceCents) {
+      throw new Error("square_checkout_order_subtotal_mismatch");
+    }
     return total + item.lineTotalCents;
   }, 0);
   if (itemSubtotal !== input.subtotalCents) {

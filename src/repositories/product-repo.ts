@@ -1,3 +1,5 @@
+import { withRequestDeadline } from "@/lib/http/request-deadline";
+import { resolvePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
 //  src/repositories/product-repo.ts
 import type { InventoryIdentity } from "@/lib/validation/product";
 import type { TypedSupabaseClient } from "@/lib/supabase/server";
@@ -1934,6 +1936,13 @@ export class ProductRepository {
     }
 
     return Array.from(productIds);
+  }
+
+  getCheckoutPrices(variantIds: string[], signal?: AbortSignal) {
+    return withRequestDeadline(
+      (deadline) => resolvePrices(this.supabase, { variantIds }, deadline),
+      signal,
+    );
   }
 
   async getProductsForCheckout(productIds: string[]): Promise<

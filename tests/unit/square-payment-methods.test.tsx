@@ -22,6 +22,20 @@ const paymentConfig = {
   environment: "sandbox" as const,
 };
 
+const merchandiseQuote = {
+  merchandise: { regularSubtotalCents: 10000, savingsCents: 0, subtotalCents: 10000 },
+  prices: [
+    {
+      productId: "11111111-1111-4111-8111-111111111111",
+      variantId: "22222222-2222-4222-8222-222222222222",
+      regularUnitCents: 10000,
+      unitPriceCents: 10000,
+      savingsUnitCents: 0,
+      appliedSale: null,
+    },
+  ],
+};
+
 describe("SquarePaymentMethods", () => {
   it("does not register shipping callbacks for pickup wallets", () => {
     const request = { addEventListener: jest.fn() };
@@ -177,6 +191,7 @@ describe("SquarePaymentMethods", () => {
 
   it("blocks prepare when the final address changes the wallet-approved total", () => {
     const displayed = {
+      ...merchandiseQuote,
       completeness: "exact" as const,
       quoteFingerprint: "a".repeat(64),
       totals: {
@@ -217,6 +232,7 @@ describe("SquarePaymentMethods", () => {
       ),
     };
     const exactQuote = {
+      ...merchandiseQuote,
       completeness: "exact" as const,
       quoteFingerprint: "a".repeat(64),
       totals: {
@@ -271,6 +287,7 @@ describe("SquarePaymentMethods", () => {
   it("uses a preliminary server quote to initialize express wallets", () => {
     expect(
       walletPaymentTotal({
+        ...merchandiseQuote,
         completeness: "preliminary",
         quoteFingerprint: null,
         totals: {
@@ -377,6 +394,7 @@ describe("SquarePaymentMethods", () => {
       <SquarePaymentMethods
         paymentConfig={paymentConfig}
         quote={{
+          ...merchandiseQuote,
           completeness: "exact",
           quoteFingerprint: "a".repeat(64),
           totals: {

@@ -59,3 +59,38 @@ describe("checkout quote fingerprint", () => {
     );
   });
 });
+
+it("fingerprints accepted merchandise attribution independently of batch metadata and key order", () => {
+  const line = input.items[0];
+  const pricing = {
+    version: 1 as const,
+    productId: "11111111-1111-4111-8111-111111111111",
+    variantId: line.variantId,
+    regularUnitCents: 12500,
+    unitPriceCents: 10000,
+    savingsUnitCents: 2500,
+    appliedSale: {
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Winter",
+      percentage: 20,
+      revision: 1,
+    },
+  };
+  const fingerprint = (row: typeof pricing, revision = "1") =>
+    createCheckoutQuoteFingerprint({
+      ...input,
+      items: [
+        Object.assign(
+          { ...line, pricing: row },
+          { evaluatedAt: new Date().toISOString(), pricingRevision: revision },
+        ),
+      ],
+    });
+  expect(fingerprint(pricing, "99")).toEqual(fingerprint(pricing));
+  expect(
+    fingerprint({ ...pricing, appliedSale: { ...pricing.appliedSale, revision: 2 } }),
+  ).not.toEqual(fingerprint(pricing));
+  expect(
+    fingerprint({ ...pricing, regularUnitCents: 13000, savingsUnitCents: 3000 }),
+  ).not.toEqual(fingerprint(pricing));
+});

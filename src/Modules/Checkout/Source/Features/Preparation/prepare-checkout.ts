@@ -467,7 +467,7 @@ export async function prepareCheckoutHandler(
     }
 
     stage = "reservation";
-    let cart: ResolvedCheckoutCart;
+    let cart: Pick<ResolvedCheckoutCart, "items" | "subtotalCents">;
     let pricing: CheckoutPricingQuote;
     if (existing) {
       cart = { items: existing.items, subtotalCents: existing.subtotalCents };
@@ -524,11 +524,7 @@ export async function prepareCheckoutHandler(
           items: cart.items,
         });
     const currentFingerprint = createCheckoutQuoteFingerprint({
-      items: cart.items.map(({ variantId, quantity, unitPriceCents }) => ({
-        variantId,
-        quantity,
-        unitPriceCents,
-      })),
+      items: cart.items,
       fulfillment: parsed.data.fulfillment,
       shippingAddress: parsed.data.shippingAddress,
       totals: calculatedTotals,
@@ -578,12 +574,18 @@ export async function prepareCheckoutHandler(
                 originalRetry: {
                   expiresAt: retryExpiresAt,
                   lines: existing.items.map(
-                    ({ productId, variantId, quantity, unitPriceCents }) => ({
+                    ({
                       productId,
                       variantId,
                       quantity,
                       unitPriceCents,
-                    }),
+                      pricing: snapshot,
+                    }) => {
+                      const line = { productId, variantId, quantity, unitPriceCents };
+                      if (!snapshot) return line;
+                      const { version: _version, ...price } = snapshot;
+                      return { ...line, price };
+                    },
                   ),
                 },
               }

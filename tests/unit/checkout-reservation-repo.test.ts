@@ -34,50 +34,85 @@ describe("CheckoutReservationRepository", () => {
     expect(limit).toHaveBeenCalledWith(25);
   });
 
-  it("loads an existing checkout by tenant and idempotency key", async () => {
-    const maybeSingle = jest.fn().mockResolvedValue({
-      data: {
-        id: "order-1",
-        user_id: null,
-        checkout_guest_context_hash: null,
-        checkout_attempt_guarded: false,
-        checkout_protection_evidence: {},
-        cart_hash: "cart-hash",
-        status: "pending",
-        expires_at: "2026-08-28T03:00:00.000Z",
-        subtotal: 150,
-        shipping: 12,
-        tax_amount: 9,
-        total: 171,
-        fulfillment: "ship",
-        guest_email: "buyer@example.com",
-        square_order_id: "square-order-1",
-        square_order_version: 1,
-        order_items: [],
-      },
-      error: null,
-    });
-    const eqIdempotency = jest.fn(() => ({ maybeSingle }));
-    const eqTenant = jest.fn(() => ({ eq: eqIdempotency }));
-    const select = jest.fn(() => ({ eq: eqTenant }));
-    const supabase = { from: jest.fn(() => ({ select })) };
-    const repository = new CheckoutReservationRepository(supabase as never);
+  const acceptedPrice = {
+    version: 1,
+    productId: "11111111-1111-4111-8111-111111111111",
+    variantId: "22222222-2222-4222-8222-222222222222",
+    regularUnitCents: 20000,
+    unitPriceCents: 15000,
+    savingsUnitCents: 5000,
+    appliedSale: {
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Sale",
+      percentage: 25,
+      revision: 1,
+    },
+  };
+  it.each([null, acceptedPrice])(
+    "loads the stored item pricing by tenant and idempotency key",
+    async (snapshot) => {
+      const maybeSingle = jest.fn().mockResolvedValue({
+        data: {
+          id: "order-1",
+          user_id: null,
+          checkout_guest_context_hash: null,
+          checkout_attempt_guarded: false,
+          checkout_protection_evidence: {},
+          cart_hash: "cart-hash",
+          status: "pending",
+          expires_at: "2026-08-28T03:00:00.000Z",
+          subtotal: 150,
+          shipping: 12,
+          tax_amount: 9,
+          total: 171,
+          fulfillment: "ship",
+          guest_email: "buyer@example.com",
+          square_order_id: "square-order-1",
+          square_order_version: 1,
+          order_items: [
+            {
+              product_id: snapshot ? null : "11111111-1111-4111-8111-111111111111",
+              variant_id: snapshot ? null : "22222222-2222-4222-8222-222222222222",
+              quantity: 1,
+              unit_price: 150,
+              unit_cost: 10,
+              line_total: 150,
+              variant_sku: "SKU",
+              product_name: "Shoe",
+              brand: "Sole",
+              model: null,
+              category: "sneakers",
+              condition: "new",
+              size_label: "10",
+              pricing_snapshot: snapshot,
+            },
+          ],
+        },
+        error: null,
+      });
+      const eqIdempotency = jest.fn(() => ({ maybeSingle }));
+      const eqTenant = jest.fn(() => ({ eq: eqIdempotency }));
+      const select = jest.fn(() => ({ eq: eqTenant }));
+      const supabase = { from: jest.fn(() => ({ select })) };
+      const repository = new CheckoutReservationRepository(supabase as never);
 
-    const result = await repository.findByIdempotencyKey("tenant-1", "key-1");
+      const result = await repository.findByIdempotencyKey("tenant-1", "key-1");
 
-    expect(result).toEqual(
-      expect.objectContaining({
-        orderId: "order-1",
-        cartHash: "cart-hash",
-        subtotalCents: 15000,
-        shippingCents: 1200,
-        taxCents: 900,
-        totalCents: 17100,
-      }),
-    );
-    expect(eqTenant).toHaveBeenCalledWith("tenant_id", "tenant-1");
-    expect(eqIdempotency).toHaveBeenCalledWith("idempotency_key", "key-1");
-  });
+      expect(result).toEqual(
+        expect.objectContaining({
+          orderId: "order-1",
+          cartHash: "cart-hash",
+          items: [expect.objectContaining({ pricing: snapshot, unitPriceCents: 15000 })],
+          subtotalCents: 15000,
+          shippingCents: 1200,
+          taxCents: 900,
+          totalCents: 17100,
+        }),
+      );
+      expect(eqTenant).toHaveBeenCalledWith("tenant_id", "tenant-1");
+      expect(eqIdempotency).toHaveBeenCalledWith("idempotency_key", "key-1");
+    },
+  );
 
   it.each(["object", "array"])(
     "loads a payment checkout with %s billing",
@@ -217,6 +252,7 @@ describe("CheckoutReservationRepository", () => {
         protectionEvidence: { bot: "passed", maskedIp: "203.0.113.x" },
         items: [
           {
+            pricing: null,
             productId: "product-1",
             variantId: "variant-1",
             quantity: 1,

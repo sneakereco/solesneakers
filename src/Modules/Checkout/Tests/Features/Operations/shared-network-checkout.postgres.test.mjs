@@ -117,8 +117,7 @@ async function withRedis(work) {
 // adapters' named RPCs and relation shapes, retaining real owner filters/counts.
 function localDatabase(sql, session) {
   const rpcNames = new Set([
-    "reserve_checkout_inventory_v2",
-    "reserve_checkout_inventory_v2_with_analytics",
+    "reserve_checkout_inventory_v3",
     "attach_square_checkout_order",
     "get_or_create_checkout_payment_attempt",
     "begin_checkout_payment_dispatch",
@@ -141,7 +140,13 @@ function localDatabase(sql, session) {
     async rpc(name, args) {
       assert.ok(rpcNames.has(name), name);
       const names = Object.keys(args);
-      assert.ok(names.every((k) => /^p_[a-z_]+$/.test(k)));
+      assert.ok(
+        names.every(
+          (k) =>
+            (name === "reserve_checkout_inventory_v3" && k === "r") ||
+            /^p_[a-z_]+$/.test(k),
+        ),
+      );
       try {
         const statement =
           "select public." +
@@ -364,8 +369,16 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
             "insert into shipping_defaults(tenant_id,category,shipping_cost_cents,default_weight_oz,default_length_in,default_width_in,default_height_in) values($1,'accessories',500,16,12,10,8) on conflict(tenant_id,category) do update set shipping_cost_cents=500",
             [tenantId],
           );
+          const {
+            prices: [price],
+          } = (
+            await admin.query("select public.resolve_current_prices($1) result", [
+              { variantIds: [catalog.variantId] },
+            ])
+          ).rows[0].result;
           const item = {
             ...catalog,
+            pricing: { ...price, version: 1 },
             quantity: 1,
             unitPriceCents: 1000,
             unitCostCents: 0,
@@ -398,7 +411,7 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
             country: "US",
           };
           const quoteFingerprint = createCheckoutQuoteFingerprint({
-            items: [{ variantId: item.variantId, quantity: 1, unitPriceCents: 1000 }],
+            items: [item],
             fulfillment: "ship",
             shippingAddress: address,
             totals,
@@ -443,7 +456,16 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
                 ...common,
                 findExisting: () => Promise.resolve(null),
                 resolveCart: () =>
-                  Promise.resolve({ items: [item], subtotalCents: 1000 }),
+                  Promise.resolve({
+                    items: [item],
+                    subtotalCents: 1000,
+                    merchandise: {
+                      regularSubtotalCents: 1000,
+                      savingsCents: 0,
+                      subtotalCents: 1000,
+                    },
+                    prices: [price],
+                  }),
                 quote: () =>
                   Promise.resolve({
                     shippingCents: 500,

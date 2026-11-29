@@ -975,6 +975,7 @@ export type Database = {
           line_total: number
           model: string | null
           order_id: string
+          pricing_snapshot: Json | null
           product_id: string | null
           product_name: string | null
           quantity: number
@@ -995,6 +996,7 @@ export type Database = {
           line_total: number
           model?: string | null
           order_id: string
+          pricing_snapshot?: Json | null
           product_id?: string | null
           product_name?: string | null
           quantity: number
@@ -1015,6 +1017,7 @@ export type Database = {
           line_total?: number
           model?: string | null
           order_id?: string
+          pricing_snapshot?: Json | null
           product_id?: string | null
           product_name?: string | null
           quantity?: number
@@ -3023,6 +3026,7 @@ export type Database = {
         Args: { p_analytics: Json; p_request: Json }
         Returns: Json
       }
+      reserve_checkout_inventory_v3: { Args: { r: Json }; Returns: Json }
       reserve_square_checkout_inventory:
         | {
             Args: {
