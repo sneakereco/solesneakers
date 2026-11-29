@@ -1,13 +1,13 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createWriteStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { once } from "node:events";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { startPublicProductFixture } from "../tests/fixtures/public-product-cache.mjs";
-import { runProductCacheScenarios } from "../tests/integration/public-product-cache.test.mjs";
+import { runProductCacheScenarios, assertProductCacheTraceOutput } from "../tests/integration/public-product-cache.test.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const scratch = resolve(
@@ -151,6 +151,10 @@ async function main() {
       fixture,
       progress: (message) => console.log(message),
     });
+    await stop(app);
+    app = undefined;
+    await new Promise((done) => log.write("", done));
+    assertProductCacheTraceOutput(await readFile(resolve(scratch, "real-next-cache.log"), "utf8"), env.PUBLIC_PRODUCT_READ_TRACE === "1");
     for (const result of results) console.log(JSON.stringify(result));
     console.log("Real Next product cache scenarios passed: " + results.length);
   } finally {
@@ -165,3 +169,4 @@ main().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+

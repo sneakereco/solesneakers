@@ -224,3 +224,17 @@ for (const name of lanes) {
     });
   }
 }
+
+test("ordinary checks require the real product-cache regression alongside the normal app build", () => {
+  const gate = step("Public product cache refresh regression");
+  assert.equal(gate.if, undefined, "The cache regression must not be scope-skipped");
+  assert.match(gate.run, /node scripts\/test-public-product-cache\.mjs --scenario=all/);
+  const ordinaryBuild = step("Build without deployment credentials");
+  assert.notEqual(
+    gate,
+    ordinaryBuild,
+    "The fixture build cannot replace the normal app build",
+  );
+  assert.ok(jobs.checks.steps.includes(gate));
+  assert.ok(jobs.validate.needs.includes("checks"));
+});

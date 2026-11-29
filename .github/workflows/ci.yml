@@ -118,6 +118,8 @@ jobs:
           tests/operations/analytics-runtime-verification.test.mjs
       - name: Build without deployment credentials
         run: '"$RUNNER_TEMP/checkout-check" fixture-build ./node_modules/.bin/next build'
+      - name: Public product cache refresh regression
+        run: '"$RUNNER_TEMP/checkout-check" product-cache node scripts/test-public-product-cache.mjs --scenario=all'
 
   database-1:
     needs: scope

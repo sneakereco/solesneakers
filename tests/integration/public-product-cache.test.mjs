@@ -155,3 +155,35 @@ export async function runProductCacheScenarios({ appUrl, fixture, progress = () 
   assert.deepEqual(fixture.unexpected, [], "app used an unimplemented provider endpoint");
   return results;
 }
+
+export function assertProductCacheTraceOutput(output, enabled) {
+  const records = output.split(/\r?\n/).flatMap((line) => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  }).filter((entry) => entry.event === "public_product_read" && entry.cacheReadId);
+  if (!enabled) {
+    assert.equal(records.length, 0, "tracing unexpectedly enabled without opt-in");
+    return 0;
+  }
+  assert.ok(records.some((entry) => entry.outcome === "completed" && entry.cacheReadStage === "complete"),
+    "production compilation lost successful trace observations");
+  for (const stage of ["before_headers", "after_headers"]) {
+    assert.ok(records.some((entry) => entry.outcome === "failed" &&
+      entry.cacheReadStage === stage && entry.abortSource === "deadline"),
+      "missing production trace for timed out " + stage);
+  }
+  const terminalCounts = new Map();
+  const observationCounts = new Map();
+  for (const entry of records) {
+    assert.match(entry.cacheReadId, /^[a-f0-9-]{36}$/i);
+    assert.ok(["before_headers", "after_headers", "complete"].includes(entry.cacheReadStage));
+    assert.ok(["deadline", "parent", "none"].includes(entry.abortSource));
+    if (entry.outcome === "completed" || entry.outcome === "failed")
+      terminalCounts.set(entry.cacheReadId, (terminalCounts.get(entry.cacheReadId) ?? 0) + 1);
+    if (entry.outcome !== "retry")
+      observationCounts.set(entry.cacheReadId, (observationCounts.get(entry.cacheReadId) ?? 0) + 1);
+  }
+  for (const count of terminalCounts.values()) assert.equal(count, 1, "duplicate application terminal event");
+  for (const count of observationCounts.values()) assert.ok(count <= 4, "trace exceeded observation budget");
+  return records.length;
+}
+
