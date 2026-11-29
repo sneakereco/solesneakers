@@ -6,6 +6,7 @@ import type {
   ShippingAddressValidationError,
 } from "@/lib/checkout/shipping-address-validation";
 import { CHECKOUT_INPUT_CLASS } from "@/components/checkout/checkout-field-styles";
+import { shippingAddressKey } from "@/lib/checkout/shipping-address-validation";
 
 export function CheckoutAddressReview({
   review,
@@ -29,6 +30,12 @@ export function CheckoutAddressReview({
           });
           if (!parsed.success) {
             setError("Enter a complete US shipping address.");
+            return;
+          }
+          if (
+            shippingAddressKey(parsed.data) === shippingAddressKey(review.enteredAddress)
+          ) {
+            setError("Update your shipping address before checking it again.");
             return;
           }
           onContinue(parsed.data);

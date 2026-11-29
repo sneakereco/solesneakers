@@ -1,4 +1,5 @@
 import { diagnosticPhases, errorCodes, errorTypes } from "./error-diagnostics";
+import { addressActions, addressResults } from "./browser-diagnostic-contract";
 
 // Values that reach stdout must come from this vocabulary or from typed, bounded fields.
 // Never traverse request bodies, arbitrary metadata, error causes or stacks.
@@ -8,6 +9,7 @@ const events = [
   "checkout_request",
   "checkout_phase",
   "checkout_browser",
+  "checkout_address_validation",
   "checkout_gateway_call",
   "checkout_attempt",
   "checkout_admission",
@@ -283,6 +285,9 @@ function safeFields(v: Record<string, unknown>) {
     orderId: reference(v.orderId),
     attemptId: reference(v.attemptId),
     interactionId: reference(v.interactionId),
+    addressResult: member(addressResults, v.addressResult),
+    addressAction: member(addressActions, v.addressAction),
+    browserContainer: member(["instagram", "unidentified"] as const, v.browserContainer),
     browserFamily: member(
       ["safari", "chromium", "firefox", "other"] as const,
       v.browserFamily,

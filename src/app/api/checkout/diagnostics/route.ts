@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { browserDiagnosticSchema } from "@/Modules/Checkout/Source/Features/Operations/browser-diagnostic-contract";
+import { checkoutBrowserContext } from "@/Modules/Checkout/Source/Features/Operations/browser-context";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { log } from "@/lib/utils/log";
 
@@ -31,13 +32,6 @@ export async function POST(request: NextRequest): Promise<Response> {
     );
     if (!parsed.success) return new Response(null, { status: 400, headers });
     const agent = request.headers.get("user-agent") ?? "";
-    const browserFamily = /CriOS|Chrome|Chromium|Edg\//i.test(agent)
-      ? "chromium"
-      : /Firefox|FxiOS/i.test(agent)
-        ? "firefox"
-        : /Safari/i.test(agent)
-          ? "safari"
-          : "other";
     log({
       ...parsed.data,
       level: "info",
@@ -46,7 +40,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       message: "checkout_browser",
       route: "/api/checkout/diagnostics",
       requestId: getRequestIdFromHeaders(request.headers),
-      browserFamily,
+      ...checkoutBrowserContext(agent),
     });
     return new Response(null, { status: 204, headers });
   } catch {

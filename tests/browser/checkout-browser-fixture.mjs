@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before } from "node:test";
 import { build } from "esbuild";
+import postcss from "postcss";
+import tailwindcss from "tailwindcss";
 import { chromium, webkit, expect } from "@playwright/test";
 import { acceptCheckoutDiagnostic } from "./fixtures/checkout-diagnostics.mjs";
 
@@ -43,8 +45,16 @@ const address = {
   postalCode: "20001",
   country: "US",
 };
-let browser, script;
+let browser, script, styles;
 before(async () => {
+  // Use the application's utilities so Next Image fill and mobile flow match
+  // production. Unstyled absolute images otherwise cover unrelated controls.
+  styles = (
+    await postcss([tailwindcss("./tailwind.config.ts")]).process(
+      "@tailwind base; @tailwind components; @tailwind utilities;",
+      { from: undefined },
+    )
+  ).css;
   const result = await build({
     stdin: {
       loader: "tsx",
@@ -110,9 +120,14 @@ before(async () => {
 after(async () => browser?.close());
 async function fixture(
   t,
-  { owner = "buyer", pay = "accepted", initialStatus = receipt } = {},
+  {
+    owner = "buyer",
+    pay = "accepted",
+    initialStatus = receipt,
+    browserContext = {},
+  } = {},
 ) {
-  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const ctx = await browser.newContext({ ...browserContext, serviceWorkers: "block" });
   await ctx.routeWebSocket("**/*", (socket) => socket.close());
   t.after(() => ctx.close());
   const flow = {
@@ -139,6 +154,7 @@ async function fixture(
         sessionStorage.setItem("rdk_guest_shipping_address_v1", "untouched");
       window.turnstile = {
         render: (el, options) => {
+          window.completeCheckoutChallenge = () => options.callback("controlled-token");
           options.callback("controlled-token");
           return "widget";
         },
@@ -217,7 +233,10 @@ async function fixture(
     if (url.pathname.startsWith("/checkout"))
       return route.fulfill({
         contentType: "text/html",
-        body: '<div id="root"></div><script src="/app.js"></script>',
+        body:
+          '<meta name="viewport" content="width=device-width, initial-scale=1"><style>' +
+          styles +
+          '</style><div id="root"></div><script src="/app.js"></script>',
       });
     if (url.pathname === "/api/auth/session" && flow.sessionFailure)
       return route.fulfill({ status: 503, json: {} });

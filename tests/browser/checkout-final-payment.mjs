@@ -4,8 +4,11 @@ import { expect } from "@playwright/test";
 import { fixture, origin, order, totals, receipt } from "./checkout-browser-fixture.mjs";
 import { shoe } from "./checkout-browser-fixture.mjs";
 
-async function finalFixture(t, { suggestAddress = false, revalidate = false } = {}) {
-  const f = await fixture(t, { owner: null });
+async function finalFixture(
+  t,
+  { suggestAddress = false, revalidate = false, browserContext = {} } = {},
+) {
+  const f = await fixture(t, { owner: null, browserContext });
   const calls = { reviews: [], submissions: [], diagnostics: [] };
   await f.ctx.route(origin + "/api/checkout/diagnostics", async (route) => {
     calls.diagnostics.push(route.request().postDataJSON());
@@ -67,6 +70,7 @@ async function finalFixture(t, { suggestAddress = false, revalidate = false } = 
             postalCode: "20001-0001",
           },
           shippingConfirmation: "suggested-confirmation",
+          enteredShippingConfirmation: "entered-confirmation",
         },
       });
     return route.fulfill({ json: { reviewed: true, totals } });
@@ -537,3 +541,360 @@ for (const cancel of [true, false])
       assert.equal(calls.submissions.length, 0);
     },
   );
+
+test("invalid addresses explain the rejection and require a correction before rechecking", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t);
+  await ctx.route(origin + "/api/checkout/review", async (route) => {
+    calls.reviews.push(route.request().postDataJSON());
+    if (calls.reviews.length === 1)
+      return route.fulfill({
+        status: 422,
+        json: {
+          code: "SHIPPING_ADDRESS_INVALID",
+          error: "PRIVATE_PROVIDER_MESSAGE",
+        },
+      });
+    return route.fulfill({ json: { reviewed: true, totals } });
+  });
+  const page = await open();
+  await afterpay(page);
+  await expect(page.getByText(/We could not verify this shipping address/)).toBeVisible();
+  assert.equal(calls.submissions.length, 0);
+  await page.getByRole("button", { name: "Save and continue" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Update your shipping address before checking it again.",
+  );
+  assert.equal(calls.reviews.length, 1);
+  await page
+    .getByRole("dialog")
+    .getByLabel("Street address", { exact: true })
+    .fill("2 Main Street");
+  await page.getByRole("button", { name: "Save and continue" }).click();
+  await expect.poll(() => calls.submissions.length).toBe(1);
+  assert.equal(calls.submissions[0].preparation.shippingAddress.line1, "2 Main Street");
+  await expect
+    .poll(() =>
+      calls.diagnostics.some(
+        (r) => r.addressResult === "invalid" && r.addressAction === "corrected",
+      ),
+    )
+    .toBe(true);
+  assert.ok(!JSON.stringify(calls.diagnostics).includes("Main Street"));
+});
+
+test("the entered address choice retains its signed confirmation", async (t) => {
+  const { open, calls } = await finalFixture(t, { suggestAddress: true });
+  const page = await open();
+  await afterpay(page);
+  await page.getByRole("button", { name: "Continue with address I entered" }).click();
+  await expect.poll(() => calls.submissions.length).toBe(1);
+  assert.equal(
+    calls.submissions[0].preparation.shippingConfirmation,
+    "entered-confirmation",
+  );
+  assert.equal(calls.submissions[0].preparation.shippingAddressOverride, true);
+  await expect
+    .poll(() => calls.diagnostics.some((r) => r.addressAction === "kept_entered"))
+    .toBe(true);
+});
+
+test("canceling an address review records the choice and submits no payment", async (t) => {
+  const { open, calls } = await finalFixture(t, { suggestAddress: true });
+  const page = await open();
+  await afterpay(page);
+  await page.getByRole("button", { name: "Accept suggested address" }).waitFor();
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  assert.equal(calls.submissions.length, 0);
+  await expect
+    .poll(() => calls.diagnostics.some((r) => r.addressAction === "canceled"))
+    .toBe(true);
+});
+
+const instagramAgents = {
+  ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1 Instagram 350.0.0.0.0",
+  android:
+    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 Instagram 350.0.0.0.0 Android",
+};
+for (const [platform, userAgent] of Object.entries(instagramAgents)) {
+  test(`simulated Instagram ${platform} offers a clean store link and preserves payment recovery`, async (t) => {
+    const { open, calls, ctx, flow } = await finalFixture(t, {
+      browserContext: {
+        userAgent,
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+      },
+    });
+    await ctx.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (value) => {
+            window.copiedStoreLink = value;
+          },
+        },
+      });
+    });
+    flow.holdSubmission = true;
+    const page = await open();
+    await page.evaluate(() =>
+      history.replaceState(null, "", "/checkout?token=PRIVATE#PRIVATE"),
+    );
+    const notice = page.getByRole("region", { name: "Paying in Instagram" });
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText("paste the link");
+    await expect(notice).not.toContainText("Instagram’s menu");
+    await expect(notice).toContainText("add your items again");
+    await notice.getByRole("button", { name: "Copy store link" }).click();
+    await expect
+      .poll(() => page.evaluate(() => window.copiedStoreLink))
+      .toBe(origin + "/store");
+    await expect(notice.getByRole("status")).toContainText("copied");
+    await afterpay(page);
+    await expect.poll(() => calls.submissions.length).toBe(1);
+    await expect(notice).not.toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Check original order" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Paying in Instagram" }),
+    ).not.toBeVisible();
+    assert.equal(calls.submissions.length, 1);
+    flow.releaseSubmission();
+  });
+}
+
+test("simulated Instagram denied clipboard leaves a selectable safe link", async (t) => {
+  const { open, ctx } = await finalFixture(t, {
+    browserContext: { userAgent: instagramAgents.ios },
+  });
+  await ctx.addInitScript(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async () => {
+          throw new DOMException("denied", "NotAllowedError");
+        },
+      },
+    }),
+  );
+  const page = await open();
+  const notice = page.getByRole("region", { name: "Paying in Instagram" });
+  await notice.getByRole("button", { name: "Copy store link" }).click();
+  await expect(notice.getByLabel("Store link", { exact: true })).toHaveValue(
+    origin + "/store",
+  );
+  await expect(notice.getByRole("status")).toContainText("Copy the link below");
+});
+
+test("an unsupported SDK browser gets an actionable external-browser message", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t, {
+    browserContext: { userAgent: instagramAgents.ios },
+  });
+  await ctx.addInitScript(() => {
+    window.Square.payments = () => {
+      throw Object.assign(new Error("PRIVATE_SDK_MESSAGE"), {
+        name: "BrowserNotSupportedError",
+      });
+    };
+  });
+  const page = await open();
+  await expect(
+    page.getByText(
+      "This browser cannot load secure payments. Open the store in Safari or Chrome and review your cart.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Paying in Instagram" })).toBeVisible();
+  await expect
+    .poll(() =>
+      calls.diagnostics.some((r) => r.errorCode === "square_browser_unsupported"),
+    )
+    .toBe(true);
+  assert.equal(calls.submissions.length, 0);
+  assert.ok(!JSON.stringify(calls.diagnostics).includes("PRIVATE_SDK_MESSAGE"));
+});
+
+test("simulated Instagram blocked approval returns to checkout without submitting a payment", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t, {
+    browserContext: { userAgent: instagramAgents.android },
+  });
+  await ctx.addInitScript(() => {
+    const create = window.Square.payments;
+    window.Square.payments = (...args) => {
+      const payments = create(...args),
+        afterpay = payments.afterpayClearpay;
+      payments.afterpayClearpay = async (request) => ({
+        ...(await afterpay(request)),
+        tokenize: async () => {
+          throw new DOMException("Payment window blocked", "NotAllowedError");
+        },
+      });
+      return payments;
+    };
+  });
+  const page = await open();
+  await afterpay(page);
+  await expect(page.getByRole("dialog")).toContainText("Payment window blocked");
+  assert.equal(calls.submissions.length, 0);
+  await page.getByRole("button", { name: "Return to checkout" }).click();
+  await expect(page.getByRole("region", { name: "Paying in Instagram" })).toBeVisible();
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("ordinary browsers do not receive Instagram guidance", async (t) => {
+  const { open } = await finalFixture(t);
+  const page = await open();
+  await expect(page.getByRole("radio", { name: "Afterpay", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Paying in Instagram" }),
+  ).not.toBeAttached();
+});
+
+test("cancel and retry reopens a rejected address locally until it is corrected", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t);
+  await ctx.route(origin + "/api/checkout/review", async (route) => {
+    calls.reviews.push(route.request().postDataJSON());
+    return calls.reviews.length === 1
+      ? route.fulfill({ status: 422, json: { code: "SHIPPING_ADDRESS_INVALID" } })
+      : route.fulfill({ json: { reviewed: true, totals } });
+  });
+  const page = await open();
+  await afterpay(page);
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  // Cancellation retires the previous challenge. Explicitly solve a new one.
+  await expect(
+    page.getByRole("button", { name: "Continue with Afterpay", exact: true }),
+  ).toBeDisabled();
+  await page.evaluate(() => window.completeCheckoutChallenge());
+  await afterpay(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("We could not verify this shipping address");
+  assert.equal(calls.reviews.length, 1);
+  assert.equal(calls.submissions.length, 0);
+  await dialog.getByLabel("Street address", { exact: true }).fill("2 Main Street");
+  await dialog.getByRole("button", { name: "Save and continue" }).click();
+  await expect.poll(() => calls.submissions.length).toBe(1);
+  assert.equal(calls.reviews.length, 2);
+});
+
+test("unsupported SDK is terminal across payment selections", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t);
+  await ctx.addInitScript(() => {
+    window.Square.payments = () => {
+      throw Object.assign(new Error("PRIVATE"), { name: "BrowserNotSupportedError" });
+    };
+  });
+  const page = await open();
+  await expect(page.getByText(/This browser cannot load secure payments/)).toBeVisible();
+  for (const method of ["Afterpay", "Cash App Pay"]) {
+    await page.getByRole("radio", { name: method, exact: true }).click();
+    await expect(
+      page.getByText(/This browser cannot load secure payments/),
+    ).toBeVisible();
+    await expect(page.getByText(/Loading payment method/)).not.toBeVisible();
+    if (method === "Afterpay")
+      await expect(
+        page.getByRole("button", { name: "Continue with Afterpay", exact: true }),
+      ).toBeDisabled();
+  }
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("an unsupported SDK during original-order recovery never suggests changing browsers", async (t) => {
+  const { open, ctx, flow, calls } = await finalFixture(t, {
+    browserContext: { userAgent: instagramAgents.ios },
+  });
+  flow.holdSubmission = true;
+  const page = await open();
+  await afterpay(page);
+  await expect.poll(() => calls.submissions.length).toBe(1);
+  await ctx.addInitScript(() => {
+    window.Square.payments = () => {
+      throw Object.assign(new Error("PRIVATE"), { name: "BrowserNotSupportedError" });
+    };
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Check original order" })).toBeVisible();
+  await expect(
+    page.getByText(
+      /Secure payments cannot load in this browser. Check your original order/,
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/Open the store in Safari or Chrome/)).not.toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Paying in Instagram" }),
+  ).not.toBeVisible();
+  assert.equal(calls.submissions.length, 1);
+  flow.releaseSubmission();
+});
+
+for (const phase of ["create", "attach"])
+  test(`a card-specific unsupported ${phase} error leaves other methods available`, async (t) => {
+    const { open, ctx, calls } = await finalFixture(t);
+    await ctx.addInitScript((phase) => {
+      const create = window.Square.payments;
+      window.Square.payments = (...args) => {
+        const payments = create(...args);
+        const card = payments.card;
+        const fail = () => {
+          throw Object.assign(new Error("PRIVATE"), { name: "BrowserNotSupportedError" });
+        };
+        payments.card =
+          phase === "create"
+            ? async () => fail()
+            : async (...input) => ({
+                ...(await card(...input)),
+                attach: async () => fail(),
+              });
+        return payments;
+      };
+    }, phase);
+    const page = await open();
+    await expect(
+      page.getByText(
+        "Secure card payments cannot load in this browser. Choose another available payment method.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Retry card fields" }),
+    ).not.toBeVisible();
+    await afterpay(page);
+    await expect.poll(() => calls.submissions.length).toBe(1);
+  });
+
+for (const [method, factory] of [
+  ["Afterpay", "afterpayClearpay"],
+  ["Cash App Pay", "cashAppPay"],
+]) {
+  test(`an unsupported ${method} is local to that method`, async (t) => {
+    const { open, ctx, calls } = await finalFixture(t);
+    await ctx.addInitScript((factory) => {
+      const create = window.Square.payments;
+      window.Square.payments = (...args) => {
+        const payments = create(...args);
+        payments[factory] = async () => {
+          throw Object.assign(new Error("PRIVATE"), { name: "BrowserNotSupportedError" });
+        };
+        return payments;
+      };
+    }, factory);
+    const page = await open();
+    await page.getByRole("radio", { name: method, exact: true }).click();
+    await expect(
+      page.getByText(
+        `${method} is not supported in this browser. Choose another available payment method.`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Retry", exact: true }),
+    ).not.toBeVisible();
+    await page.getByRole("radio", { name: "Credit card", exact: true }).click();
+    await expect(
+      page.getByText(/This browser cannot load secure payments/),
+    ).not.toBeVisible();
+    assert.equal(calls.submissions.length, 0);
+  });
+}
