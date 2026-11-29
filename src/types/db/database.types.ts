@@ -86,6 +86,7 @@ export type Database = {
           {
             foreignKeyName: "analytics_consent_receipts_dataset_id_fkey"
             columns: ["dataset_id"]
+            isOneToOne: false
             referencedRelation: "analytics_datasets"
             referencedColumns: ["dataset_id"]
           },
@@ -153,6 +154,7 @@ export type Database = {
           {
             foreignKeyName: "analytics_fact_versions_dataset_id_fkey"
             columns: ["dataset_id"]
+            isOneToOne: false
             referencedRelation: "analytics_datasets"
             referencedColumns: ["dataset_id"]
           },
@@ -205,12 +207,14 @@ export type Database = {
           {
             foreignKeyName: "analytics_order_context_dataset_id_fkey"
             columns: ["dataset_id"]
+            isOneToOne: false
             referencedRelation: "analytics_datasets"
             referencedColumns: ["dataset_id"]
           },
           {
             foreignKeyName: "analytics_order_context_dataset_id_receipt_id_fkey"
             columns: ["dataset_id", "receipt_id"]
+            isOneToOne: false
             referencedRelation: "analytics_consent_receipts"
             referencedColumns: ["dataset_id", "receipt_id"]
           },
@@ -260,6 +264,7 @@ export type Database = {
           {
             foreignKeyName: "analytics_publication_outbox_dataset_id_fact_id_revision_fkey"
             columns: ["dataset_id", "fact_id", "revision"]
+            isOneToOne: true
             referencedRelation: "analytics_fact_versions"
             referencedColumns: ["dataset_id", "fact_id", "revision"]
           },
@@ -2569,19 +2574,16 @@ export type Database = {
         Args: { p_dependency: string; p_lease_seconds: number; p_limit: number }
         Returns: string
       }
-      apply_checkout_dispute_receipt: {
-        Args: { p_dispute: Json; p_event_id: string; p_order_id: string }
-        Returns: undefined
-      }
-      apply_checkout_payment_with_analytics: {
-        Args: { p_fact: Json; p_provider_time: string; p_source: Json; p_review?: string }
-        Returns: Json
-      }
-      apply_checkout_financial_fact: {
-        Args: { p_fact: Json; p_provider_time: string; p_review?: string }
-        Returns: Json
-      }
-      analytics_append_fact: { Args: { p_fact: Json }; Returns: string }
+      activate_analytics_dataset:
+        | { Args: { p_at: string; p_environment: string }; Returns: Json }
+        | {
+            Args: {
+              p_at: string
+              p_environment: string
+              p_history_mode: string
+            }
+            Returns: Json
+          }
       analytics_accept_current_consent: {
         Args: {
           p_consent_version: number
@@ -2590,11 +2592,8 @@ export type Database = {
         }
         Returns: string
       }
+      analytics_append_fact: { Args: { p_fact: Json }; Returns: string }
       analytics_claim_batch: {
-        Args: { p_dataset_id: string; p_lease_seconds: number; p_limit: number }
-        Returns: Json
-      }
-      analytics_claim_purchase_batch: {
         Args: { p_dataset_id: string; p_lease_seconds: number; p_limit: number }
         Returns: Json
       }
@@ -2608,6 +2607,10 @@ export type Database = {
           lease_token: string
           publication_id: string
         }[]
+      }
+      analytics_claim_purchase_batch: {
+        Args: { p_dataset_id: string; p_lease_seconds: number; p_limit: number }
+        Returns: Json
       }
       analytics_commerce_query: {
         Args: {
@@ -2636,35 +2639,66 @@ export type Database = {
         }
         Returns: boolean
       }
-      analytics_record_operational_outcome: {
-        Args: { p_dataset_id: string; p_outcome: Json }
-        Returns: undefined
-      }
-      activate_analytics_dataset:
-        | { Args: { p_at: string; p_environment: string }; Returns: Json }
-        | { Args: { p_at: string; p_environment: string; p_history_mode: string }; Returns: Json }
-      analytics_refresh_claim: { Args: { p_dataset_id: string }; Returns: Json }
-      analytics_report_privacy_epoch: { Args: { p_dataset_id: string }; Returns: string }
-      analytics_refresh_snapshot: { Args: { p_dataset_id: string; p_token: string }; Returns: Json }
-      analytics_refresh_finish: { Args: { p_dataset_id: string; p_token: string; p_result: string; p_observed_at: string | null }; Returns: boolean }
-      analytics_native_probe: { Args: { p_dataset_id: string }; Returns: Json }
-      analytics_record_native_retention: { Args: { p_dataset_id: string; p_months: number | null; p_retained_from: string | null; p_verified_at: string }; Returns: boolean }
-      analytics_native_advance: { Args: { p_dataset_id: string; p_last_id: string }; Returns: boolean }
       analytics_has_active_journey_link: {
         Args: { p_dataset_id: string; p_order_id: string; p_session_id: string }
         Returns: boolean
+      }
+      analytics_native_advance: {
+        Args: { p_dataset_id: string; p_last_id: string }
+        Returns: boolean
+      }
+      analytics_native_probe: { Args: { p_dataset_id: string }; Returns: Json }
+      analytics_observer_clock: {
+        Args: { p_dataset_id: string }
+        Returns: string
       }
       analytics_read_history_evidence: {
         Args: { p_dataset_id: string }
         Returns: Json
       }
       analytics_reconciliation_snapshot: {
-        Args: { p_dataset_id: string; p_end: string; p_limit: number; p_start: string }
+        Args: {
+          p_dataset_id: string
+          p_end: string
+          p_limit: number
+          p_start: string
+        }
         Returns: Json
       }
       analytics_reconciliation_source: {
         Args: { p_dataset_id: string; p_end: string; p_start: string }
         Returns: Json
+      }
+      analytics_record_native_retention: {
+        Args: {
+          p_dataset_id: string
+          p_months: number
+          p_retained_from: string
+          p_verified_at: string
+        }
+        Returns: boolean
+      }
+      analytics_record_operational_outcome: {
+        Args: { p_dataset_id: string; p_outcome: Json }
+        Returns: undefined
+      }
+      analytics_refresh_claim: { Args: { p_dataset_id: string }; Returns: Json }
+      analytics_refresh_finish: {
+        Args: {
+          p_dataset_id: string
+          p_observed_at: string
+          p_result: string
+          p_token: string
+        }
+        Returns: boolean
+      }
+      analytics_refresh_snapshot: {
+        Args: { p_dataset_id: string; p_token: string }
+        Returns: Json
+      }
+      analytics_report_privacy_epoch: {
+        Args: { p_dataset_id: string }
+        Returns: string
       }
       analytics_revoke_receipt: {
         Args: { p_dataset_id: string; p_receipt_id: string }
@@ -2682,6 +2716,23 @@ export type Database = {
       analytics_valid_payload: {
         Args: { p_kind: string; p_payload: Json }
         Returns: boolean
+      }
+      apply_checkout_dispute_receipt: {
+        Args: { p_dispute: Json; p_event_id: string; p_order_id: string }
+        Returns: undefined
+      }
+      apply_checkout_financial_fact: {
+        Args: { p_fact: Json; p_provider_time: string; p_review?: string }
+        Returns: Json
+      }
+      apply_checkout_payment_with_analytics: {
+        Args: {
+          p_fact: Json
+          p_provider_time: string
+          p_review?: string
+          p_source: Json
+        }
+        Returns: Json
       }
       attach_square_checkout_order: {
         Args: {
@@ -2934,12 +2985,12 @@ export type Database = {
         Args: { p_order_id: string; p_reason: string }
         Returns: boolean
       }
-      reserve_checkout_inventory_v2_with_analytics: {
-        Args: { p_request: Json; p_analytics: Json }
-        Returns: Json
-      }
       reserve_checkout_inventory_v2: {
         Args: { p_request: Json }
+        Returns: Json
+      }
+      reserve_checkout_inventory_v2_with_analytics: {
+        Args: { p_analytics: Json; p_request: Json }
         Returns: Json
       }
       reserve_square_checkout_inventory:
@@ -2992,10 +3043,6 @@ export type Database = {
             }
             Returns: Json
           }
-      reserve_square_checkout_inventory_with_analytics: {
-        Args: { p_checkout: Json; p_analytics: Json }
-        Returns: Json
-      }
       reserve_square_checkout_inventory_with_address: {
         Args: {
           p_cart_hash: string
@@ -3016,6 +3063,10 @@ export type Database = {
           p_total_cents: number
           p_user_id: string
         }
+        Returns: Json
+      }
+      reserve_square_checkout_inventory_with_analytics: {
+        Args: { p_analytics: Json; p_checkout: Json }
         Returns: Json
       }
       reserve_square_checkout_inventory_without_billing: {
@@ -3040,6 +3091,7 @@ export type Database = {
         }
         Returns: Json
       }
+      resolve_current_prices: { Args: { p_selection: Json }; Returns: Json }
       save_specialty_product: {
         Args: {
           p_actor_id: string
