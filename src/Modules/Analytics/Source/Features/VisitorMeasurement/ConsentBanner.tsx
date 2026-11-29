@@ -93,7 +93,7 @@ export function ConsentBanner({
     >
       <div className="flex items-center justify-between gap-2">
         <h2 id={headingId} className="font-semibold">
-          Shopping analytics and masked checkout recordings
+          Shopping analytics
         </h2>
         <button
           ref={attachCloseButton}
@@ -110,15 +110,15 @@ export function ConsentBanner({
           ? "Analytics and recordings are off on this device. We’ll retry saving your choice when you’re online."
           : !canAccept && state.choice !== "accepted"
             ? "Optional analytics and recordings are off in this browser."
-            : "With your permission, we use PostHog to understand how people shop and replay masked checkout interactions where recording is enabled, so we can fix problems. When you’re signed in, shopping analytics can be linked to your account."}
+            : "We use PostHog analytics and masked checkout recordings to improve your shopping experience."}
       </p>
       {!pending && (
         <p className="mt-2 text-sm">
-          You can keep shopping and change your choice anytime.{" "}
+          Change your choice anytime.{" "}
           {state.choice === "loading" || state.choice === "unavailable"
             ? "You can decline while we check your saved choice."
             : state.choice === "unknown"
-              ? "Closing leaves analytics and recordings off."
+              ? "Closing leaves optional tools off."
               : "Closing keeps your saved choice."}
         </p>
       )}
@@ -133,7 +133,7 @@ export function ConsentBanner({
           prefetch={false}
           className={`rounded-sm underline underline-offset-2 ${focusStyle}`}
         >
-          How we use analytics and recordings
+          Privacy policy
         </Link>
       </p>
       {error && (
@@ -145,19 +145,21 @@ export function ConsentBanner({
         <button
           type="button"
           disabled={busy}
+          aria-label={pending ? "Retry saving" : "Decline analytics and recordings"}
           className={actionStyle}
           onClick={() => void choose("declined")}
         >
-          {pending ? "Retry saving" : "Decline analytics and recordings"}
+          {pending ? "Retry saving" : "Decline"}
         </button>
         {!pending && canAccept && (
           <button
             type="button"
             disabled={busy}
+            aria-label="Allow analytics and recordings"
             className={actionStyle}
             onClick={() => void choose("accepted")}
           >
-            Allow analytics and recordings
+            Allow
           </button>
         )}
       </div>
