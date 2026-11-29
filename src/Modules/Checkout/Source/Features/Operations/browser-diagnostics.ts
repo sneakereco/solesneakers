@@ -18,6 +18,8 @@ export function reportCheckoutDiagnostic(
       latencyMs: safe.latency_ms ?? 0,
       errorType: safe.errorType,
       errorCode: safe.errorCode,
+      addressResult: safe.addressResult,
+      addressAction: safe.addressAction,
     };
     void fetch("/api/checkout/diagnostics", {
       method: "POST",
@@ -45,8 +47,14 @@ export function createCheckoutDiagnostics(
   let started = performance.now();
   let finished = false;
   let emitted = 0;
-  const emit = (outcome: BrowserDiagnostic["outcome"], error?: unknown) => {
-    if (emitted++ >= 12) return;
+  const emit = (
+    outcome: BrowserDiagnostic["outcome"],
+    error?: unknown,
+    address?: Pick<BrowserDiagnostic, "addressResult" | "addressAction">,
+  ) => {
+    // Reserve the final slot even when repeated address reviews fill the budget.
+    if (emitted >= (finished ? 12 : 11)) return;
+    emitted++;
     reportCheckoutDiagnostic({
       interactionId,
       paymentMethod,
@@ -54,10 +62,17 @@ export function createCheckoutDiagnostics(
       outcome,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
       error,
+      ...address,
     });
   };
   emit("observed");
   return {
+    addressReview(
+      addressResult: NonNullable<BrowserDiagnostic["addressResult"]>,
+      addressAction: NonNullable<BrowserDiagnostic["addressAction"]>,
+    ) {
+      if (!finished) emit("review", undefined, { addressResult, addressAction });
+    },
     phase(next: BrowserDiagnostic["phase"]) {
       if (finished || next === phase) return;
       emit("completed");

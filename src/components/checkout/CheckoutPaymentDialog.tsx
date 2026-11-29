@@ -165,7 +165,9 @@ function PaymentDialogContent({
           {(walletReview
             ? "Your wallet left out a few details. Complete them below to finish this payment."
             : addressReview
-              ? "Choose the shipping address to use for this payment."
+              ? addressReview.suggestedAddress
+                ? "Choose the shipping address to use for this payment."
+                : "We could not verify this shipping address as deliverable. Check the street, apartment, city, state, and ZIP code, then save your correction."
               : totalReview !== null
                 ? "The address changed your total. Confirm the amount before continuing."
                 : cashAppReapproval

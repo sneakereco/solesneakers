@@ -21,6 +21,9 @@ export function CheckoutPaymentPanel({
   cardHost,
   cardLoading,
   cardLoadError,
+  browserUnsupported,
+  cardUnsupported,
+  canSwitchBrowser = false,
   onRetryCard,
   cardErrors,
   cashAppCanPay,
@@ -51,6 +54,9 @@ export function CheckoutPaymentPanel({
   cardHost?: RefObject<HTMLDivElement | null>;
   cardLoading?: boolean;
   cardLoadError?: boolean;
+  browserUnsupported?: boolean;
+  cardUnsupported?: boolean;
+  canSwitchBrowser?: boolean;
   onRetryCard?: () => void;
   cardBrand?: string | null;
   cardErrors?: Record<string, string>;
@@ -92,6 +98,13 @@ export function CheckoutPaymentPanel({
       <p className="mt-1 text-sm text-zinc-500">
         All transactions are secure and encrypted.
       </p>
+      {browserUnsupported && (
+        <p role="status" className="mt-3 text-sm text-zinc-600">
+          {canSwitchBrowser
+            ? "This browser cannot load secure payments. Open the store in Safari or Chrome and review your cart."
+            : "Secure payments cannot load in this browser. Check your original order before trying another payment."}
+        </p>
+      )}
       <div
         className="mt-4"
         role="radiogroup"
@@ -179,19 +192,25 @@ export function CheckoutPaymentPanel({
                         className="min-w-0"
                       />
                       {cardLoading && selected && <CardFieldsSkeleton />}
-                      {cardLoadError && selected && (
+                      {cardLoadError && selected && !browserUnsupported && (
                         <div>
                           <p role="status">
-                            Secure payment fields could not be loaded. Please retry.
+                            {cardUnsupported
+                              ? canSwitchBrowser
+                                ? "Secure card payments cannot load in this browser. Choose another available payment method."
+                                : "Secure card payments cannot load in this browser. Check your original order before trying another payment."
+                              : "Secure payment fields could not be loaded. Please retry."}
                           </p>
-                          <button
-                            type="button"
-                            className="mt-2 underline"
-                            disabled={isPaying}
-                            onClick={onRetryCard}
-                          >
-                            Retry card fields
-                          </button>
+                          {!cardUnsupported && (
+                            <button
+                              type="button"
+                              className="mt-2 underline"
+                              disabled={isPaying}
+                              onClick={onRetryCard}
+                            >
+                              Retry card fields
+                            </button>
+                          )}
                         </div>
                       )}
                       {cardErrors &&
@@ -314,7 +333,13 @@ export function CheckoutPaymentPanel({
             event.preventDefault();
             onPay();
           }}
-          aria-busy={selectedMethod === "afterpay" && !afterpayReady && !onRetryMethod}
+          aria-busy={
+            selectedMethod === "afterpay" &&
+            !afterpayReady &&
+            !onRetryMethod &&
+            !browserUnsupported &&
+            !methodMessage
+          }
           className="mt-5 flex h-12 w-full items-center justify-center rounded-xl bg-zinc-950 px-6 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-zinc-400"
         >
           {isPaying
