@@ -1,14 +1,13 @@
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { fixture, scope, sale, day } from "./commerce-fixture";
-import { compileBehaviorArchive } from "../../../Source/Features/EventDelivery/behavior-archive";
 import type {
   CompiledQuery,
   SavedReportEndpoint,
 } from "../../../Source/Features/Reporting/query-contract";
 import type { ReportingDependencies } from "../../../Source/Features/Reporting/report-service";
-import { visitorEndpoints } from "../../../Source/Features/Reporting/queries/visitors";
-import { acquisitionEndpoints } from "../../../Source/Features/Reporting/queries/acquisition";
-import { productEndpoints } from "../../../Source/Features/Reporting/queries/products";
+import { visitorEndpoints } from "./oracle/visitors";
+import { acquisitionEndpoints } from "./oracle/acquisition";
+import { productEndpoints } from "./oracle/products";
 const sid = (n: number, at = day) => {
   const hex = Date.parse(at).toString(16).padStart(12, "0");
   return (
@@ -72,27 +71,6 @@ export function makeAudienceFixture(
         new Date(String(a)).getUTCMonth()
       : Math.floor((Date.parse(String(b)) - Date.parse(String(a))) / 1000),
   );
-  const fields = [
-    "dataset_id",
-    "event_uuid",
-    "event_name",
-    "occurred_at",
-    "visitor_id",
-    "session_id",
-    "pathname",
-    "device",
-    "product_id",
-    "variant_id",
-    "landing_pathname",
-    "referrer_host",
-    ...["discovery", "session"].flatMap((p) =>
-      ["source", "channel", "campaign", "placement"].map((d) => p + "_" + d),
-    ),
-    "result_count",
-    "concept_kind",
-    "concept_id",
-  ];
-  db.exec("create table analytics_behavior_export(" + fields.join(",") + ")");
   const defs = [
     ...visitorEndpoints(dataset),
     ...acquisitionEndpoints(dataset),
@@ -118,19 +96,12 @@ export function makeAudienceFixture(
     const columns = st.columns().map((c) => c.name);
     return { columns, results: rs.map((r) => columns.map((c) => r[c])), hasMore: false };
   };
-  const deps: ReportingDependencies = {
+  const deps = {
     dataset,
     now: new Date("2026-07-01T04:01:00Z"),
-    history: {
-      archive: cutoff ? [{ start: activatedAt, end: cutoff }] : [],
-      native: [{ start: cutoff ?? activatedAt, end: "2026-08-01T00:00:00Z" }],
-      observation: {
-        sourceFreshThrough: "2026-07-01T04:00:00Z",
-        observedAt: "2026-07-01T04:00:00Z",
-      },
-    },
+    direct: { behaviorConfigured: true, nativeRetention: null },
     execute,
-  };
+  } satisfies ReportingDependencies;
   const pid = "11111111-1111-4111-8111-111111111111",
     vid = "22222222-2222-4222-8222-222222222222";
   let sequence = 0;
@@ -192,51 +163,10 @@ export function makeAudienceFixture(
     deps,
     event,
     sid,
-    archive(n: number, at: string, visitor: string) {
-      const cols =
-        "dataset_id,event_uuid,event_name,occurred_at,visitor_id,session_id,pathname,device";
-      db.prepare(
-        "insert into analytics_behavior_export(" + cols + ") values(?,?,?,?,?,?,?,?)",
-      ).run(
-        scope.datasetId,
-        sid(n, at),
-        "public_page_viewed",
-        at,
-        visitor,
-        sid(n, at),
-        "/",
-        "mobile",
-      );
-    },
     sale: putSale,
     link,
     pid,
     vid,
-    populateArchivedSessions(n: number) {
-      const put = db.prepare(
-        "insert into analytics_behavior_export(dataset_id,event_uuid,event_name,occurred_at,visitor_id,session_id,pathname,device) values(?,?,'public_page_viewed',?,?,?,'/','mobile')",
-      );
-      db.exec("begin");
-      for (let i = 1; i <= n; i++) {
-        const id = sid(i);
-        put.run(dataset.datasetId, id, day, id, id);
-      }
-      db.exec("commit");
-    },
-    archiveNativeJourney() {
-      const projection = sqliteSql(compileBehaviorArchive(dataset))
-        .replace("{data_interval_start} - INTERVAL 2 DAY", ":lower")
-        .replace("{data_interval_end}", ":upper");
-      db.prepare(
-        "insert into analytics_behavior_export(" +
-          fields.join(",") +
-          ") select " +
-          fields.join(",") +
-          " from (" +
-          projection +
-          ")",
-      ).run({ lower: "2026-06-01T00:00:00Z", upper: "2026-06-12T00:00:00Z" });
-    },
     journey() {
       const buyer = "sole-buyer:v1:" + "a".repeat(64);
       db.prepare("insert into person_distinct_ids values (?,?),(?,?)").run(

@@ -103,7 +103,6 @@ it("accepts the scalar variables and bounds emitted by every direct and mixed re
     environment: "staging",
     activatedAt: "2024-01-01T00:00:00+00:00",
     schemaVersion: 2,
-    financialSource: "warehouse",
     behaviorArchiveCutoff: null,
   } as const;
   const request = (report: string) =>

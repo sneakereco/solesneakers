@@ -2,7 +2,7 @@ import "server-only";
 import { datasetScopeSchema, type DatasetScope } from "../../CommerceFacts/contract";
 import scalars from "../../CommerceFacts/fact-scalar-schemas.json";
 import { DATASET_IDS } from "../../Configuration/dataset";
-import { compileNativeBehaviorSql } from "../../EventDelivery/behavior-archive";
+import { compileNativeBehaviorSql } from "../../EventDelivery/native-observations";
 import { analyticsInstantMicros, parseHogqlInstant } from "../../EventDelivery/instant";
 import { REPORT_TIMEZONE, type ReportRequest } from "../../ReportContract/types";
 import { dimensions } from "../../VisitorMeasurement/contract";

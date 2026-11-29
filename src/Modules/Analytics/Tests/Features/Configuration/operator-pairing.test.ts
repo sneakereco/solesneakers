@@ -1,8 +1,5 @@
 import { validEnv } from "./config-fixture";
-import {
-  pairOwnerProject,
-  readNativeRetention,
-} from "../../../Source/Features/Configuration/operator-pairing";
+import { pairOwnerProject } from "../../../Source/Features/Configuration/operator-pairing";
 import { readServerAnalyticsConfig } from "../../../Source/Features/Configuration/server-config";
 
 const org = "a7261a18-126b-49e5-9add-a92381af087a";
@@ -57,38 +54,4 @@ test("rejects stage/prod project reuse before contacting the provider", async ()
     ),
   ).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
-});
-
-test("reads the effective current retention from the paired project's GET-only resource", async () => {
-  const config = await pairOwnerProject(env, "staging", fetchMetadata(metadata));
-  const fetch = fetchMetadata({
-    retention_months: 24,
-    retained_from: "2024-11-27",
-    plan_retention_months: 84,
-  });
-  await expect(
-    readNativeRetention(config, env.POSTHOG_OPERATOR_API_KEY, fetch),
-  ).resolves.toEqual({ months: 24, retainedFrom: "2024-11-27" });
-  expect(fetch).toHaveBeenCalledWith(
-    config.apiHost + "/api/projects/741/events_retention/",
-    expect.objectContaining({
-      method: "GET",
-      redirect: "error",
-      headers: { Authorization: "Bearer " + env.POSTHOG_OPERATOR_API_KEY },
-    }),
-  );
-  await expect(
-    readNativeRetention(
-      config,
-      env.POSTHOG_OPERATOR_API_KEY,
-      fetchMetadata({ retention_months: null, retained_from: null }),
-    ),
-  ).resolves.toEqual({ months: null, retainedFrom: null });
-  await expect(
-    readNativeRetention(
-      config,
-      env.POSTHOG_OPERATOR_API_KEY,
-      fetchMetadata({ max_retention_months: 84 }),
-    ),
-  ).rejects.toThrow();
 });

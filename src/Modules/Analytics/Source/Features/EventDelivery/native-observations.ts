@@ -1,10 +1,5 @@
 import "server-only";
 import { datasetScopeSchema, type DatasetScope } from "../CommerceFacts/contract";
-import {
-  behaviorHistoryCoverage,
-  type HistoryEvidence,
-  type HistoryInterval,
-} from "./history-source";
 import scalar from "../CommerceFacts/fact-scalar-schemas.json";
 import { DATASET_IDS } from "../Configuration/dataset";
 import { parseHogqlInstant } from "./instant";
@@ -39,7 +34,7 @@ const columns = [
 function nativeProjection(scope: DatasetScope, timePredicate: string): string {
   datasetScopeSchema.parse(scope);
   if (scope.datasetId !== DATASET_IDS[scope.environment] || scope.schemaVersion !== 2)
-    throw new Error("Invalid archive scope");
+    throw new Error("Invalid native observation scope");
   const activation = scope.activatedAt;
   const uuid = scalar.id.pattern;
   const visitor =
@@ -83,15 +78,7 @@ function nativeProjection(scope: DatasetScope, timePredicate: string): string {
  OR (event IN (${productEvents}) AND match(properties.product_id,'${uuid}') AND properties.pathname=concat('/store/',properties.product_id)
  AND (event NOT IN (${variantEvents}) OR match(properties.variant_id,'${uuid}')) AND (event!='product_added_to_cart' OR properties.quantity=1)))`;
 }
-export function compileBehaviorArchive(scope: DatasetScope): string {
-  return nativeProjection(
-    scope,
-    "timestamp >= {data_interval_start} - INTERVAL 2 DAY AND timestamp < {data_interval_end}",
-  );
-}
-
-// Native event UUIDs and Postgres UUID columns can arrive with different connector
-// types. Normalize optional and required identifiers before either history read.
+// Normalize identifier types before aggregating native observations.
 const idColumns = new Set<string>([
   "event_uuid",
   "session_id",
@@ -114,41 +101,4 @@ export function compileNativeBehaviorSql(scope: DatasetScope): string {
     `SELECT ${reportColumns} FROM (${recent})`,
     observationColumns,
   );
-}
-
-// Endpoint SQL uses a fixed query shape. Provision this for the activated dataset and
-// re-version if its storage cutoff changes. Request variables remain scalar instants.
-export function compileBehaviorHistorySql(scope: DatasetScope): string {
-  const cutoff = scope.behaviorArchiveCutoff;
-  const bound = cutoff
-    ? parseHogqlInstant(`'${datasetScopeSchema.parse(scope).behaviorArchiveCutoff}'`)
-    : null;
-  const recent = nativeProjection(
-    scope,
-    `timestamp >= ${start} AND timestamp < ${end}` +
-      (bound ? ` AND timestamp >= ${bound}` : ""),
-  );
-  const archive = bound
-    ? ` UNION ALL SELECT ${reportColumns} FROM analytics_behavior_export
- WHERE dataset_id='${scope.datasetId}' AND occurred_at >= ${start} AND occurred_at < ${end} AND occurred_at < ${bound}`
-    : "";
-  return deduplicateObservations(
-    `SELECT ${reportColumns} FROM (${recent})${archive}`,
-    "*",
-  );
-}
-export function behaviorReportAvailability(
-  scope: DatasetScope,
-  requested: HistoryInterval,
-  evidence: HistoryEvidence,
-) {
-  const gaps = behaviorHistoryCoverage(
-    requested,
-    scope.behaviorArchiveCutoff,
-    evidence.archive,
-    evidence.native,
-  );
-  return gaps.length
-    ? { available: false as const, gaps }
-    : { available: true as const, gaps };
 }

@@ -47,7 +47,7 @@ begin
   );
   purchase_id := public.analytics_append_fact(candidate);
   if public.analytics_append_fact(candidate) is distinct from purchase_id then
-    raise exception 'legacy append replay changed the publication ID';
+    raise exception 'purchase append replay changed the publication ID';
   end if;
   perform public.analytics_append_fact(candidate || '{"revision":2}'::jsonb);
   other_id := public.analytics_append_fact(candidate || '{"datasetId":"purchase-claim-other"}'::jsonb);
@@ -85,17 +85,12 @@ begin
     raise exception 'exhausted purchase lease not accounted for';
   end if;
   if (select count(*) from public.analytics_publication_outbox
-      where dataset_id = 'purchase-claim-test' and status = 'pending' and attempts = 0) <> 1001 then
+      where dataset_id = 'purchase-claim-test' and status = 'pending' and attempts = 0) <> 1000 then
     raise exception 'purchase claim touched excluded revisions or business queue rows';
-  end if;
-  packet := public.analytics_claim_batch('purchase-claim-test', 1, 30);
-  if jsonb_array_length(packet->'jobs') <> 1
-    or (packet#>'{jobs,0,fact}') is distinct from '{}'::jsonb then
-    raise exception 'legacy claim did not pick finance backlog first';
   end if;
 end;
 $$;
 
-select 'PASS purchase claim ACL, finance backlog exclusion, first revision, retries, fencing, exhaustion, and legacy compatibility';
+select 'PASS purchase claim ACL, finance backlog exclusion, first revision, retries, fencing, exhaustion and historical backlog preservation';
 
 rollback;

@@ -19,7 +19,7 @@ it("projects the acquisition URL selector out of the API scope", () => {
       .attribution,
   ).toBe("purchase-session");
 });
-it("uses view-specific filters and ignores unverified traffic when ranking financials", async () => {
+it("uses view-specific filters and preserves commerce with unavailable traffic when ranking financials", async () => {
   const f = makeAudienceFixture();
   f.journey();
   f.sale("guest", "guest");
@@ -45,7 +45,7 @@ it("uses view-specific filters and ignores unverified traffic when ranking finan
   });
   const gap = await getReport(
     { ...request("acquisition"), report: "acquisition" },
-    { ...f.deps, history: { native: [], archive: [], observation: null } },
+    { ...f.deps, direct: { ...f.deps.direct, behaviorConfigured: false } },
   );
   expect(
     gap.data?.purchaseSession.sources.rows.every((row) => row.sessions === null),
@@ -167,6 +167,12 @@ it.each(["sole_analytics_acquisition", "sole_analytics_acquisition_series"])(
         },
       },
     );
-    expect(r.state).toBe("unavailable");
+    expect(r.data?.discovery).toBeDefined();
+    expect(r.coverage).toContainEqual(
+      expect.objectContaining({
+        code: "component-unavailable",
+        metric: endpoint.endsWith("_series") ? "purchaseSeries" : "purchaseSession",
+      }),
+    );
   },
 );

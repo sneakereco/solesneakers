@@ -1,11 +1,11 @@
 import { parseReportRequest } from "../../../Source/Features/ReportContract/filters";
-import { request, older, day } from "./commerce-fixture";
+import { request, older } from "./commerce-fixture";
 import * as service from "../../../Source/Features/Reporting/report-service";
 import { makeAudienceFixture } from "./audience-fixture";
 
 it("counts purchasing sessions once independently of order and buyer authority", async () => {
-  const f = makeAudienceFixture("2026-06-12T00:00:00.000Z");
-  f.populateArchivedSessions(12000);
+  const f = makeAudienceFixture();
+  for (let i = 1; i <= 3_000; i++) f.event(i, "public_page_viewed");
   for (let i = 0; i < 239; i++) {
     f.sale("order" + i, "buyer" + i);
     f.link("order" + i, (i % 228) + 1);
@@ -18,8 +18,8 @@ it("counts purchasing sessions once independently of order and buyer authority",
   expect(r.data?.summary).toMatchObject({
     confirmedOrders: 240,
     buyers: 240,
-    sessions: 12000,
-    conversion: { numerator: 228, denominator: 12000, value: 0.019 },
+    sessions: 3000,
+    conversion: { numerator: 228, denominator: 3000, value: 0.076 },
   });
   expect(r.data?.funnel[4].sessions).toBe(0);
 });
@@ -128,7 +128,7 @@ it("counts only in-frame purchases after checkout with an active explicit link",
   });
   const gap = await service.getReport(req, {
     ...f.deps,
-    history: { ...f.deps.history, native: [] },
+    direct: { ...f.deps.direct, behaviorConfigured: false },
   });
   expect(gap.data?.checkoutCompletion).toEqual({
     numerator: null,
@@ -155,31 +155,6 @@ it("groups since-activation buyers and leaves future retention months unavailabl
     observedLifetimeSpend: { cents: 17280000 },
   });
   expect(r.data?.cohorts?.[0].repeatPurchases[1].repeatPurchaseRate.value).toBeNull();
-});
-it("resolves surviving archive observations through the same current provider identity over 24 months", async () => {
-  const start = "2024-07-01T12:00:00.000Z",
-    cutoff = "2025-07-01T00:00:00.000Z",
-    f = makeAudienceFixture(cutoff, "2024-06-01T00:00:00.000Z"),
-    buyer = "sole-buyer:v1:" + "f".repeat(64);
-  f.deps.history = {
-    ...f.deps.history,
-    archive: [{ start: "2024-07-01T04:00:00Z", end: cutoff }],
-    native: [{ start: cutoff, end: "2026-07-02T00:00:00Z" }],
-  };
-  f.archive(41, start, f.sid(41, start));
-  f.event(42, "public_page_viewed", 0, buyer);
-  f.db
-    .prepare("insert into person_distinct_ids values (?,?),(?,?)")
-    .run(f.sid(41, start), "merged", buyer, "merged");
-  const req = parseReportRequest(
-    new URLSearchParams("report=customers&from=2024-07-01&to=2026-06-30"),
-    f.deps.now,
-  );
-  const r = await service.getReport({ ...req, report: "customers" }, f.deps);
-  expect(r.data).toMatchObject({ visitors: 1, sessions: 2 });
-  f.deps.history.archive = [];
-  const gap = await service.getReport({ ...req, report: "customers" }, f.deps);
-  expect(gap.data?.sessions).toBeNull();
 });
 it("retains verified overview financials on a failed optional visitor query", async () => {
   const f = makeAudienceFixture();
@@ -213,76 +188,6 @@ it("compares buyers in the preceding calendar period using the same lifetime obs
   });
   expect(r.data?.comparison).not.toHaveProperty("activeFiveMinuteVisitors");
 });
-it("bounds hybrid behavior and purchasing conversion to a verified prefix while preserving full financials", async () => {
-  const f = makeAudienceFixture("2026-06-09T04:00:00.000Z"),
-    stop = new Date(Date.parse(day) + 5000),
-    now = new Date(Date.parse(day) + 120000);
-  f.event(1, "public_page_viewed");
-  f.event(2, "public_page_viewed", 0, f.sid(2), "2026-06-10T12:01:00.000Z");
-  f.sale("late", "guest", "2026-06-10T12:01:30.000Z");
-  f.link("late", 1);
-  const deps = {
-    ...f.deps,
-    now,
-    history: {
-      archive: [],
-      native: [{ start: f.deps.dataset!.activatedAt, end: stop.toISOString() }],
-      observation: {
-        observedAt: now.toISOString(),
-        sourceFreshThrough: now.toISOString(),
-      },
-    },
-  };
-  const req = parseReportRequest(
-    new URLSearchParams("report=overview&from=2026-06-10&to=2026-06-10"),
-    now,
-  );
-  const r = await service.getReport({ ...req, report: "overview" }, deps);
-  expect(r.behaviorThrough).toBe(stop.toISOString());
-  expect(r.data?.summary).toMatchObject({
-    sessions: 1,
-    confirmedOrders: 1,
-    conversion: { numerator: 0, denominator: 1 },
-  });
-  const c = await service.getReport({ ...req, report: "customers" }, deps);
-  expect(c.data?.activeFiveMinuteVisitors).toBe(1);
-  expect(c.data?.activeWindow?.end).toBe(stop.toISOString());
-  const stale = await service.getReport(
-    { ...req, report: "customers" },
-    { ...deps, now: new Date(stop.getTime() + 300001) },
-  );
-  expect(stale.data?.activeFiveMinuteVisitors).toBeNull();
-});
-it("reports a holed recent native interval and excludes invalid session times", async () => {
-  const f = makeAudienceFixture();
-  f.event(1, "public_page_viewed");
-  f.db.exec(
-    "update events set properties=json_set(properties,'$.$session_id','11111111-1111-4111-8111-111111111111')",
-  );
-  const r = await service.getReport(
-    { ...request("customers"), report: "customers" },
-    {
-      ...f.deps,
-      history: {
-        ...f.deps.history,
-        native: [
-          { start: "2026-06-01T00:00:00Z", end: "2026-07-01T03:57:00Z" },
-          { start: "2026-07-01T03:59:00Z", end: "2026-07-01T04:01:00Z" },
-        ],
-      },
-    },
-  );
-  expect(r.data).toMatchObject({
-    sessions: 0,
-    activeWindow: null,
-    activeFiveMinuteVisitors: null,
-  });
-  expect(r.coverage).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ metric: "sessions", missingCount: 1 }),
-    ]),
-  );
-});
 it("honors a latest revocation and keeps a fresh anonymous session distinct", async () => {
   const f = makeAudienceFixture();
   f.journey();
@@ -303,20 +208,6 @@ it("honors a latest revocation and keeps a fresh anonymous session distinct", as
     sessions: 3,
     conversion: { numerator: 0, denominator: 3 },
   });
-});
-it("preserves the same journey across native measurement and the actual minimized archive projection", async () => {
-  const native = makeAudienceFixture(),
-    archive = makeAudienceFixture("2026-06-12T00:00:00.000Z");
-  native.journey();
-  archive.journey();
-  archive.archiveNativeJourney();
-  const req = { ...request("overview"), report: "overview" as const };
-  const [a, b] = await Promise.all([
-    service.getReport(req, native.deps),
-    service.getReport(req, archive.deps),
-  ]);
-  expect(a.data?.summary).toMatchObject({ sessions: 2, visitors: 1, confirmedOrders: 1 });
-  expect(b.data).toEqual(a.data);
 });
 it("keeps verified live activity for a calendar selection wholly before activation", async () => {
   const f = makeAudienceFixture();
@@ -349,15 +240,15 @@ it("keeps verified live activity for a calendar selection wholly before activati
   expect(result.coverage.some((c) => c.code === "before-dataset-start")).toBe(true);
   expect(calls).toEqual(["sole_analytics_active"]);
 });
-it("keeps buyer evidence when behavioral history has a hole", async () => {
+it("keeps buyer evidence when native behavior is unavailable", async () => {
   const f = makeAudienceFixture();
   f.sale("unlinked", "guest");
   const r = await service.getReport(
     { ...request("customers"), report: "customers" },
-    { ...f.deps, history: { native: [], archive: [], observation: null } },
+    { ...f.deps, direct: { ...f.deps.direct, behaviorConfigured: false } },
   );
   expect(r.data).toMatchObject({ buyers: 1, sessions: null, visitors: null });
-  expect(r.coverage.some((c) => c.code === "incomplete-coverage")).toBe(true);
+  expect(r.coverage.some((c) => c.code === "component-unavailable")).toBe(true);
 });
 it("review: isolates a failed cohort result from independent buyer and visitor data", async () => {
   const f = makeAudienceFixture();
@@ -378,7 +269,7 @@ it("review: isolates a failed cohort result from independent buyer and visitor d
     expect(r.coverage.some((c) => c.metric === "cohorts")).toBe(true);
   }
 });
-it("review: preserves native-only recent activity on an events-backed canonical dataset", async () => {
+it("preserves recent native activity when the selected calendar period predates activation", async () => {
   const f = makeAudienceFixture();
   const calls: string[] = [];
   f.event(1, "public_page_viewed", 0, f.sid(1), "2026-07-01T04:00:00.000Z");
@@ -388,7 +279,6 @@ it("review: preserves native-only recent activity on an events-backed canonical 
   );
   const deps = {
     ...f.deps,
-    dataset: { ...f.deps.dataset!, financialSource: "events" as const },
     execute: (q: Parameters<typeof f.execute>[0]) => {
       calls.push(q.endpoint);
       return f.execute(q);
@@ -401,7 +291,7 @@ it("review: preserves native-only recent activity on an events-backed canonical 
     cohorts: null,
   });
   expect(calls).toEqual(["sole_analytics_active"]);
-  const finance = await service.getReport({ ...request("sales"), report: "sales" }, deps);
+  const finance = await service.getReport({ ...req, report: "sales" }, deps);
   expect(finance.data).toBeNull();
   expect(calls).toHaveLength(1);
 });
@@ -470,80 +360,4 @@ it("review: retains coverage from Overview leaders when the session section fail
       ),
     ),
   );
-});
-
-it("reports recorded native traffic across startup gaps and keeps unverified periods unknown", async () => {
-  const f = makeAudienceFixture();
-  f.event(1, "public_page_viewed");
-  f.sale("guest", "guest");
-  const dataset = { ...f.deps.dataset!, activatedAt: "2026-06-09T04:00:00.000Z" };
-  const now = new Date("2026-06-11T12:00:00Z");
-  const deps = {
-    ...f.deps,
-    dataset,
-    now,
-    history: {
-      native: [
-        { start: "2026-06-09T04:05:00Z", end: "2026-06-09T08:00:00Z" },
-        { start: "2026-06-10T04:00:00Z", end: "2026-06-11T04:00:00Z" },
-      ],
-      archive: [],
-      observation: {
-        observedAt: now.toISOString(),
-        sourceFreshThrough: now.toISOString(),
-      },
-    },
-  };
-  const report = async (from: string, native = deps.history.native) =>
-    service.getReport(
-      {
-        ...parseReportRequest(
-          new URLSearchParams({
-            report: "overview",
-            from,
-            to: "2026-06-10",
-            compare: "false",
-          }),
-          now,
-        ),
-        report: "overview",
-      },
-      { ...deps, history: { ...deps.history, native } },
-    );
-  const spans = await report("2026-06-09");
-  expect(spans.behaviorThrough).toBe("2026-06-11T04:00:00.000Z");
-  expect(spans.data?.summary).toMatchObject({
-    confirmedOrders: 1,
-    sessions: 1,
-    visitors: 1,
-  });
-  expect(spans.coverage).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        code: "incomplete-coverage",
-        metric: "behavior",
-        message: expect.stringContaining("Counts reflect recorded consented activity"),
-      }),
-    ]),
-  );
-  const later = await report("2026-06-10");
-  expect(later.behaviorThrough).not.toBeNull();
-  expect(later.data?.summary.sessions).toBe(1);
-  expect(later.coverage).not.toEqual(
-    expect.arrayContaining([expect.objectContaining({ metric: "behavior" })]),
-  );
-
-  // Expired retention metadata omits native intervals from the evidence RPC.
-  for (const native of [
-    [],
-    [{ start: "2026-06-11T04:00:00Z", end: "2026-06-11T12:00:00Z" }],
-  ]) {
-    const unverified = await report("2026-06-09", native);
-    expect(unverified.behaviorThrough).toBeNull();
-    expect(unverified.data?.summary).toMatchObject({
-      confirmedOrders: 1,
-      sessions: null,
-      visitors: null,
-    });
-  }
 });

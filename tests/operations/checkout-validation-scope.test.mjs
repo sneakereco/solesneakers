@@ -12,13 +12,13 @@ const cases = [
   ["public/lookbook.webp", false, false],
   ["src/Modules/Analytics/Source/Features/Reporting/report-store.ts", false, false],
   [
-    "src/Modules/Analytics/Source/Features/EventDelivery/observation-refresh.ts",
+    "src/Modules/Analytics/Source/Features/EventDelivery/native-observations.ts",
     false,
     false,
   ],
   ["src/Modules/Analytics/Tests/Features/Reporting/report-cache.test.ts", false, false],
   ["src/app/admin/analytics/page.tsx", false, false],
-  ["scripts/run-admin-analytics-observers.mjs", false, false],
+  ["scripts/provision-admin-analytics.mjs", false, false],
   [".github/workflows/ci.yml", false, false],
   ["scripts/checkout-validation-scope.mjs", false, false],
   ["tests/operations/checkout-validation-scope.test.mjs", false, false],
@@ -31,7 +31,7 @@ const cases = [
   ["src/components/checkout/CheckoutPaymentPanel.tsx", false, true],
   ["src/components/checkout/checkout.css", false, true],
   ["tests/browser/checkout-hardening.mjs", false, true],
-  ["supabase/migrations/20261127135000_analytics_observer_clock.sql", true, false],
+  ["supabase/migrations/20261129003732_analytics_purchase_only_outbox.sql", true, true],
   ["supabase/migrations/20261127140000_analytics_observer_clock.sql", true, true],
   ["src/app/layout.tsx", true, true],
   ["src/lib/square/client.ts", true, true],
@@ -45,29 +45,13 @@ for (const [path, database, chromium] of cases) {
   });
 }
 
-test("combines the independent database and browser requirements", () => {
-  assert.deepEqual(
-    scope([
-      "supabase/migrations/20261127135000_analytics_observer_clock.sql",
-      "src/components/checkout/checkout.css",
-    ]),
-    { database: true, chromium: true },
-  );
-});
-
-test("an observer and endpoint revision PR skips checkout gates unless it also changes checkout", () => {
+test("native configuration and report files skip checkout gates unless checkout is changed", () => {
   const analyticsChanges = [
-    ".github/workflows/analytics-observers.yml",
     ".github/workflows/ci.yml",
     "scripts/provision-admin-analytics.mjs",
-    "scripts/analytics-endpoint-revisions.mjs",
-    "scripts/resolve-analytics-observer-release.mjs",
-    "scripts/resolve-analytics-observer-deployment.mjs",
     "src/Modules/Analytics/Source/Features/Reporting/query-contract.ts",
-    "tests/operations/admin-analytics-observer-deployment.test.mjs",
     "tests/operations/admin-analytics-provision.test.mjs",
     "tests/operations/ci-parallel-validation.test.mjs",
-    "tests/operations/fixtures/analytics-active-v1.sql",
   ];
   assert.deepEqual(scope(analyticsChanges), { database: false, chromium: false });
   assert.deepEqual(scope([...analyticsChanges, "src/components/checkout/checkout.css"]), {

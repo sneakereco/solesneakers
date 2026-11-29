@@ -50,7 +50,7 @@ it("executes all seven versioned projections with only native event and identity
   const f = fixture();
   f.journey();
   f.db.exec(
-    "drop table analytics_financial_export; drop table analytics_purchase_link_export; drop table analytics_behavior_export;",
+    "drop table analytics_financial_export; drop table analytics_purchase_link_export;",
   );
   f.event(8, "sole_analytics_native_probe");
   expect(behaviorEndpoints(f.scope).map(({ name, version }) => [name, version])).toEqual([

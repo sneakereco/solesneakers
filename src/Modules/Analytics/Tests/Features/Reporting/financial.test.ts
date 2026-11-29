@@ -190,9 +190,9 @@ test("method counts use positive orders and payment-stage resolutions; credits k
     successRate: { value: 0.5 },
   });
 });
-test("compilation refuses untrusted history and malformed/unsafe provider results", async () => {
+test("compilation refuses an invalid dataset and malformed or unsafe aggregates", async () => {
   expect(() =>
-    compileFinancialQueries(request("sales"), { ...scope, financialSource: "events" }),
+    compileFinancialQueries(request("sales"), { ...scope, datasetId: "sole-production" }),
   ).toThrow();
   const f = fixture();
   f.put("order", "o", sale);
@@ -316,9 +316,7 @@ test("a bucket before activation is unavailable; the preceding equal calendar ra
   f.put("order", "o", sale);
   const r = request("sales", "compare=true");
   const dataset = { ...scope, activatedAt: "2026-06-10T11:00:00.000Z" };
-  const { executeCommerceReport } = await import(
-    "../../../Source/Features/Reporting/report-service"
-  );
+  const { executeCommerceReport } = await import("./commerce-fixture");
   const s = (await executeCommerceReport(r, dataset, (q) => f.execute(q))) as SalesData;
   expect(s.comparisonSeries?.[0].confirmedOrders).toBeNull();
   expect(s.comparisonSeries?.[0].netMerchandise.cents).toBeNull();

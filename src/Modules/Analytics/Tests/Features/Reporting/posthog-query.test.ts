@@ -12,7 +12,7 @@ import {
 jest.mock("server-only", () => ({}), { virtual: true });
 
 const query: CompiledQuery = {
-  endpoint: "sole_analytics_sales",
+  endpoint: "sole_behavior_sessions",
   version: 1,
   variables: { dataset_id: "sole-staging-v2", status: "paid" },
   limit: 1,
@@ -20,7 +20,7 @@ const query: CompiledQuery = {
 };
 
 const payload = {
-  name: "sole_analytics_sales",
+  name: "sole_behavior_sessions",
   execution_id: "02ca5b65-a269-4c45-8d4a-0c74ff3ae670",
   endpoint_version: 1,
   columns: ["confirmed_orders"],
@@ -29,8 +29,8 @@ const payload = {
 };
 
 it.each([
-  ["sole_analytics_sales", 1],
-  ["sole_analytics_products", 2],
+  ["sole_behavior_sessions", 1],
+  ["sole_behavior_product_activity", 1],
 ] as const)(
   "forces a fresh %s v%i SQL endpoint read with explicit pagination",
   async (endpoint, version) => {
@@ -81,7 +81,7 @@ it.each([
   ["unregistered endpoint", { endpoint: "../query" }],
   ["inherited name", { endpoint: "constructor" }],
   ["unregistered version", { version: 2 }],
-  ["superseded products version", { endpoint: "sole_analytics_products", version: 1 }],
+  ["local commerce descriptor", { endpoint: "sole_analytics_sales", version: 1 }],
   ["missing version", { version: undefined }],
   ["zero limit", { limit: 0 }],
   ["out of range limit", { limit: 2001 }],
@@ -174,7 +174,7 @@ it.each([
   ["over-limit page", { results: [[4], [5]] }],
   ["missing pagination flag", { hasMore: undefined }],
   ["different version", { endpoint_version: 2 }],
-  ["different endpoint", { name: "sole_analytics_health" }],
+  ["different endpoint", { name: "sole_behavior_active" }],
   ["truncated results", { truncated: true }],
 ])("rejects malformed result with %s", async (_label, patch) => {
   const fetch = mockFetch().mockResolvedValue(Response.json({ ...payload, ...patch }));

@@ -3,11 +3,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { buildManifest } from "./admin-analytics-manifest.mjs";
-import {
-  bootstrapV1,
-  legacyV1,
-  scopedLegacyHash,
-} from "./analytics-endpoint-revisions.mjs";
 import { requireAnalytics } from "./analytics-operator-runtime.mjs";
 
 const maxPageRows = 500;
@@ -18,15 +13,7 @@ const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
 const emptyWindow = "2000-01-01T00:00:00Z";
 const variableDefaults = {
-  activated_at: emptyWindow,
-  as_of: emptyWindow,
-  behavior_enabled: "no",
-  behavior_end: emptyWindow,
-  dataset_id: "sole-unconfigured",
   end_exclusive: emptyWindow,
-  inventory_enabled: "no",
-  page_start: "0",
-  page_end: "0",
   projection: "session",
   segment_mode: "purchase_session",
   start_inclusive: emptyWindow,
@@ -35,30 +22,17 @@ const variableDefaults = {
 class ProvisionError extends Error {}
 class ReadUnavailable extends ProvisionError {}
 
-export function planProvisioning({
-  environment,
-  at,
-  archiveCutoff = null,
-  legacy = false,
-}) {
+export function planProvisioning({ environment, at }) {
   try {
-    if (!utc.test(at) || (archiveCutoff !== null && !utc.test(archiveCutoff)))
-      throw Error();
-    const manifest = buildManifest(
-      {
-        environment,
-        datasetId: "sole-" + environment,
-        schemaVersion: 2,
-        activatedAt: at,
-        ...(legacy === true ? { financialSource: "warehouse" } : {}),
-        behaviorArchiveCutoff: archiveCutoff,
-      },
-      { legacy },
-    );
+    if (!utc.test(at)) throw Error();
+    const manifest = buildManifest({
+      environment,
+      datasetId: "sole-" + environment,
+      schemaVersion: 2,
+      activatedAt: at,
+    });
     const variables = new Map();
     for (const definition of manifest.endpoints) {
-      if (definition.version !== (Object.hasOwn(legacyV1, definition.name) ? 2 : 1))
-        throw Error();
       for (const { code_name: name, type } of definition.variables) {
         if (type !== "String" || !/^[a-z][a-z\d_]*$/.test(name)) throw Error();
         variables.set(name, {
@@ -194,20 +168,20 @@ async function applyProvisioning(plan, env, request, sleep) {
       throw new ProvisionError("PostHog read rejected or malformed.");
     return body;
   };
-  const mutate = async (method, url, body, readBack) => {
+  const create = async (url, body, readBack) => {
     let acknowledged = false;
     try {
       const { status } = await exchange(
         url.href,
         {
-          method,
+          method: "POST",
           headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify(body),
         },
         false,
         20_000,
       );
-      acknowledged = status === (method === "POST" ? 201 : 200);
+      acknowledged = status === 201;
     } catch (error) {
       if (!(error instanceof ReadUnavailable)) throw error;
     }
@@ -296,7 +270,7 @@ async function applyProvisioning(plan, env, request, sleep) {
     if (current === null) return null;
     if (
       current.name !== definition.name ||
-      (current.current_version !== 1 && current.current_version !== definition.version)
+      current.current_version !== definition.version
     )
       throw new ProvisionError("Conflicting current PostHog Endpoint definition.");
     return current.current_version;
@@ -343,88 +317,51 @@ async function applyProvisioning(plan, env, request, sleep) {
   async function readEndpoint(definition, variables, awaitingMutation = false) {
     const url = new URL(`endpoints/${definition.name}/`, project);
     const version = await readCurrentVersion(url, definition);
-    if (version === null || (awaitingMutation && version < definition.version))
-      return null;
+    if (version === null) return null;
     const pinned = await get(new URL(`?version=${version}`, url), true);
     if (pinned === null && awaitingMutation) return null;
-    let expected = definition;
-    if (version !== definition.version) {
-      expected = bootstrapV1(definition);
-      const sql = pinned?.query?.query;
-      if (sql !== expected.sql) {
-        const legacy = legacyV1[definition.name];
-        if (scopedLegacyHash(sql, plan.manifest.scope) !== legacy.hash)
-          throw new ProvisionError("Conflicting legacy PostHog Endpoint definition.");
-        expected = {
-          ...expected,
-          sql,
-          variables: legacy.names.map((code_name) => ({ code_name })),
-        };
-      }
-    }
-    verifyPinned(pinned, expected, variables);
+    verifyPinned(pinned, definition, variables);
     // A pinned revision stays readable if a concurrent write advances the Endpoint.
     const latest = await readCurrentVersion(url, definition);
-    if (awaitingMutation && (latest === null || latest < version)) return null;
+    if (awaitingMutation && latest === null) return null;
     if (latest !== version)
       throw new ProvisionError("Conflicting current PostHog Endpoint definition.");
-    return version === definition.version ? "verified" : "revise";
+    return true;
   }
 
   let variables = await listVariables();
   const pendingEndpoints = [];
   for (const definition of plan.manifest.endpoints) {
-    const existing = await readEndpoint(definition, variables);
-    if (existing !== "verified") pendingEndpoints.push({ definition, existing });
+    if (!(await readEndpoint(definition, variables))) pendingEndpoints.push(definition);
   }
   let createdVariables = 0;
   let createdEndpoints = 0;
-  let revisedEndpoints = 0;
   for (const [name, body] of wanted) {
     if (variables.has(name)) continue;
-    const { acknowledged, proof } = await mutate("POST", collection, body, async () => {
+    const { acknowledged, proof } = await create(collection, body, async () => {
       const reread = await listVariables();
       return reread.has(name) ? reread : null;
     });
     variables = proof;
     createdVariables += Number(acknowledged);
   }
-  for (const { definition, existing } of pendingEndpoints) {
-    if (existing === null) {
-      const initial = definition.version === 1 ? definition : bootstrapV1(definition);
-      const body = {
-        name: initial.name,
-        query: queryFor(initial, variables),
-        is_active: true,
-        is_materialized: false,
-      };
-      const { acknowledged } = await mutate(
-        "POST",
-        new URL("endpoints/", project),
-        body,
-        () => readEndpoint(initial, variables, true),
-      );
-      createdEndpoints += Number(acknowledged);
-    }
-    if (definition.version === 1) continue;
-    const latest = await readEndpoint(definition, variables);
-    if (latest === "verified") continue;
-    if (latest !== "revise")
-      throw new ProvisionError("Conflicting current PostHog Endpoint definition.");
-    const { acknowledged } = await mutate(
-      "PATCH",
-      new URL(`endpoints/${definition.name}/`, project),
-      { query: queryFor(definition, variables) },
-      () => readEndpoint(definition, variables, true),
+  for (const definition of pendingEndpoints) {
+    const body = {
+      name: definition.name,
+      query: queryFor(definition, variables),
+      is_active: true,
+      is_materialized: false,
+    };
+    const { acknowledged } = await create(new URL("endpoints/", project), body, () =>
+      readEndpoint(definition, variables, true),
     );
-    revisedEndpoints += Number(acknowledged);
+    createdEndpoints += Number(acknowledged);
   }
   return {
     mode: "write",
     environment: config.environment,
     createdVariables,
     createdEndpoints,
-    revisedEndpoints,
     verifiedVariables: wanted.size,
     verifiedEndpoints: plan.manifest.endpoints.length,
   };
@@ -433,14 +370,12 @@ async function applyProvisioning(plan, env, request, sleep) {
 export async function provisionAnalytics({
   environment,
   at,
-  archiveCutoff,
-  legacy = false,
   write = false,
   env = process.env,
   fetch: request = fetch,
   sleep = delay,
 }) {
-  const plan = planProvisioning({ environment, at, archiveCutoff, legacy });
+  const plan = planProvisioning({ environment, at });
   if (write !== true) return { mode: "dry-run", ...plan };
   try {
     return await applyProvisioning(plan, env, request, sleep);
@@ -456,15 +391,10 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       options: {
         environment: { type: "string" },
         at: { type: "string" },
-        legacy: { type: "boolean" },
-        "archive-cutoff": { type: "string" },
         write: { type: "boolean" },
       },
     });
-    const result = await provisionAnalytics({
-      ...values,
-      archiveCutoff: values["archive-cutoff"],
-    });
+    const result = await provisionAnalytics(values);
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {
     console.error(

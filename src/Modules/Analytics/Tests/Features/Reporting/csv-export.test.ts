@@ -79,7 +79,7 @@ test("only a trusted matching aggregate export can execute an expanded ranked de
   for (const mutation of [
     { limit: 25001 },
     { offset: 1 },
-    { endpoint: "sole_analytics_reconciliation" as const },
+    { endpoint: "sole_behavior_sessions" as const },
     { variables: { ...q.variables, page_end: "7000" } },
   ])
     expect(validateCompiledQuery({ ...q, ...mutation }, CSV_EXECUTION)).toBeNull();

@@ -1,10 +1,6 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import type { DatasetScope } from "../CommerceFacts/contract";
-import {
-  warehouseFreshness,
-  type HistoryEvidence,
-} from "../EventDelivery/history-source";
 import { analyticsInstantMicros as micros } from "../EventDelivery/instant";
 import type {
   ReportRequest,
@@ -52,13 +48,12 @@ type DirectTransport = DirectReportCoverage & {
 };
 export interface ReportLoaderDependencies {
   dataset: DatasetScope | null;
-  history: HistoryEvidence;
   project: string;
   clock: () => Date;
   service: typeof getReport;
   store: ReportStore | null;
   execute: (query: CompiledQuery, timeoutMs: number) => Promise<unknown>;
-  direct?: DirectTransport;
+  direct: DirectTransport;
   mode?: CsvExecution;
   deadline?: number;
 }
@@ -171,8 +166,7 @@ function execution(
   deps: Pick<ReportLoaderDependencies, "store" | "execute" | "mode">,
   project: string,
   deadline: number,
-  queryDeadline = deadline,
-  maxCalls = 10,
+  queryDeadline: number,
 ) {
   const store = deps.store;
   // Fit admission before the report's query deadline so it cannot consume
@@ -188,7 +182,7 @@ function execution(
     exportError = false;
   const execute = (q: CompiledQuery) => {
     const index = calls++ % 2;
-    if (calls > maxCalls) return Promise.reject(temporary());
+    if (calls > 12) return Promise.reject(temporary());
     const task = lanes[index].then(async () => {
       if (stopped || !store) throw temporary();
       const gate = (localProject ??= reserveReportProject(project, store, deadline));
@@ -297,13 +291,6 @@ function commerceExecution(
   };
 }
 
-export function createObservationQueryBudget(
-  deps: Pick<ReportLoaderDependencies, "project" | "store" | "execute">,
-  deadline: number,
-) {
-  if (!deps.store) throw new Error("Shared report budget unavailable");
-  return execution(deps, providerBudgetKey(deps.project), deadline);
-}
 function providerBudgetKey(project: string) {
   return "sole:analytics:v1:{" + digest(project) + "}";
 }
@@ -314,14 +301,7 @@ export async function loadAnalyticsReport(
   const now = deps.clock(),
     deadline = deps.deadline ?? performance.now() + 20000;
   const { direct } = deps;
-  const resolved = resolveReportCoverage(
-    request,
-    deps.dataset,
-    deps.history,
-    now,
-    false,
-    direct,
-  );
+  const resolved = resolveReportCoverage(request, deps.dataset, now, false, direct);
   if (resolved.kind === "failure") return resolved.envelope;
   const failed = (): Envelope => ({
     ...resolved.base,
@@ -336,35 +316,29 @@ export async function loadAnalyticsReport(
     ],
   });
   const store = deps.store;
-  if ((!store && !direct) || performance.now() >= deadline) return failed();
+  if (performance.now() >= deadline) return failed();
   const project = providerBudgetKey(deps.project);
   async function runWorker(queryDeadline: number) {
     const provider = execution(
       deps,
       project,
       deadline,
-      direct ? queryDeadline - MIXED_COMMERCE_RESERVE_MS : queryDeadline,
-      direct ? 12 : 10,
+      queryDeadline - MIXED_COMMERCE_RESERVE_MS,
     );
-    const commerce =
-      direct && commerceExecution(direct.executeCommerce, queryDeadline, deps.mode);
+    const commerce = commerceExecution(direct.executeCommerce, queryDeadline, deps.mode);
     let transientUnavailable = false;
     let partial = false;
     let report: Envelope;
     try {
       report = await deps.service(request, {
         dataset: deps.dataset,
-        history: deps.history,
         direct,
         now,
-        execute:
-          direct && commerce
-            ? (query, context) =>
-                direct.route(query, context!, {
-                  provider: provider.execute,
-                  commerce: commerce.execute,
-                })
-            : provider.execute,
+        execute: (query, context) =>
+          direct.route(query, context, {
+            provider: provider.execute,
+            commerce: commerce.execute,
+          }),
         mode: deps.mode,
         onTransientUnavailable: () => {
           transientUnavailable = true;
@@ -374,13 +348,13 @@ export async function loadAnalyticsReport(
         },
       });
     } finally {
-      await Promise.all([provider.close(), commerce?.close()]);
+      await Promise.all([provider.close(), commerce.close()]);
     }
     if (provider.exportFailed()) throw new ExportScopeError();
     return {
       report: refreshLive(report, deps.clock().getTime()),
       transientUnavailable,
-      cacheable: !provider.transientOnly() && (!direct || !partial),
+      cacheable: !provider.transientOnly() && !partial,
     };
   }
   const behaviorReport = request.report !== "sales" && request.report !== "payments";
@@ -390,38 +364,25 @@ export async function loadAnalyticsReport(
     return micros(start) < micros(behaviorFloor) ? behaviorFloor : null;
   }
   const key =
-    (direct ? "sole:report:v3:{" : "sole:report:v2:{") +
-    digest(
-      direct
+    "sole:report:v3:{" +
+    digest([
+      behaviorReport ? project : null,
+      reportCacheKey(request, resolved.dataset),
+      deps.mode === CSV_EXECUTION ? "csv" : "json",
+      direct.privacyEpoch,
+      behaviorReport ? direct.nativeRetention : null,
+      behaviorReport && direct.behaviorConfigured
         ? [
-            behaviorReport ? project : null,
-            reportCacheKey(request, resolved.dataset),
-            deps.mode === CSV_EXECUTION ? "csv" : "json",
-            direct.privacyEpoch,
-            behaviorReport ? direct.nativeRetention : null,
-            behaviorReport && direct.behaviorConfigured
-              ? [
-                  clippedNativeScope(
-                    request.range.startInclusive,
-                    request.range.endExclusive,
-                  ),
-                  request.compare
-                    ? clippedNativeScope(
-                        request.range.comparisonStartInclusive,
-                        request.range.comparisonEndExclusive,
-                      )
-                    : null,
-                ]
+            clippedNativeScope(request.range.startInclusive, request.range.endExclusive),
+            request.compare
+              ? clippedNativeScope(
+                  request.range.comparisonStartInclusive,
+                  request.range.comparisonEndExclusive,
+                )
               : null,
           ]
-        : [
-            project,
-            reportCacheKey(request, resolved.dataset),
-            deps.mode === CSV_EXECUTION ? "csv" : "json",
-            deps.history,
-            warehouseFreshness(deps.history?.observation ?? null, now).status,
-          ],
-    ) +
+        : null,
+    ]) +
     "}";
   const isFresh = (r: Envelope) =>
     deps.clock().getTime() - Date.parse(r.asOf) <
@@ -429,13 +390,12 @@ export async function loadAnalyticsReport(
   const cached = async () => {
     try {
       return decode(await store!.read(key), key, deps.clock().getTime());
-    } catch (error) {
-      if (!direct) throw error;
+    } catch {
       return null;
     }
   };
   const run = async () => {
-    if (!store || (direct && direct.privacyEpoch === null))
+    if (!store || direct.privacyEpoch === null)
       return (await runWorker(deadline - REPORT_STORE_TIMEOUT_MS)).report;
     let prior = await cached();
     if (prior && isFresh(prior)) return prior;
@@ -443,8 +403,7 @@ export async function loadAnalyticsReport(
     let locked;
     try {
       locked = await store.lock(key, owner);
-    } catch (error) {
-      if (!direct) throw error;
+    } catch {
       return (await runWorker(deadline - REPORT_STORE_TIMEOUT_MS)).report;
     }
     if (!locked) {
@@ -485,7 +444,7 @@ export async function loadAnalyticsReport(
       await store.finish(key, owner, value).catch(() => {});
     }
   };
-  const cacheEnabled = !!store && (!direct || direct.privacyEpoch !== null);
+  const cacheEnabled = !!store && direct.privacyEpoch !== null;
   let work = cacheEnabled ? flights.get(key) : run();
   if (!work) {
     if (flights.size >= 32) return failed();

@@ -13,6 +13,7 @@ import {
 } from "../Configuration/server-config";
 
 import {
+  BEHAVIOR_ENDPOINT_VERSIONS,
   CSV_EXECUTION,
   ExportScopeError,
   validateCompiledQuery,
@@ -31,10 +32,8 @@ const endpointResponse = z.object({
   truncated: z.boolean().optional(),
 });
 
-export const WAREHOUSE_OBSERVATION_EXECUTION = Symbol("warehouse-observation");
-
 export type QueryDependencies = PostHogRequestDependencies & {
-  mode?: CsvExecution | typeof WAREHOUSE_OBSERVATION_EXECUTION;
+  mode?: CsvExecution;
   config: ServerAnalyticsConfig | null;
 };
 
@@ -85,7 +84,7 @@ export async function executePostHogQuery(
   }
   const csv = deps.mode === CSV_EXECUTION;
   const compiled = validateCompiledQuery(query, csv ? CSV_EXECUTION : undefined);
-  if (!compiled) {
+  if (!compiled || !Object.hasOwn(BEHAVIOR_ENDPOINT_VERSIONS, compiled.endpoint)) {
     throw new PostHogQueryError({ status: "permanent-failure", reason: "invalid-query" });
   }
 
@@ -121,13 +120,8 @@ export async function executePostHogQuery(
   const { columns, results, hasMore, truncated } = parsed.data;
   if (csv && (hasMore || truncated || results.length > limit))
     throw new ExportScopeError();
-  const warehouseObservation =
-    deps.mode === WAREHOUSE_OBSERVATION_EXECUTION &&
-    (endpoint === "sole_analytics_observe_finance" ||
-      endpoint === "sole_analytics_observe_links");
-  if (results.length > limit || (truncated && !warehouseObservation)) {
+  if (results.length > limit || truncated) {
     throw new PostHogQueryError({ status: "retryable", reason: "invalid-response" });
   }
-  const data = { columns, results, hasMore } satisfies PostHogQueryResult;
-  return truncated ? { ...data, truncated } : data;
+  return { columns, results, hasMore } satisfies PostHogQueryResult;
 }
