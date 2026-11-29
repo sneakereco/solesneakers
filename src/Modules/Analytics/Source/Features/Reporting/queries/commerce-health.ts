@@ -8,13 +8,7 @@ import type {
 } from "../../ReportContract/types";
 import type { CompiledReportQueries } from "../query-contract";
 import {
-  attributionSql,
   attribution,
-  commerceSourceSql,
-  endpoint,
-  compileEndpoint,
-  textField as field,
-  instant,
   rows,
   count,
   rate,
@@ -22,33 +16,7 @@ import {
   hasComparison,
 } from "./commerce-source";
 
-const elapsed = `dateDiff('second',${instant(field("paidAt"))},${instant(field("fulfilledAt"))})`;
-const sql = `${commerceSourceSql}, health_state AS (
- SELECT *, ${field("method")} AS delivery_method, ${field("state")} AS delivery_state, ${elapsed} AS seconds_elapsed
- FROM selected WHERE kind='fulfillment'
-), durations AS (
- SELECT delivery_method, seconds_elapsed, row_number() OVER (PARTITION BY delivery_method ORDER BY seconds_elapsed,fact_id) AS position,
- count(*) OVER (PARTITION BY delivery_method) AS population FROM health_state
- WHERE delivery_state IN ('shipped','fulfilled','picked_up','delivered') AND seconds_elapsed>=0
-), health_groups AS (
-SELECT 'outcome' AS section, ${field("stage")} AS first_key,${field("outcome")} AS second_key,${field("reason")} AS third_key,count(*) AS observations,0 AS middle_sum,0 AS middle_count,0 AS p90
-FROM selected WHERE kind='payment_attempt' GROUP BY first_key,second_key,third_key
-UNION ALL
-SELECT 'preference',coalesce(${field("fulfillment")},'unknown'),'','',count(*),0,0,0 FROM selected WHERE kind='order' GROUP BY coalesce(${field("fulfillment")},'unknown')
-UNION ALL
-SELECT 'state',delivery_method,delivery_state,'',count(*),0,0,0 FROM health_state GROUP BY delivery_method,delivery_state
-UNION ALL
-SELECT 'duration',delivery_method,'','',count(*),
- sum(CASE WHEN 2*position BETWEEN population AND population+2 THEN accurateCastOrNull(seconds_elapsed,'Decimal128(0)') ELSE 0 END),
- sum(CASE WHEN 2*position BETWEEN population AND population+2 THEN 1 ELSE 0 END),
- max(CASE WHEN 10*(position-1)<9*population AND 10*position>=9*population THEN seconds_elapsed ELSE 0 END)
- FROM durations GROUP BY delivery_method
-UNION ALL
-SELECT 'missing_duration','','','',count(*),0,0,0 FROM health_state WHERE delivery_state IN ('shipped','fulfilled','picked_up','delivered') AND (seconds_elapsed IS NULL OR seconds_elapsed<0)
-UNION ALL
-SELECT 'missing_state','','','',count(),0,0,0 FROM selected o LEFT JOIN health_state f ON o.order_id=f.order_id WHERE o.kind='order' AND nullIf(f.fact_id,'') IS NULL
- ) SELECT *,${attributionSql} FROM health_groups`;
-export const commerceHealthEndpoints = [endpoint("sole_analytics_health", sql)];
+import { compileReportQuery } from "../report-query";
 export function compileCommerceHealthQueries(
   request: ReportRequest,
   scope: DatasetScope,
@@ -56,12 +24,12 @@ export function compileCommerceHealthQueries(
   if (request.report !== "health") throw new RangeError("Unknown operational report.");
   return {
     queries: {
-      summary: compileEndpoint(commerceHealthEndpoints[0], request, scope, {
+      summary: compileReportQuery("sole_analytics_health", request, scope, {
         limit: 512,
       }),
       ...(request.compare
         ? {
-            comparison: compileEndpoint(commerceHealthEndpoints[0], request, scope, {
+            comparison: compileReportQuery("sole_analytics_health", request, scope, {
               comparison: true,
               limit: 512,
             }),
@@ -70,11 +38,7 @@ export function compileCommerceHealthQueries(
     },
   };
 }
-export function readHealthPeriod(
-  raw: unknown,
-  request: ReportRequest,
-  warehouseObserved = true,
-): HealthPeriod {
+export function readHealthPeriod(raw: unknown, request: ReportRequest): HealthPeriod {
   const values = rows(
     raw,
     [
@@ -198,27 +162,14 @@ export function readHealthPeriod(
       a.reason.localeCompare(b.reason),
   );
   data.paymentToFulfillment.sort((a, b) => a.fulfillment.localeCompare(b.fulfillment));
-  if (warehouseObserved) return data;
-  const hasOrders = Object.values(data.fulfillmentPreference).some((n) => n > 0);
-  return {
-    ...data,
-    attribution: data.attribution.eligibleOrders ? data.attribution : null,
-    outcomes: data.outcomes.length ? data.outcomes : null,
-    backlog: data.backlog.length ? data.backlog : null,
-    paymentToFulfillment: data.paymentToFulfillment.length
-      ? data.paymentToFulfillment
-      : null,
-    fulfillmentPreference: hasOrders ? data.fulfillmentPreference : null,
-    missingFulfillmentStates: hasOrders ? data.missingFulfillmentStates : null,
-    missingFulfillmentDurations: data.missingFulfillmentDurations || null,
-  };
+  return data;
 }
-export function mapHealthResult(raw: unknown, warehouseObserved = true): HealthData {
+export function mapHealthResult(raw: unknown): HealthData {
   const input = reportInput.parse(raw);
   return {
-    ...readHealthPeriod(input.summary, input.request, warehouseObserved),
+    ...readHealthPeriod(input.summary, input.request),
     comparison: hasComparison(input)
-      ? readHealthPeriod(input.comparison, input.request, warehouseObserved)
+      ? readHealthPeriod(input.comparison, input.request)
       : null,
   };
 }

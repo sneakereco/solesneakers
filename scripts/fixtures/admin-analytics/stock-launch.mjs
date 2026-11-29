@@ -51,9 +51,47 @@ export async function checkStockLaunch(db, writer) {
       )
     ).rows;
     await db.query("begin");
-    const { activation } = await read(
-      "select public.activate_analytics_dataset('staging',statement_timestamp(),'archive') as activation",
+    const { at } = await read("select statement_timestamp()::text as at");
+    const activate = (environment, time) =>
+      read("select public.activate_analytics_dataset($1,$2) as activation", [
+        environment,
+        time,
+      ]);
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      const { allowed } = await read(
+        "select has_function_privilege($1, 'public.activate_analytics_dataset(text,timestamptz)', 'execute') as allowed",
+        [role],
+      );
+      assert.equal(allowed, role === "service_role");
+    }
+    await db.query("savepoint rolled_back_activation");
+    assert.equal((await activate("staging", at)).activation.created, true);
+    await db.query("rollback to savepoint rolled_back_activation");
+    assert.deepEqual(
+      await read(
+        "select count(*)::int as datasets from public.analytics_datasets where dataset_id = $1",
+        [dataset],
+      ),
+      { datasets: 0 },
     );
+    assert.deepEqual(
+      await read(
+        "select count(*)::int as facts from public.analytics_fact_versions where dataset_id = $1",
+        [dataset],
+      ),
+      { facts: 0 },
+    );
+    const { activation } = await activate("staging", at);
+    assert.deepEqual((await activate("staging", at)).activation, {
+      datasetId: dataset,
+      created: false,
+      baselineVariants: 0,
+    });
+    await db.query("savepoint invalid_activation");
+    await assert.rejects(activate("production", at), { code: "23505" });
+    await db.query("rollback to savepoint invalid_activation");
+    await assert.rejects(activate("staging", "infinity"), { code: "22023" });
+    await db.query("rollback to savepoint invalid_activation");
     assert.deepEqual(activation, {
       datasetId: dataset,
       created: true,
@@ -115,8 +153,8 @@ export async function checkStockLaunch(db, writer) {
         observed_after_release,
       ]),
       [
-        [1, 5, true, false],
-        [2, 3, true, true],
+        [1, 5, false, false],
+        [2, 3, false, true],
       ],
       "The deferred stock write must journal after launch beside the original baseline",
     );
@@ -126,7 +164,7 @@ export async function checkStockLaunch(db, writer) {
       "Stock revisions preserve the original effective time",
     );
     console.log(
-      "PASS prelaunch stock writer waited for activation and committed the journaled post-launch revision",
+      "PASS direct activation ACL, rollback, exact retry and environment guards, stock lock, and finance-only journal revisions",
     );
   } finally {
     await db.query("rollback");

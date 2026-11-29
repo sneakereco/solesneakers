@@ -1,6 +1,7 @@
+// Test-only reference SQL, executed by the SQLite report fixtures.
 import "server-only";
-import type { DatasetScope } from "../../CommerceFacts/contract";
-import { compileBehaviorHistorySql } from "../../EventDelivery/behavior-archive";
+import type { DatasetScope } from "../../../../Source/Features/CommerceFacts/contract";
+import { compileNativeBehaviorSql } from "../../../../Source/Features/EventDelivery/native-observations";
 import {
   commerceSourceSql,
   inRange,
@@ -36,7 +37,7 @@ export const purchaseInSession = (at: string, entry: string) =>
 // SDK sessions use UUIDv7 (creation time); the projected distinct ID is resolved at
 // query time against PostHog's latest nondeleted mapping, including archived events.
 export function observationSql(scope: DatasetScope) {
-  return `observations AS (SELECT * FROM (${compileBehaviorHistorySql(scope)}) WHERE {variables.behavior_enabled}='yes' AND occurred_at<${instant("{variables.behavior_end}")} ),
+  return `observations AS (SELECT * FROM (${compileNativeBehaviorSql(scope)}) WHERE {variables.behavior_enabled}='yes' AND occurred_at<${instant("{variables.behavior_end}")} ),
  observed AS (
  SELECT h.*,CASE WHEN p.distinct_id=h.visitor_id THEN concat('person:',toString(p.person_id)) ELSE concat('distinct:',h.visitor_id) END AS visitor,
  UUIDv7ToDateTime(toUUID(toString(h.session_id))) AS entered_at

@@ -2,29 +2,19 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const full = { database: true, chromium: true };
-const observerClockMigration =
-  "supabase/migrations/20261127135000_analytics_observer_clock.sql";
 const independentFiles = new Set([
-  ".github/workflows/analytics-observers.yml",
   ".github/workflows/ci.yml",
   "scripts/checkout-validation-scope.mjs",
   "tests/operations/checkout-validation-scope.test.mjs",
   "tests/operations/ci-parallel-validation.test.mjs",
   "tests/database/migration-reconciliation.test.mjs",
-  "tests/operations/fixtures/analytics-active-v1.sql",
-  "scripts/analytics-endpoint-revisions.mjs",
-  "scripts/analytics-native-readback.mjs",
   "scripts/check-analytics-deployment.mjs",
   "scripts/provision-admin-analytics.mjs",
-  "scripts/refresh-admin-analytics.mjs",
-  "scripts/resolve-analytics-observer-deployment.mjs",
-  "scripts/resolve-analytics-observer-release.mjs",
-  "scripts/run-admin-analytics-observers.mjs",
 ]);
 
 const analyticsSource = "src/Modules/Analytics/Source/Features/";
 const independentAnalytics =
-  /^(?:Dashboard\/|Reporting\/|ReportContract\/|EventDelivery\/(?:behavior-archive|instant|observation-refresh|reconcile|reconciliation-evidence)\.ts$)/;
+  /^(?:Dashboard\/|Reporting\/|ReportContract\/|EventDelivery\/(?:native-observations|instant)\.ts$)/;
 
 function isIndependent(path) {
   return (
@@ -53,9 +43,7 @@ export function scope(paths) {
   let database = false;
   let chromium = false;
   for (const path of paths) {
-    if (path === observerClockMigration) {
-      database = true;
-    } else if (isCheckoutBrowserOnly(path)) {
+    if (isCheckoutBrowserOnly(path)) {
       chromium = true;
     } else if (!isIndependent(path)) {
       return full;

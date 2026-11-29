@@ -53,7 +53,7 @@ export function createFactRepository(db: AdminSupabaseClient) {
       const { data, error } = await db
         .from("analytics_datasets")
         .select(
-          "dataset_id,environment,activated_at,schema_version,financial_source,behavior_archive_cutoff",
+          "dataset_id,environment,activated_at,schema_version,behavior_archive_cutoff",
         )
         .eq("dataset_id", datasetIdSchema.parse(datasetId))
         .maybeSingle();
@@ -64,7 +64,6 @@ export function createFactRepository(db: AdminSupabaseClient) {
             environment: data.environment,
             activatedAt: data.activated_at,
             schemaVersion: data.schema_version,
-            financialSource: data.financial_source,
             behaviorArchiveCutoff: data.behavior_archive_cutoff,
           })
         : null;

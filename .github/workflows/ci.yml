@@ -109,10 +109,9 @@ jobs:
       - name: Release reconciliation operation gates
         run: >-
           node --test tests/database/migration-reconciliation.test.mjs tests/operations/migration-deployment.test.mjs
-          tests/operations/admin-analytics-warehouse-bindings.test.mjs
-          tests/operations/admin-analytics-runtime-sync.test.mjs tests/operations/admin-analytics-observers.test.mjs
-          tests/operations/admin-analytics-observer-deployment.test.mjs tests/operations/admin-analytics-provision.test.mjs
-          tests/operations/admin-analytics-observer-clock.test.mjs tests/operations/checkout-validation-scope.test.mjs
+          tests/operations/admin-analytics-runtime-sync.test.mjs
+          tests/operations/admin-analytics-provision.test.mjs
+          tests/operations/checkout-validation-scope.test.mjs
           tests/fixtures/checkout-gate.test.mjs tests/operations/ci-parallel-validation.test.mjs
           tests/operations/checkout-browser-runner.test.mjs
           tests/operations/checkout-database-runner.test.mjs
@@ -213,12 +212,12 @@ jobs:
           exit "$status"
           CHECK
           chmod 700 "$RUNNER_TEMP/checkout-check"
-      - name: Checkout Chromium gates
-        if: needs.scope.outputs.chromium == 'true'
-        run: npm run test:checkout:browser -- --shard=${{ env.CI_CHECKOUT_SHARD }}/4
       - name: Measurement browser suites
         if: env.CI_CHECKOUT_SHARD == '2'
         run: '"$RUNNER_TEMP/checkout-check" measurement npm run test:measurement:browser'
+      - name: Checkout Chromium gates
+        if: needs.scope.outputs.chromium == 'true'
+        run: npm run test:checkout:browser -- --shard=${{ env.CI_CHECKOUT_SHARD }}/4
       - name: Analytics browser suites
         if: env.CI_CHECKOUT_SHARD == '2'
         run: npm run test:analytics:browser

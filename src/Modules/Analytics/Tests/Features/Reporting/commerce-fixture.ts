@@ -4,8 +4,17 @@ import { DatabaseSync } from "node:sqlite";
 import { parseReportRequest } from "../../../Source/Features/ReportContract/filters";
 import type { DatasetScope } from "../../../Source/Features/CommerceFacts/contract";
 import type { CompiledQuery } from "../../../Source/Features/Reporting/query-contract";
-import { financialEndpoints } from "../../../Source/Features/Reporting/queries/financial";
-import { commerceHealthEndpoints } from "../../../Source/Features/Reporting/queries/commerce-health";
+import { financialEndpoints } from "./oracle/financial";
+import {
+  compileFinancialQueries,
+  mapSalesResult,
+  mapPaymentsResult,
+} from "../../../Source/Features/Reporting/queries/financial";
+import {
+  compileCommerceHealthQueries,
+  mapHealthResult,
+} from "../../../Source/Features/Reporting/queries/commerce-health";
+import { commerceHealthEndpoints } from "./oracle/commerce-health";
 
 export const day = "2026-06-10T12:00:00.000Z";
 export const older = "2026-05-01T12:00:00.000Z";
@@ -14,7 +23,6 @@ export const scope: DatasetScope = {
   environment: "staging",
   activatedAt: "2026-01-01T00:00:00.000Z",
   schemaVersion: 2,
-  financialSource: "warehouse",
   behaviorArchiveCutoff: null,
 };
 export const request = (report: string, extra = "") =>
@@ -165,10 +173,31 @@ export function fixture() {
       });
     },
     async report(report: "sales" | "payments" | "health", extra = "") {
-      const { executeCommerceReport } = await import(
-        "../../../Source/Features/Reporting/report-service"
-      );
       return executeCommerceReport(request(report, extra), scope, (q) => this.execute(q));
     },
   };
+}
+
+export async function executeCommerceReport(
+  selection: Parameters<typeof compileFinancialQueries>[0],
+  dataset: Parameters<typeof compileFinancialQueries>[1],
+  execute: (query: CompiledQuery) => Promise<unknown>,
+) {
+  const compiled =
+    selection.report === "health"
+      ? compileCommerceHealthQueries(selection, dataset)
+      : compileFinancialQueries(selection, dataset);
+  const pairs = await Promise.all(
+    Object.entries(compiled.queries).map(
+      async ([key, query]) => [key, await execute(query)] as const,
+    ),
+  );
+  const raw = {
+    ...Object.fromEntries(pairs),
+    request: selection,
+    activatedAt: dataset.activatedAt,
+  };
+  if (selection.report === "sales") return mapSalesResult(raw);
+  if (selection.report === "payments") return mapPaymentsResult(raw);
+  return mapHealthResult(raw);
 }

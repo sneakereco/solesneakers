@@ -1,11 +1,10 @@
-import { checkNativeLaunchReport } from "./fixtures/admin-analytics/native-launch-report.mjs";
 import { checkStockLaunch } from "./fixtures/admin-analytics/stock-launch.mjs";
 import {
   ownedFixture,
   fixtureDatabase,
   verifyFixtureTarget,
 } from "./analytics-test-fixture.mjs";
-import { testReportingHistory } from "./test-admin-analytics-history.mjs";
+import { checkPurchaseBacklog } from "./fixtures/admin-analytics/purchase-backlog.mjs";
 import { testCommerceSources } from "./test-admin-analytics-sources.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -74,8 +73,8 @@ const append = (candidate = fact) =>
     .then((result) => result.rows[0].id);
 const claim = (client = db, dataset = ds) =>
   client
-    .query("select * from public.analytics_claim_publications($1,1,30)", [dataset])
-    .then((result) => result.rows);
+    .query("select public.analytics_claim_purchase_batch($1,1,30) as batch", [dataset])
+    .then((result) => result.rows[0].batch.jobs);
 const complete = (id, token, dataset = ds) =>
   db
     .query("select public.analytics_complete_publication($1,$2,$3) as ok", [
@@ -128,6 +127,7 @@ try {
     "check-mixed-commerce.sql",
     "check-consent-disclosure.sql",
     "check-purchase-claim.sql",
+    "check-purchase-outbox-retirement.sql",
   ]) {
     await db.query(
       readFileSync(
@@ -144,45 +144,8 @@ try {
     ),
   );
   console.log("PASS public catalog columns and private current/historical cost ACLs");
-  await db.query(
-    readFileSync(
-      new URL("./fixtures/admin-analytics/check-observations.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  console.log(
-    "PASS activation replay, fenced exhaustive partitions, idle proof and first-marker boundary",
-  );
-  await checkNativeLaunchReport(db);
   await checkStockLaunch(db, worker);
-  await db.query(
-    readFileSync(
-      new URL("./fixtures/admin-analytics/check-source-sweep.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  console.log(
-    "PASS 2,025 distinct facts at one instant exhaustively partitioned twice including a backdated revision",
-  );
-  const audit = readFileSync(
-    new URL("./verify-analytics-warehouse-reader.sql", import.meta.url),
-    "utf8",
-  );
-  for (const role of [
-    "sole_analytics_staging_reader",
-    "sole_analytics_production_reader",
-  ]) {
-    const result = fixture.sql(database, "set role " + role + ";\n" + audit);
-    assert.match(result, /PASS warehouse reader access/);
-  }
-  await db.query(
-    readFileSync(
-      new URL("./fixtures/admin-analytics/check-reader-trigger.sql", import.meta.url),
-      "utf8",
-    ),
-  );
-  console.log("PASS both reader audits and denied disposable trigger binding");
-  await testReportingHistory(db);
+  await checkPurchaseBacklog(db);
   await testCommerceSources(db, worker);
   await db.query(
     "insert into public.analytics_datasets(dataset_id,environment,activated_at) values ($1,'staging',$2)",
@@ -239,10 +202,19 @@ try {
     await db.query("begin");
     try {
       if (entry.valid) {
-        const publication = await append(candidate);
-        const [row] = await claim();
-        assert.equal(row.publication_id, publication, entry.name);
-        assert.deepEqual(row.fact, candidate, entry.name);
+        const id = await append(candidate);
+        assert.equal(await append(candidate), id, entry.name);
+        const { rows } = await db.query(
+          "select fact from public.analytics_fact_versions where dataset_id=$1 and fact_id=$2 and revision=$3",
+          [candidate.datasetId, candidate.factId, candidate.revision],
+        );
+        assert.deepEqual(rows[0].fact, candidate, entry.name);
+        const jobs = await claim();
+        if (candidate.kind === "order" && candidate.revision === 1) {
+          assert.equal(jobs.length, 1, entry.name);
+          assert.equal(jobs[0].publication_id, id, entry.name);
+          assert.deepEqual(jobs[0].fact, candidate, entry.name);
+        } else assert.deepEqual(jobs, [], entry.name);
       } else {
         await assert.rejects(append(candidate), { code: "23514" }, entry.name);
       }
@@ -402,11 +374,15 @@ try {
   console.log(
     "PASS independent workers cannot claim, complete or fail another dataset's publications",
   );
-  const second = await append({
-    ...fact,
-    revision: 2,
-    recordedAt: new Date().toISOString(),
-  });
+  const laterRevision = { ...fact, revision: 2, recordedAt: new Date().toISOString() };
+  const revisionId = await append(laterRevision);
+  assert.equal(await append(laterRevision), revisionId);
+  assert.deepEqual(await claim(), []);
+  const newPurchase = () => {
+    const id = randomUUID();
+    return append({ ...fact, factId: "order:" + id, orderId: id });
+  };
+  const second = await newPurchase();
   const [job] = await claim();
   const fail = (token, terminal) =>
     db
@@ -428,7 +404,7 @@ try {
   assert.equal(await fail(retry.lease_token, true), true);
   assert.deepEqual(await claim(), []);
   console.log("PASS revision history, bounded retry scheduling and terminal failure");
-  const third = await append({ ...fact, revision: 3 });
+  const third = await newPurchase();
   const [lastJob] = await claim();
   assert.equal(lastJob.publication_id, third);
   await db.query(
@@ -438,22 +414,17 @@ try {
   await expire(third);
   const claimBatch = (client, limit) =>
     client
-      .query("select public.analytics_claim_batch($1,$2,30) as result", [ds, limit])
+      .query("select public.analytics_claim_purchase_batch($1,$2,30) as result", [
+        ds,
+        limit,
+      ])
       .then((r) => r.rows[0].result);
   await db.query("begin");
   assert.deepEqual(await claimBatch(db, 1), { exhausted: 1, jobs: [] });
   assert.deepEqual(await claimBatch(worker, 1), { exhausted: 0, jobs: [] });
   await db.query("rollback");
-  const fourth = await append({ ...fact, revision: 4 });
-  const fifth = await append({ ...fact, revision: 5 });
-  await db.query("begin");
-  const legacy = await claim();
-  assert.equal(
-    legacy.length,
-    1,
-    "legacy claim still returns one fresh lease when also sweeping an exhausted lease",
-  );
-  await db.query("rollback");
+  const fourth = await newPurchase();
+  const fifth = await newPurchase();
   const mixed = await claimBatch(db, 2);
   assert.equal(mixed.exhausted, 1);
   assert.equal(mixed.jobs.length, 1);
@@ -509,8 +480,7 @@ try {
       ["select public.analytics_record_operational_outcome($1,$2)", [ds, {}]],
       ["select analytics_source.dataset(now())", []],
       ["select public.analytics_revoke_receipt($1,$2)", [ds, orderId]],
-      ["select * from public.analytics_claim_publications($1,1,1)", [ds]],
-      ["select public.analytics_claim_batch($1,1,1)", [ds]],
+      ["select public.analytics_claim_purchase_batch($1,1,1)", [ds]],
       ["select public.analytics_complete_publication($1,$2,$2)", [ds, orderId]],
       [
         "select public.analytics_fail_publication($1,$2,$2,'network',false,1)",

@@ -32,6 +32,26 @@ test("browser failure diagnostics expose only bounded owned source locations and
   });
   assert.doesNotMatch(JSON.stringify(output), /private|provider|payload|token|customer/);
 });
+test("measurement diagnostics identify the replay assertion and last completed suite", async () => {
+  const { browserFailureDiagnostics } = await import("./checkout-gate.mjs");
+  const output = browserFailureDiagnostics(
+    [
+      "PASS browser trigger sites: storefront, safe search, size selection with mouse and keyboard, stockout, cart, checkout",
+      "PASS installed PostHog boundary: sanitized event dispatched; SDK failure preserved cart and checkout",
+      "Installed PostHog checkout replay wire and lifecycle checks passed. private-value",
+      "AssertionError [ERR_ASSERTION]: private-payload",
+      "    at file:///home/runner/work/solesneakers/solesneakers/tests/browser/checkout-replay.mjs:387:14 {",
+      "    at /other/tests/browser/checkout-replay-secret.mjs:38:1",
+    ].join("\n"),
+  );
+  assert.deepEqual(output, {
+    errorTypes: ["AssertionError"],
+    codes: ["ERR_ASSERTION"],
+    locations: ["tests/browser/checkout-replay.mjs:387:14"],
+    lastCompletedMeasurementSuite: "measurement-sdk-boundary",
+  });
+  assert.doesNotMatch(JSON.stringify(output), /private|secret|home|runner/);
+});
 test("failed browser gates retain failure status and publish safe assertion locations", async (t) => {
   const gate = await createCheckoutGate("browser");
   const logs = t.mock.method(console, "log", () => {});

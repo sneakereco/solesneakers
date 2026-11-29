@@ -811,7 +811,7 @@ try {
   offline = false;
   preferencesUnavailable = false;
   await flow.getByRole("button", { name: "Retry saving" }).click();
-  await flow.getByRole("button", { name: "Privacy choices" }).waitFor();
+  await openChoices.waitFor();
   assert.equal(choice.choice, "declined");
   assert.ok(preferencePosts >= 5);
   preferencesUnavailable = true;

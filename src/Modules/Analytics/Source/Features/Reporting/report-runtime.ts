@@ -31,8 +31,6 @@ import {
 } from "./query-contract";
 import { compileBehaviorQuery } from "./queries/native-behavior";
 
-const noLegacyObservations = { native: [], archive: [], observation: null };
-
 function aggregate(columns: string[], results: unknown[][]) {
   return { columns, results, hasMore: false };
 }
@@ -277,7 +275,7 @@ function behaviorOnly(query: CompiledQuery, evidence: BehaviorEvidence) {
 function createReportRouter(
   dataset: DatasetScope,
   mode: CsvExecution | undefined,
-): NonNullable<ReportLoaderDependencies["direct"]>["route"] {
+): ReportLoaderDependencies["direct"]["route"] {
   // Reuse a projection only when the endpoint and all filter/window variables match.
   const projections = new Map<string, Promise<unknown>>();
   return async (query, context, { commerce, provider }) => {
@@ -437,7 +435,6 @@ export async function loadServerReport(
   const unconfigured = () =>
     getReport(request, {
       dataset: null,
-      history: noLegacyObservations,
       direct: { behaviorConfigured: false, nativeRetention: null },
       now: clock(),
       execute: () => Promise.reject(new Error("Analytics unavailable.")),
@@ -532,7 +529,6 @@ export async function loadServerReport(
     mode,
     deadline,
     dataset,
-    history: noLegacyObservations,
     clock,
     project: config ? config.apiHost + "/" + config.projectId : "",
     store,

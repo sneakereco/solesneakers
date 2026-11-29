@@ -4,14 +4,7 @@ import { z } from "zod";
 
 import { MAX_REPORT_BUCKETS, MAX_REPORT_OFFSET } from "../ReportContract/filters";
 
-export const REPORT_ENDPOINT_VERSIONS = {
-  sole_analytics_reconciliation: 1,
-  sole_analytics_reconciliation_raw: 1,
-  sole_analytics_reconciliation_warehouse: 1,
-  sole_analytics_observe_finance: 1,
-  sole_analytics_observe_links: 1,
-  sole_analytics_observe_native: 1,
-  sole_analytics_journey: 1,
+export const REPORT_QUERY_VERSIONS = {
   sole_analytics_sales: 1,
   sole_analytics_sales_series: 1,
   sole_analytics_customers: 1,
@@ -40,7 +33,7 @@ export const BEHAVIOR_ENDPOINT_VERSIONS = {
 } as const;
 
 export type BehaviorEndpoint = keyof typeof BEHAVIOR_ENDPOINT_VERSIONS;
-const endpointVersions = { ...REPORT_ENDPOINT_VERSIONS, ...BEHAVIOR_ENDPOINT_VERSIONS };
+const endpointVersions = { ...REPORT_QUERY_VERSIONS, ...BEHAVIOR_ENDPOINT_VERSIONS };
 type ReportEndpoint = keyof typeof endpointVersions;
 
 export const MAX_POSTHOG_QUERY_ROWS = MAX_REPORT_BUCKETS;

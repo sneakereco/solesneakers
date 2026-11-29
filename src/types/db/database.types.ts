@@ -2640,7 +2640,9 @@ export type Database = {
         Args: { p_dataset_id: string; p_outcome: Json }
         Returns: undefined
       }
-      activate_analytics_dataset: { Args: { p_environment: string; p_at: string; p_history_mode: string }; Returns: Json }
+      activate_analytics_dataset:
+        | { Args: { p_at: string; p_environment: string }; Returns: Json }
+        | { Args: { p_at: string; p_environment: string; p_history_mode: string }; Returns: Json }
       analytics_refresh_claim: { Args: { p_dataset_id: string }; Returns: Json }
       analytics_report_privacy_epoch: { Args: { p_dataset_id: string }; Returns: string }
       analytics_refresh_snapshot: { Args: { p_dataset_id: string; p_token: string }; Returns: Json }

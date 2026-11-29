@@ -11,7 +11,6 @@ import type {
   HealthPeriod,
   TimeBucket,
 } from "../ReportContract/types";
-import type { HistoryEvidence } from "../EventDelivery/history-source";
 import { resolveReportCoverage, type DirectReportCoverage } from "./report-coverage";
 import {
   compileVisitorQueries,
@@ -23,7 +22,6 @@ import {
 import {
   compileAcquisitionQueries,
   readSources,
-  readAcquisitionPeriod,
   readAcquisitionSeries,
 } from "./queries/acquisition";
 import { compileProductQueries, readProductRows, readDemand } from "./queries/products";
@@ -34,15 +32,11 @@ import { resolveCalendarRange } from "../ReportContract/calendar-range";
 import { isTransientReportError, PostHogQueryError } from "./posthog-query";
 import {
   compileCommerceHealthQueries,
-  mapHealthResult,
   readHealthPeriod,
 } from "./queries/commerce-health";
 import {
   compileFinancialQueries,
-  mapPaymentsResult,
-  mapSalesResult,
   readSalesPeriod,
-  readSalesReport,
   readSalesBuckets,
   readPaymentsPeriod,
 } from "./queries/financial";
@@ -75,27 +69,6 @@ export const commerceDateDefinitions = {
     "An outcome during a source outage can be missing when neither the server nor a later provider confirmation recorded it.",
 } as const;
 
-/** Legacy query-template parity helper. The live runtime routes through getReport. */
-export async function executeCommerceReport(
-  request: ReportRequest,
-  scope: DatasetScope,
-  execute: (query: CompiledQuery) => Promise<unknown>,
-) {
-  const compiled =
-    request.report === "health"
-      ? compileCommerceHealthQueries(request, scope)
-      : compileFinancialQueries(request, scope);
-  const pairs = await Promise.all(
-    Object.entries(compiled.queries).map(
-      async ([key, query]) => [key, await execute(query)] as const,
-    ),
-  );
-  const raw = { ...Object.fromEntries(pairs), request, activatedAt: scope.activatedAt };
-  if (request.report === "sales") return mapSalesResult(raw);
-  if (request.report === "payments") return mapPaymentsResult(raw);
-  return mapHealthResult(raw);
-}
-
 export type ReportingDependencies = {
   /** Server-only cache eligibility for the actual cause of a wholly unavailable selection. */
   onTransientUnavailable?: () => void;
@@ -103,9 +76,8 @@ export type ReportingDependencies = {
   mode?: CsvExecution;
   dataset: DatasetScope | null;
   now: Date;
-  history: HistoryEvidence;
-  direct?: DirectReportCoverage;
-  execute: (query: CompiledQuery, context?: ReportQueryContext) => Promise<unknown>;
+  direct: DirectReportCoverage;
+  execute: (query: CompiledQuery, context: ReportQueryContext) => Promise<unknown>;
 };
 export type ReportQueryContext = {
   request: ReportRequest;
@@ -226,15 +198,6 @@ function overviewSummary(
   };
 }
 
-function hasOperationalEvidence(period: HealthPeriod | null) {
-  return Boolean(
-    period?.outcomes?.length ||
-      period?.fulfillmentPreference ||
-      period?.backlog?.length ||
-      period?.paymentToFulfillment?.length,
-  );
-}
-
 export async function getReport<T extends ReportId>(
   request: ReportRequest & { report: T },
   deps: ReportingDependencies,
@@ -281,7 +244,6 @@ async function getReportPeriod<T extends ReportId>(
   const result = resolveReportCoverage(
     request,
     deps.dataset,
-    deps.history,
     now,
     comparisonOnly,
     direct,
@@ -292,8 +254,6 @@ async function getReportPeriod<T extends ReportId>(
     base,
     coverage,
     fail,
-    freshness,
-    warehouseObserved,
     behavior,
     behaviorFloor,
     compar,
@@ -301,21 +261,14 @@ async function getReportPeriod<T extends ReportId>(
     activeWindow,
     setAttribution,
   } = result;
-  const unavailableWarehouse = () =>
+  const unavailableCommerce = () =>
     fail(
       "unavailable",
       "component-unavailable",
-      direct
-        ? "The selected commerce records are unavailable."
-        : "No warehouse data is verified for this period.",
+      "The selected commerce records are unavailable.",
     );
   const report: ReportId = request.report;
   try {
-    // The transitional saved-query templates supply parameter names. The direct
-    // transports receive the canonical dataset and select their own data sources.
-    const descriptorScope = direct
-      ? { ...dataset, financialSource: "warehouse" as const }
-      : dataset;
     const queries: Record<string, CompiledQuery> = {};
     const include = (compiled: { queries: Record<string, CompiledQuery> }) =>
       Object.assign(queries, compiled.queries);
@@ -323,21 +276,19 @@ async function getReportPeriod<T extends ReportId>(
       include(
         compileFinancialQueries(
           { ...request, report: report === "overview" ? "sales" : report },
-          descriptorScope,
+          dataset,
         ),
       );
-    if (report === "health")
-      include(compileCommerceHealthQueries(request, descriptorScope));
-    if (result.liveOnly)
-      queries.active = compileActiveQuery(request, descriptorScope, now);
+    if (report === "health") include(compileCommerceHealthQueries(request, dataset));
+    if (result.liveOnly) queries.active = compileActiveQuery(request, dataset, now);
     else if (report === "overview" || report === "customers" || report === "health")
-      include(compileVisitorQueries(request, descriptorScope, now));
+      include(compileVisitorQueries(request, dataset, now));
     const ranked = report === "overview" ? { ...request, page: 1, pageSize: 5 } : request;
     if (report === "overview" || report === "acquisition")
       include(
         compileAcquisitionQueries(
           { ...ranked, sort: report === "overview" ? "sessions" : request.sort },
-          descriptorScope,
+          dataset,
           deps.mode,
         ),
       );
@@ -345,7 +296,7 @@ async function getReportPeriod<T extends ReportId>(
       include(
         compileProductQueries(
           { ...ranked, sort: report === "overview" ? "netMerchandise" : request.sort },
-          descriptorScope,
+          dataset,
           deps.mode,
         ),
       );
@@ -358,7 +309,6 @@ async function getReportPeriod<T extends ReportId>(
       delete queries.comparisonVisitorSeries;
     }
     if (
-      direct &&
       Date.parse(request.range.comparisonEndExclusive) <= Date.parse(dataset.activatedAt)
     ) {
       delete queries.comparison;
@@ -380,11 +330,10 @@ async function getReportPeriod<T extends ReportId>(
       "products",
       "customers",
       ...(report === "overview" ? ["purchaseSession"] : []),
-      ...(direct && (report === "overview" || report === "health")
-        ? ["summary", "series"]
-        : []),
-      ...(direct ? ["comparison", "comparisonSeries"] : []),
-      ...(direct && report === "acquisition"
+      ...(report === "overview" || report === "health" ? ["summary", "series"] : []),
+      "comparison",
+      "comparisonSeries",
+      ...(report === "acquisition"
         ? ["purchaseSession", "purchaseSeries", "discovery", "discoverySeries"]
         : []),
     ]);
@@ -396,7 +345,7 @@ async function getReportPeriod<T extends ReportId>(
     function behaviorSection(raw: unknown, key: string, through: string | null) {
       if (!through) return false;
       const available = sourceAvailable(raw, "behaviorAvailable");
-      if (direct && !available) {
+      if (!available) {
         deps.onSourceFailure?.();
         coverage.push({
           code: "component-unavailable",
@@ -408,7 +357,7 @@ async function getReportPeriod<T extends ReportId>(
     }
     function purchaseSection(raw: unknown, key: string, hasBehavior: boolean) {
       const available = hasBehavior && sourceAvailable(raw, "purchaseEvidenceAvailable");
-      if (direct && hasBehavior && !available) {
+      if (hasBehavior && !available) {
         deps.onSourceFailure?.();
         coverage.push({
           code: "component-unavailable",
@@ -420,7 +369,6 @@ async function getReportPeriod<T extends ReportId>(
       return available;
     }
     function observeCommerce(raw: unknown) {
-      if (!direct) return;
       if (sourceAvailable(raw, "commerceAvailable")) commerceRead = true;
       else deps.onSourceFailure?.();
     }
@@ -461,7 +409,7 @@ async function getReportPeriod<T extends ReportId>(
             q.variables.behavior_enabled = through ? "yes" : "no";
             q.variables.behavior_end = through ?? q.variables.end_exclusive;
           }
-          if (direct && "as_of" in q.variables) q.variables.as_of = now.toISOString();
+          if ("as_of" in q.variables) q.variables.as_of = now.toISOString();
           try {
             return [
               k,
@@ -474,7 +422,7 @@ async function getReportPeriod<T extends ReportId>(
               }),
             ] as const;
           } catch (error) {
-            if (direct && error instanceof ExportScopeError) throw error;
+            if (error instanceof ExportScopeError) throw error;
             deps.onSourceFailure?.();
             if (!optionalSections.has(k)) {
               requiredFailures.push({ error });
@@ -514,13 +462,12 @@ async function getReportPeriod<T extends ReportId>(
       }
       throw requiredFailures[0].error;
     }
-    const financialResults = { ...values, request, activatedAt: dataset.activatedAt };
     function optional<Value>(key: string, parse: (raw: unknown) => Value): Value | null {
       if (!Object.hasOwn(values, key) || values[key] === executionFailed) return null;
       try {
         return parse(values[key]);
       } catch (error) {
-        if (direct && error instanceof ExportScopeError) throw error;
+        if (error instanceof ExportScopeError) throw error;
         deps.onSourceFailure?.();
         coverage.push({
           code: "component-unavailable",
@@ -538,11 +485,7 @@ async function getReportPeriod<T extends ReportId>(
       });
     function parseSessions(raw: unknown, key: string, through: string | null) {
       if (!behaviorSection(raw, key, through)) return null;
-      const parsed = readSessions(
-        raw,
-        request,
-        warehouseObserved && purchaseSection(raw, key, true),
-      );
+      const parsed = readSessions(raw, request, purchaseSection(raw, key, true));
       if (key === "sessions") behaviorRead = true;
       observeCommerce(raw);
       return parsed;
@@ -569,13 +512,8 @@ async function getReportPeriod<T extends ReportId>(
       const purchases =
         !request.variantId && purchaseSection(raw, "products", hasBehavior);
       const commerceAvailable = rankingCommerceAvailable(raw, "products");
-      const p = readProductRows(
-        raw,
-        tableRequest,
-        hasBehavior,
-        commerceAvailable && warehouseObserved,
-      );
-      if (direct && !purchases)
+      const p = readProductRows(raw, tableRequest, hasBehavior, commerceAvailable);
+      if (!purchases)
         for (const group of [p.products, p.variants, p.brands, p.categories, p.sizes])
           for (const row of group.rows)
             row.viewToPurchase = rate(null, row.viewToPurchase.denominator);
@@ -601,13 +539,8 @@ async function getReportPeriod<T extends ReportId>(
       const hasBehavior = behaviorSection(raw, key, base.behaviorThrough);
       const purchases = purchaseSection(raw, key, hasBehavior);
       const commerceAvailable = rankingCommerceAvailable(raw, key);
-      const source = readSources(
-        raw,
-        tableRequest,
-        hasBehavior,
-        commerceAvailable && warehouseObserved,
-      );
-      if (direct && !purchases)
+      const source = readSources(raw, tableRequest, hasBehavior, commerceAvailable);
+      if (!purchases)
         for (const page of [
           source.sources,
           source.channels,
@@ -638,36 +571,26 @@ async function getReportPeriod<T extends ReportId>(
     let data: ReportDataMap[ReportId];
     let empty = false;
     if (report === "payments") {
-      const current = direct ? readPaymentsPeriod(values.summary, request) : null;
-      const p = current
-        ? {
-            ...current,
-            comparison: commerce("comparison", (raw) => readPaymentsPeriod(raw, request)),
-          }
-        : mapPaymentsResult(financialResults, warehouseObserved);
-      if (direct) commerceRead = true;
-      if (!warehouseObserved && !p.methods.totalCount) return unavailableWarehouse();
+      const p = {
+        ...readPaymentsPeriod(values.summary, request),
+        comparison: commerce("comparison", (raw) => readPaymentsPeriod(raw, request)),
+      };
+      commerceRead = true;
       if (p.attribution) setAttribution(p.attribution);
       empty = p.paidOrders === 0 && p.methods.totalCount === 0;
       data = p;
     } else if (report === "health") {
-      const current = direct
-        ? commerce("summary", (raw) => readHealthPeriod(raw, request))
-        : null;
-      const prior = direct
-        ? commerce("comparison", (raw) => readHealthPeriod(raw, request))
-        : null;
-      if (direct && !current && !prior && !sessions && !comparison)
+      const current = commerce("summary", (raw) => readHealthPeriod(raw, request));
+      const prior = commerce("comparison", (raw) => readHealthPeriod(raw, request));
+      if (!current && !prior && !sessions && !comparison)
         return unavailableSections(
           ["summary", "sessions", "comparison", "comparisonSessions"],
           "Operational and checkout funnel sections are unavailable.",
         );
-      const p = direct
-        ? {
-            ...(current ?? unknownHealth()),
-            comparison: prior ?? (comparison ? unknownHealth() : null),
-          }
-        : mapHealthResult(financialResults, warehouseObserved);
+      const p = {
+        ...(current ?? unknownHealth()),
+        comparison: prior ?? (comparison ? unknownHealth() : null),
+      };
       if (p.attribution) setAttribution(p.attribution);
       if (sessions) {
         p.funnel = sessions.funnel;
@@ -677,26 +600,14 @@ async function getReportPeriod<T extends ReportId>(
         p.comparison.funnel = comparison.funnel;
         p.comparison.checkoutCompletion = comparison.checkoutCompletion;
       }
-      if (
-        !warehouseObserved &&
-        !sessions &&
-        !comparison &&
-        !hasOperationalEvidence(p) &&
-        !hasOperationalEvidence(p.comparison)
-      )
-        return unavailableWarehouse();
       data = p;
       empty =
         p.attribution?.eligibleOrders === 0 &&
         !p.outcomes?.length &&
         sessions?.sessions === 0;
     } else if (report === "customers") {
-      const buyers = commerce("customers", (raw) => readBuyers(raw, warehouseObserved));
-      const p =
-        warehouseObserved || buyers?.buyers || buyers?.missingBuyerOrders ? buyers : null;
-      const observedCohorts = commerce("cohorts", (raw) => readCohorts(raw, now));
-      const cohorts =
-        warehouseObserved || observedCohorts?.length ? observedCohorts : null;
+      const p = commerce("customers", readBuyers);
+      const cohorts = commerce("cohorts", (raw) => readCohorts(raw, now));
       if (p) setAttribution(p.attribution);
       const live = optional("active", (raw) => {
         const [row] = rows(raw, ["visitors", "invalid_events"], 1);
@@ -733,7 +644,7 @@ async function getReportPeriod<T extends ReportId>(
       data = c;
     } else if (report === "acquisition") {
       let tablesRead = 0;
-      function directAcquisition(tableKey: string, seriesKey: string) {
+      function readAcquisition(tableKey: string, seriesKey: string) {
         const table = optional(tableKey, (raw) =>
           parseSourceTable(raw, tableKey, request),
         );
@@ -781,26 +692,8 @@ async function getReportPeriod<T extends ReportId>(
             }
           : null;
       }
-      const purchase = direct
-        ? directAcquisition("purchaseSession", "purchaseSeries")
-        : readAcquisitionPeriod(
-            values.purchaseSession,
-            values.purchaseSeries,
-            request,
-            dataset.activatedAt,
-            base.behaviorThrough,
-            warehouseObserved,
-          );
-      const discovered = direct
-        ? directAcquisition("discovery", "discoverySeries")
-        : readAcquisitionPeriod(
-            values.discovery,
-            values.discoverySeries,
-            request,
-            dataset.activatedAt,
-            base.behaviorThrough,
-            warehouseObserved,
-          );
+      const purchase = readAcquisition("purchaseSession", "purchaseSeries");
+      const discovered = readAcquisition("discovery", "discoverySeries");
       if (!purchase && !discovered)
         return unavailableSections(
           ["purchaseSession", "purchaseSeries", "discovery", "discoverySeries"],
@@ -826,29 +719,20 @@ async function getReportPeriod<T extends ReportId>(
       reportTiming("purchaseSession", purchaseInvalid);
       reportTiming("discovery", discoveryInvalid);
       if (purchaseSession.attribution) setAttribution(purchaseSession.attribution);
-      if (
-        !warehouseObserved &&
-        !behavior &&
-        !purchaseSession.sources.totalCount &&
-        !discovery.sources.totalCount
-      )
-        return unavailableWarehouse();
       data = { purchaseSession, discovery, comparison: null };
       empty =
-        (direct ? behaviorRead && tablesRead === 2 : behavior) &&
+        behaviorRead &&
+        tablesRead === 2 &&
         !purchaseInvalid &&
         !discoveryInvalid &&
         purchaseSession.sources.totalCount === 0 &&
         discovery.sources.totalCount === 0 &&
-        (!direct ||
-          ![...purchaseSession.series, ...discovery.series].some(
-            (bucket) => bucket.sessions,
-          ));
+        ![...purchaseSession.series, ...discovery.series].some(
+          (bucket) => bucket.sessions,
+        );
     } else if (report === "products") {
-      const productRows = optional("products", (raw) => parseProductTable(raw, request));
-      const p =
-        warehouseObserved || productRows?.products.totalCount ? productRows : null;
-      if (direct && deps.mode === CSV_EXECUTION && !p) throw new ExportScopeError();
+      const p = optional("products", (raw) => parseProductTable(raw, request));
+      if (deps.mode === CSV_EXECUTION && !p) throw new ExportScopeError();
       const demand = optional("signals", (raw) => {
         const hasBehavior =
           !(request.brandId || request.categoryId || request.sizeId) &&
@@ -868,12 +752,8 @@ async function getReportPeriod<T extends ReportId>(
           inventory: hasInventory ? parsed.inventory : null,
         };
       });
-      const inventory =
-        warehouseObserved || demand?.inventory?.recordedVariants
-          ? (demand?.inventory ?? null)
-          : null;
-      const unmetDemand =
-        behavior || warehouseObserved ? (demand?.unmetDemand ?? null) : null;
+      const inventory = demand?.inventory ?? null;
+      const unmetDemand = demand?.unmetDemand ?? null;
       if (!p && !inventory && !unmetDemand)
         return unavailableSections(
           ["products", "signals"],
@@ -900,7 +780,8 @@ async function getReportPeriod<T extends ReportId>(
         comparison: null,
       };
       empty =
-        (direct ? behaviorRead && demand?.unmetDemand.searches !== null : behavior) &&
+        behaviorRead &&
+        demand?.unmetDemand.searches !== null &&
         p?.commerceAvailable === true &&
         p.products.totalCount === 0 &&
         !p.invalidEvents &&
@@ -913,36 +794,31 @@ async function getReportPeriod<T extends ReportId>(
         summary,
         comparison: previous,
         ...series
-      } = direct
-        ? {
-            summary: commerce("summary", (raw) => readSalesPeriod(raw)),
-            comparison: commerce("comparison", (raw) => readSalesPeriod(raw)),
-            series:
-              commerce("series", (raw) =>
-                readSalesBuckets(raw, request, false, dataset.activatedAt),
-              ) ?? unknownSeries(false),
-            comparisonSeries: request.compare
-              ? (commerce("comparisonSeries", (raw) =>
-                  readSalesBuckets(raw, request, true, dataset.activatedAt),
-                ) ?? unknownSeries(true))
-              : null,
-          }
-        : readSalesReport(financialResults, warehouseObserved);
+      } = {
+        summary: commerce("summary", (raw) => readSalesPeriod(raw)),
+        comparison: commerce("comparison", (raw) => readSalesPeriod(raw)),
+        series:
+          commerce("series", (raw) =>
+            readSalesBuckets(raw, request, false, dataset.activatedAt),
+          ) ?? unknownSeries(false),
+        comparisonSeries: request.compare
+          ? (commerce("comparisonSeries", (raw) =>
+              readSalesBuckets(raw, request, true, dataset.activatedAt),
+            ) ?? unknownSeries(true))
+          : null,
+      };
       const sales = summary?.available ? summary.data : null;
       const previousSales = previous?.available ? previous.data : null;
-      if (sales && (warehouseObserved || sales.attribution.eligibleOrders))
-        setAttribution(sales.attribution);
+      if (sales) setAttribution(sales.attribution);
       empty =
         sales?.confirmedOrders === 0 &&
         sales.totalCollected.cents === 0 &&
         sales.unallocatedRefunds.cents === 0 &&
         sales.fees.cents === 0;
       if (report === "sales") {
-        if (!sales) return unavailableWarehouse();
+        if (!sales) return unavailableCommerce();
         data = { ...sales, ...series, comparison: previousSales };
       } else {
-        if (!direct && !sales && !sessions && !previousSales && !comparison)
-          return unavailableWarehouse();
         const funnel = sessions?.funnel ?? emptyFunnel();
         const overview: OverviewData = {
           summary: overviewSummary(sales, sessions),
@@ -990,7 +866,6 @@ async function getReportPeriod<T extends ReportId>(
             [],
         };
         if (
-          direct &&
           !commerceRead &&
           !behaviorRead &&
           !comparison &&
@@ -1011,18 +886,6 @@ async function getReportPeriod<T extends ReportId>(
             ],
             "The commerce and recorded activity sections are unavailable.",
           );
-        if (!warehouseObserved) {
-          for (const [metric, visible] of [
-            ["purchaseSession", overview.leadingSources.length],
-            ["products", overview.leadingProducts.length],
-          ] as const)
-            if (!visible)
-              coverage.push({
-                code: "component-unavailable",
-                metric,
-                message: "Warehouse coverage for this section is unverified.",
-              });
-        }
         data = overview;
         empty = empty && sessions?.sessions === 0;
       }
@@ -1054,7 +917,7 @@ async function getReportPeriod<T extends ReportId>(
         true,
       );
       for (const issue of prior.coverage)
-        if (issue.code !== "unverified-ingestion" && issue.code !== "inapplicable-filter")
+        if (issue.code !== "inapplicable-filter")
           coverage.push({ ...issue, metric: "comparison." + (issue.metric ?? "report") });
       const previous = prior.data;
       if (previous && "cohorts" in previous && "cohorts" in data) {
@@ -1082,22 +945,13 @@ async function getReportPeriod<T extends ReportId>(
     }
     return {
       ...base,
-      ...(direct
-        ? {
-            ingestionAsOf: commerceRead ? now.toISOString() : null,
-            behaviorThrough: behaviorRead ? base.behaviorThrough : null,
-          }
-        : {}),
+      ingestionAsOf: commerceRead ? now.toISOString() : null,
+      behaviorThrough: behaviorRead ? base.behaviorThrough : null,
       data: data as ReportDataMap[T],
-      state:
-        !direct && !result.liveOnly && freshness.status !== "current"
-          ? "stale"
-          : empty
-            ? "empty"
-            : "ready",
+      state: empty ? "empty" : "ready",
     };
   } catch (error) {
-    if (direct && error instanceof ExportScopeError) throw error;
+    if (error instanceof ExportScopeError) throw error;
     if (!comparisonOnly && isTransientReportingError(error))
       deps.onTransientUnavailable?.();
     return fail(

@@ -194,7 +194,6 @@ export const datasetScopeSchema = z.strictObject({
   environment: z.enum(["staging", "production"]),
   activatedAt: timestamp,
   schemaVersion: z.literal(2),
-  financialSource: z.enum(["events", "warehouse"]),
   behaviorArchiveCutoff: timestamp.nullable(),
 });
 export type DatasetScope = z.infer<typeof datasetScopeSchema>;

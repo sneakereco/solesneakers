@@ -1,28 +1,26 @@
 import { parseArgs } from "node:util";
 import { createClient } from "@supabase/supabase-js";
 import { requireAnalytics } from "./analytics-operator-runtime.mjs";
-const { pairOwnerProject } = requireAnalytics(
-  "../src/Modules/Analytics/Source/Features/Configuration/operator-pairing.ts",
+const { readCommerceEnvironment } = requireAnalytics(
+  "../src/Modules/Analytics/Source/Features/Configuration/server-config.ts",
 );
 try {
   const {
-    values: { environment, at, history = "native" },
+    values: { environment, at },
   } = parseArgs({
     options: {
       environment: { type: "string" },
       at: { type: "string" },
-      history: { type: "string" },
     },
   });
   if (
     !["staging", "production"].includes(environment) ||
-    !["native", "archive"].includes(history) ||
+    readCommerceEnvironment(process.env) !== environment ||
     !/^\d{4}-\d\d-\d\dT.*Z$/.test(at ?? "") ||
     !Number.isFinite(Date.parse(at)) ||
     Date.parse(at) > Date.now()
   )
     throw Error();
-  await pairOwnerProject(process.env, environment);
   const db = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL,
     process.env.SUPABASE_SECRET_KEY,
@@ -31,7 +29,6 @@ try {
   const { data, error } = await db.rpc("activate_analytics_dataset", {
     p_environment: environment,
     p_at: at,
-    p_history_mode: history,
   });
   if (
     error ||
@@ -50,7 +47,7 @@ try {
   );
 } catch {
   console.error(
-    "Dataset activation unavailable. Check the selected owner project, launch instant and database pairing.",
+    "Dataset activation unavailable. Check the configured commerce environment, launch instant and Supabase connection.",
   );
   process.exitCode = 1;
 }
