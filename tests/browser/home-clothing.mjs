@@ -59,6 +59,15 @@ const clothing = Array.from({ length: 7 }, (_, i) => ({
   id: `clothing-${i + 1}`,
   name: `Catalog Hoodie ${i + 1}`,
   category: "clothing",
+  pricing: {
+    productId: `clothing-${i + 1}`,
+    variantId: `clothing-size-${i + 1}`,
+    regularUnitCents: 4500,
+    unitPriceCents: 4500,
+    savingsUnitCents: 0,
+    appliedSale: null,
+  },
+  priceVaries: true,
   images: [
     { url: "/images/hero.jpg", is_primary: false, sort_order: 0 },
     {
@@ -77,7 +86,14 @@ const featured = Array.from({ length: 6 }, (_, index) => ({
   id: `featured-shoe-${index + 1}`,
   titleDisplay: `Featured Sneaker ${index + 1}`,
   primaryImage: "/images/hero.jpg",
-  minPrice: 9900,
+  pricing: {
+    productId: `featured-shoe-${index + 1}`,
+    variantId: `featured-size-${index + 1}`,
+    regularUnitCents: 9900,
+    unitPriceCents: 9900,
+    savingsUnitCents: 0,
+    appliedSale: null,
+  },
 }));
 let mode = "success";
 let releaseClothing;

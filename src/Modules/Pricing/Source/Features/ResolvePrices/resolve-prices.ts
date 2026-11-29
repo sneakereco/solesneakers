@@ -16,6 +16,15 @@ export async function resolvePrices(
   const query = db.rpc("resolve_current_prices", { p_selection: selected });
   const { data, error } = await (signal ? query.abortSignal(signal) : query);
   if (error) throw new Error("Current pricing is unavailable", { cause: error });
+  return readSelectedPriceBatch(selected, data);
+}
+
+// Used on both sides of the HTTP boundary. A valid JSON shape alone does not
+// establish that the result belongs to the requested product/variant selection.
+export function readSelectedPriceBatch(
+  selected: PriceSelection,
+  data: unknown,
+): PriceBatch {
   const batch = priceBatchSchema.parse(data);
   const byProduct = "productIds" in selected;
   const requested = new Set(byProduct ? selected.productIds : selected.variantIds);

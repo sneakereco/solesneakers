@@ -28,3 +28,18 @@ export function summarizeMerchandise(
   }
   return { regularSubtotalCents, savingsCents, subtotalCents };
 }
+
+export function minimumProductPrice(prices: readonly VariantPrice[]) {
+  let pricing: VariantPrice | null = null;
+  let maximum = -1;
+  for (const row of prices) {
+    if (
+      !pricing ||
+      row.unitPriceCents < pricing.unitPriceCents ||
+      (row.unitPriceCents === pricing.unitPriceCents && row.variantId < pricing.variantId)
+    )
+      pricing = row;
+    maximum = Math.max(maximum, row.unitPriceCents);
+  }
+  return { pricing, priceVaries: pricing !== null && maximum > pricing.unitPriceCents };
+}

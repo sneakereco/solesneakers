@@ -133,7 +133,7 @@ function browserBundle() {
           if(location.pathname==="/otp")return <OtpLoginForm onRequiresEmailVerification={()=>{}}/>;
           if(view==="profile")return <AccountProfile userId={initialUser?.id??""} userEmail={initialUser?.email??""}/>;
           if(view==="navbar" || location.pathname==="/navbar")return <Navbar/>;
-          if(view==="product")return <ProductDetail product={{id:"shoe",name:"Missing photo",condition:"new",brand:{label:"Sole"},images:[],variants:[{id:"shoe-v",size:{id:"size",label:"10"},stock:7,sale_price_cents:1100}]}}/>;
+          if(view==="product")return <ProductDetail priceBatch={{evaluatedAt:"2030-01-01T00:00:00Z",nextChangeAt:null,pricingRevision:"1",prices:[{productId:"30000000-0000-4000-8000-000000000001",variantId:"30000000-0000-4000-8000-000000000002",regularUnitCents:1100,unitPriceCents:1100,savingsUnitCents:0,appliedSale:null}]}} product={{id:"30000000-0000-4000-8000-000000000001",name:"Missing photo",condition:"new",brand:{label:"Sole"},images:[],variants:[{id:"30000000-0000-4000-8000-000000000002",size:{id:"size",label:"10"},stock:7,sale_price_cents:1100}]}}/>;
           if(view==="fullCart")return <CartPage/>;
           return view === "cart"
             ? <CartDrawer isOpen={open} onClose={() => setOpen(false)} />

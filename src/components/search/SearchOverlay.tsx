@@ -17,6 +17,13 @@ import { getVerifiedMeasurementEpoch } from "@/Modules/Analytics/Source/Features
 import { captureCatalogSearchResults } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/triggers";
 import { useViewGrant } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/view-grant";
 
+import { ProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/ProductPrice";
+import { usePriceRefresh } from "@/Modules/Pricing/Source/Features/ResolvePrices/use-live-prices";
+import type {
+  PriceBatch,
+  VariantPrice,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+
 interface SearchOverlayProps {
   isOpen: boolean;
   onClose: () => void;
@@ -25,6 +32,8 @@ interface SearchOverlayProps {
 }
 
 type SearchResult = {
+  pricing?: VariantPrice | null;
+  priceVaries?: boolean;
   id: string;
   name: string;
   brand?: { id: string; label: string } | null;
@@ -35,23 +44,13 @@ type SearchResult = {
     is_primary?: boolean | null;
     sort_order?: number | null;
   }> | null;
-  variants?: Array<{
-    sale_price_cents?: number | null;
-    stock?: number | null;
-  }> | null;
 };
 
 type SearchResponse = {
+  priceBatch?: PriceBatch;
   products?: SearchResult[];
   total?: number;
 };
-
-const priceFormatter = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
 
 const SEARCH_EXIT_DURATION_MS = 180;
 const SEARCH_ERROR = "Search is temporarily unavailable. Please try again.";
@@ -67,19 +66,6 @@ function getProductImage(product: SearchResult) {
       .find((image) => image.url)?.url ??
     null
   );
-}
-
-function getProductPrice(product: SearchResult) {
-  const prices = (product.variants ?? [])
-    .filter((variant) => Number(variant.stock ?? 0) > 0)
-    .map((variant) => Number(variant.sale_price_cents))
-    .filter((price) => Number.isFinite(price) && price >= 0);
-
-  if (prices.length === 0) {
-    return null;
-  }
-
-  return priceFormatter.format(Math.min(...prices) / 100);
 }
 
 function getConditionLabel(condition?: string | null) {
@@ -141,6 +127,7 @@ export function SearchOverlay({
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<{
     query: string;
+    priceBatch?: PriceBatch;
     products: SearchResult[];
     total: number;
   } | null>(null);
@@ -155,6 +142,14 @@ export function SearchOverlay({
   const isCurrent = settled?.query === normalizedQuery && settled.attempt === attempt;
   const isLoading = Boolean(normalizedQuery) && !isCurrent;
   const searchError = isCurrent && settled.failed;
+  const refreshPrices = useCallback(() => {
+    requestGeneration.current++;
+    setAttempt((v) => v + 1);
+  }, []);
+  usePriceRefresh(
+    isOpen && !isClosing && !isLoading && !searchError ? response?.priceBatch : null,
+    refreshPrices,
+  );
   const previous = response !== null && response.query !== normalizedQuery;
   const suggestions = useMemo(
     () =>
@@ -232,6 +227,7 @@ export function SearchOverlay({
         setResponse({
           query: normalizedQuery,
           products: data.products,
+          priceBatch: data.priceBatch,
           total: Number(data.total ?? data.products.length),
         });
         setSettled({ query: normalizedQuery, attempt, failed: false });
@@ -386,7 +382,7 @@ export function SearchOverlay({
                     >
                       {results.map((product) => {
                         const imageUrl = getProductImage(product);
-                        const price = getProductPrice(product);
+                        const price = !searchError && !isLoading ? product.pricing : null;
                         const condition = getConditionLabel(product.condition);
 
                         return (
@@ -418,7 +414,16 @@ export function SearchOverlay({
                                 {condition ? <span>{condition}</span> : null}
                               </div>
                               <div className="mt-2 text-[0.95rem] text-zinc-600">
-                                {price ?? "Price unavailable"}
+                                {price ? (
+                                  <ProductPrice
+                                    price={price}
+                                    from={product.priceVaries}
+                                  />
+                                ) : isLoading ? (
+                                  "Updating price…"
+                                ) : (
+                                  "Price unavailable"
+                                )}
                               </div>
                             </div>
                           </FeedbackLink>

@@ -697,7 +697,7 @@ for (const initial of ["a", null]) {
       await expect(page.getByText("Added to cart.", { exact: true })).toBeVisible();
       const storedLines = await stored(page, key);
       assert.deepEqual(storedLines.slice(0, -1), projected);
-      assert.equal(storedLines.at(-1).productId, "shoe");
+      assert.equal(storedLines.at(-1).productId, "30000000-0000-4000-8000-000000000001");
       assert.equal(storedLines.at(-1).quantity, 1);
       await visible(page, storedLines);
     });

@@ -1,3 +1,4 @@
+import { ProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/ProductPrice";
 import { ProductImage } from "./ProductImage";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 
@@ -10,14 +11,6 @@ interface ProductCardProps {
   view?: "grid" | "list";
 }
 
-const formatPrice = (priceCents: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(priceCents / 100);
-
 export function ProductCard({
   product,
   storeHref,
@@ -27,13 +20,11 @@ export function ProductCard({
   if (product.category === "specialty") return null;
   const primaryImage =
     product.images.find((image) => image.is_primary) ?? product.images[0];
-  const prices = product.variants.map((variant) => variant.sale_price_cents);
-  const priceMin = prices.length > 0 ? Math.min(...prices) : 0;
-  const priceMax = prices.length > 0 ? Math.max(...prices) : 0;
-  const priceDisplay =
-    priceMin === priceMax
-      ? formatPrice(priceMin)
-      : `${formatPrice(priceMin)} - ${formatPrice(priceMax)}`;
+  const priceDisplay = product.pricing ? (
+    <ProductPrice price={product.pricing} from={product.priceVaries} />
+  ) : (
+    "Price unavailable"
+  );
   const productHref = storeHref
     ? `/store/${product.id}?from=${encodeURIComponent(storeHref)}`
     : `/store/${product.id}`;

@@ -1,6 +1,10 @@
 // app/store/[productId]/page.tsx
 
+import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { withRequestDeadline } from "@/lib/http/request-deadline";
+import { createSupabasePublicClient } from "@/lib/supabase/public";
+import { resolvePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
+import { logError } from "@/lib/utils/log";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { connection } from "next/server";
@@ -15,14 +19,25 @@ import { getSpecialtyProductPage } from "@/Modules/SpecialtyProducts/Source/Feat
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 
 const PRODUCT_REVALIDATE_SECONDS = 60;
-export const revalidate = 60;
+export const revalidate = 0;
 
 const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
   withRequestDeadline(
     () =>
       unstable_cache(
-        () => readPublicProduct(productId),
-        ["storefront", "public-product-v2", productId],
+        async () => {
+          const product = await readPublicProduct(productId);
+          if (!product) return null;
+          const { pricing: _price, ...description } = product;
+          return {
+            ...description,
+            variants: product.variants.map(
+              ({ sale_price_cents: _regular, pricing: _effective, ...variant }) =>
+                variant,
+            ),
+          };
+        },
+        ["storefront", "public-product-description-v3", productId],
         { revalidate: PRODUCT_REVALIDATE_SECONDS, tags: [`product:${productId}`] },
       )(),
     parentSignal,
@@ -31,18 +46,37 @@ const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
 // Metadata and the page share one request-local read and one finite budget.
 const getProductPageData = cache((productId: string) =>
   withRequestDeadline(async (signal) => {
+    await connection();
     const product = await getCachedProduct(productId, signal);
     signal.throwIfAborted();
-    if (product && product.category !== "specialty") return { product, specialty: null };
+    if (product && product.category !== "specialty") {
+      try {
+        const priceBatch = await resolvePrices(
+          createSupabasePublicClient(),
+          { productIds: [productId] },
+          signal,
+        );
+        if (
+          product.variants.some(
+            (variant) => !priceBatch.prices.some((row) => row.variantId === variant.id),
+          )
+        )
+          throw Error("Incomplete product prices");
+        return { product, specialty: null, priceBatch };
+      } catch (error) {
+        signal.throwIfAborted();
+        logError(error, { layer: "frontend", event: "product_current_pricing" });
+        return { product, specialty: null, priceBatch: null };
+      }
+    }
     // Recheck live inventory for claimed prize links, outside the ordinary cache.
-    await connection();
     signal.throwIfAborted();
     const specialty = await getSpecialtyProductPage(
       createSupabaseAdminClient(),
       productId,
     );
     signal.throwIfAborted();
-    return { product, specialty };
+    return { product, specialty, priceBatch: null };
   }),
 );
 
@@ -71,7 +105,7 @@ export async function generateMetadata({
     };
   }
 
-  const { product, specialty } = await getProductPageData(productId);
+  const { product, specialty, priceBatch } = await getProductPageData(productId);
 
   if (!product || product.category === "specialty") {
     if (specialty)
@@ -96,8 +130,12 @@ export async function generateMetadata({
     };
   }
 
-  // Get the first variant for pricing
-  const firstVariant = product.variants[0];
+  const availableIds = new Set(
+    product.variants.filter((v) => v.stock > 0).map((v) => v.id),
+  );
+  const { pricing: minimum } = minimumProductPrice(
+    priceBatch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
+  );
 
   // Construct title
   const title = product.name;
@@ -112,13 +150,14 @@ export async function generateMetadata({
     ...pageMetadata(title, description),
     other: {
       // Additional product-specific meta tags
-      "product:price:amount": firstVariant
-        ? (firstVariant.sale_price_cents / 100).toString()
-        : "",
-      "product:price:currency": "USD",
+      ...(minimum
+        ? {
+            "product:price:amount": (minimum.unitPriceCents / 100).toString(),
+            "product:price:currency": "USD",
+          }
+        : {}),
       "product:condition": product.condition,
-      "product:availability":
-        firstVariant && firstVariant.stock > 0 ? "in stock" : "out of stock",
+      "product:availability": availableIds.size > 0 ? "in stock" : "out of stock",
     },
   };
 }
@@ -138,12 +177,12 @@ export default async function ProductDetailPage({
     notFound();
   }
 
-  const { product, specialty } = await getProductPageData(productId);
+  const { product, specialty, priceBatch } = await getProductPageData(productId);
 
   if (!product || product.category === "specialty") {
     if (specialty) return <SpecialtyProductPage {...specialty} />;
     notFound();
   }
 
-  return <ProductDetail product={product} />;
+  return <ProductDetail product={product} priceBatch={priceBatch} />;
 }

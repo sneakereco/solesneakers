@@ -9,7 +9,14 @@ const featured = Array.from({ length: 6 }, (_, index) => ({
   titleDisplay: `Featured Product ${index + 1}`,
   category: "sneakers",
   primaryImage: `https://images.test/product-${index + 1}.jpg`,
-  minPrice: 10_000 + index * 1_000,
+  pricing: {
+    productId: `product-${index + 1}`,
+    variantId: `variant-${index + 1}`,
+    regularUnitCents: 10000 + index * 1000,
+    unitPriceCents: 10000 + index * 1000,
+    savingsUnitCents: 0,
+    appliedSale: null,
+  },
   sortOrder: index,
   variants: [],
 }));

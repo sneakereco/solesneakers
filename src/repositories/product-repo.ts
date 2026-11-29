@@ -1,4 +1,11 @@
 import { withRequestDeadline } from "@/lib/http/request-deadline";
+import { z } from "zod";
+import {
+  priceBatchSchema,
+  priceIdSchema,
+  variantPriceSchema,
+  type PriceBatch,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import { resolvePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
 //  src/repositories/product-repo.ts
 import type { InventoryIdentity } from "@/lib/validation/product";
@@ -407,7 +414,94 @@ export class ProductRepository {
       .filter((row): row is InventoryExportRow => row !== null);
   }
 
-  async list(filters: ProductFilters = {}) {
+  private async listCurrentCatalog(filters: ProductFilters) {
+    const { page = 1, limit = 20 } = filters;
+    const { data, error } = await withRequestDeadline(async (signal) =>
+      this.supabase
+        .rpc("list_effectively_priced_products", {
+          p_filters: { ...filters, searchTerms: this.buildSearchTerms(filters.q) },
+        })
+        .abortSignal(signal),
+    );
+    if (error) throw error;
+    const result = z
+      .object({
+        total: z.number().int().nonnegative(),
+        batch: priceBatchSchema,
+        products: z.array(
+          z.object({
+            id: priceIdSchema,
+            pricing: variantPriceSchema.nullable(),
+            priceVaries: z.boolean(),
+          }),
+        ),
+      })
+      .parse(data);
+    const ids = result.products.map((row) => row.id);
+    const prices = new Map(result.batch.prices.map((price) => [price.variantId, price]));
+    let products: StorefrontProduct[] = [];
+    if (ids.length) {
+      const { data: rows, error: detailError } = await withRequestDeadline(
+        async (signal) => {
+          let query = this.supabase
+            .from("products")
+            .select(productDetailsProjection)
+            .in("id", ids)
+            .eq("is_active", true)
+            .is("archived_at", null)
+            .neq("category", "specialty")
+            .lte("go_live_at", result.batch.evaluatedAt);
+          if (filters.stockStatus !== "all")
+            query = query.eq("is_out_of_stock", filters.stockStatus === "out_of_stock");
+          return query.abortSignal(signal);
+        },
+      );
+      if (detailError) throw detailError;
+      const details = new Map(
+        (rows ?? []).map((row) => [
+          row.id,
+          this.transformProduct(row as ProductWithRelations),
+        ]),
+      );
+      products = result.products.map(({ id, pricing, priceVaries }) => {
+        const entry = details.get(id);
+        if (
+          !entry ||
+          (pricing &&
+            (pricing.productId !== id ||
+              !prices.has(pricing.variantId) ||
+              !entry.variants.some((v) => v.id === pricing.variantId)))
+        )
+          throw Error("Incomplete current catalog");
+        return {
+          ...entry,
+          pricing,
+          priceVaries,
+          variants: entry.variants.map((v) => ({ ...v, pricing: prices.get(v.id) })),
+        };
+      });
+    }
+    return {
+      products,
+      total: result.total,
+      skuTotal: result.total,
+      inventoryUnitTotal: 0,
+      page,
+      limit,
+      priceBatch: result.batch,
+    };
+  }
+
+  async list(filters: ProductFilters = {}): Promise<{
+    products: StorefrontProduct[];
+    total: number;
+    skuTotal: number;
+    inventoryUnitTotal: number;
+    page: number;
+    limit: number;
+    priceBatch?: PriceBatch;
+  }> {
+    if (filters.searchMode !== "inventory") return this.listCurrentCatalog(filters);
     const { page = 1, limit = 20, sort = "newest", searchMode = "storefront" } = filters;
     const archivedStatus = filters.archivedStatus ?? "active";
     const offset = (page - 1) * limit;

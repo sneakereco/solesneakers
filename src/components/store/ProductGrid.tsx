@@ -1,3 +1,8 @@
+"use client";
+import { useRouter } from "next/navigation";
+import { useCallback, useState, useTransition } from "react";
+import { usePriceRefresh } from "@/Modules/Pricing/Source/Features/ResolvePrices/use-live-prices";
+import type { PriceBatch } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import type { StorefrontProduct } from "@/types/domain/product";
 import { DiscoveryInsertion } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/DiscoveryInsertion";
 
@@ -6,6 +11,7 @@ import { productGridClassName } from "./StoreSkeletons";
 
 interface ProductGridProps {
   products: StorefrontProduct[];
+  priceBatch?: PriceBatch;
   storeHref?: string;
   view?: "grid" | "list";
   allowSpecialty?: boolean;
@@ -13,7 +19,43 @@ interface ProductGridProps {
 
 const PRIORITY_CARDS_COUNT = 4;
 
-export function ProductGrid({
+export function ProductGrid(props: ProductGridProps) {
+  return props.priceBatch ? <LiveGrid {...props} /> : <GridContent {...props} />;
+}
+function LiveGrid(props: ProductGridProps) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const [requested, setRequested] = useState<PriceBatch>();
+  const stale = requested === props.priceBatch;
+  const refresh = useCallback(() => {
+    setRequested(props.priceBatch);
+    startTransition(() => router.refresh());
+  }, [router, props.priceBatch]);
+  usePriceRefresh(props.priceBatch, refresh, !pending, !stale);
+  return (
+    <>
+      {stale &&
+        (pending ? (
+          <p role="status">Updating prices…</p>
+        ) : (
+          <p role="alert">
+            Current prices are unavailable.{" "}
+            <button type="button" onClick={refresh}>
+              Retry prices
+            </button>
+          </p>
+        ))}
+      <GridContent
+        {...props}
+        products={
+          stale ? props.products.map((p) => ({ ...p, pricing: null })) : props.products
+        }
+      />
+    </>
+  );
+}
+
+function GridContent({
   products,
   storeHref,
   view = "grid",

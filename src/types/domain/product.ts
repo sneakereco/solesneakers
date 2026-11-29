@@ -1,4 +1,5 @@
 // src/types/views/product.ts
+import type { VariantPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import type { Tables } from "@/types/db/database.types";
 
 export type ProductRow = Tables<"products">;
@@ -18,7 +19,19 @@ export type ProductWithDetails = ProductRow & {
 };
 
 export type StorefrontProduct = Omit<ProductWithDetails, "variants"> & {
+  pricing?: VariantPrice | null;
+  priceVaries?: boolean;
   variants: Array<
-    Omit<ProductWithDetails["variants"][number], "unit_cost_cents" | "unit_cost_recorded">
+    { pricing?: VariantPrice } & Omit<
+      ProductWithDetails["variants"][number],
+      "unit_cost_cents" | "unit_cost_recorded"
+    >
   >;
+};
+
+export type StorefrontProductDescription = Omit<
+  StorefrontProduct,
+  "pricing" | "variants"
+> & {
+  variants: Omit<StorefrontProduct["variants"][number], "sale_price_cents" | "pricing">[];
 };

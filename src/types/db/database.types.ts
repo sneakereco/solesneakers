@@ -2870,6 +2870,10 @@ export type Database = {
       is_admin_for_tenant: { Args: { target_tenant: string }; Returns: boolean }
       is_dev: { Args: never; Returns: boolean }
       is_super_admin: { Args: never; Returns: boolean }
+      list_effectively_priced_products: {
+        Args: { p_filters: Json }
+        Returns: Json
+      }
       list_inventory_sales: {
         Args: { p_limit?: number; p_page?: number; p_status?: string }
         Returns: Json

@@ -203,18 +203,34 @@ test("ordinary public query seams exclude specialty while admin inventory retain
       fetch: (input) => {
         urls.push(new URL(String(input)));
         return Promise.resolve(
-          new Response("[]", {
-            headers: { "Content-Type": "application/json", "content-range": "0-0/0" },
-          }),
+          new Response(
+            new URL(String(input)).pathname.endsWith(
+              "/rpc/list_effectively_priced_products",
+            )
+              ? JSON.stringify({
+                  products: [],
+                  total: 0,
+                  batch: {
+                    evaluatedAt: "2030-01-01T00:00:00Z",
+                    nextChangeAt: null,
+                    pricingRevision: "1",
+                    prices: [],
+                  },
+                })
+              : "[]",
+            {
+              headers: { "Content-Type": "application/json", "content-range": "0-0/0" },
+            },
+          ),
         );
       },
     },
   });
   const repo = new ProductRepository(client as never);
   const cases: Array<[() => Promise<unknown>, string]> = [
-    [() => repo.list(), "category"],
-    [() => repo.list({ q: "prize" }), "category"],
-    [() => repo.list({ sort: "price_asc" }), "category"],
+    [() => repo.list(), "catalogRpc"],
+    [() => repo.list({ q: "prize" }), "catalogRpc"],
+    [() => repo.list({ sort: "price_asc" }), "catalogRpc"],
     [() => repo.listCanonicalSearchProductIds("Cash"), "category"],
     [() => repo.listFilterData(), "category"],
     [() => repo.listAvailableSizes(), "product.category"],
@@ -225,7 +241,13 @@ test("ordinary public query seams exclude specialty while admin inventory retain
   for (const [run, key] of cases) {
     urls.length = 0;
     await run();
-    expect(urls.some((url) => url.searchParams.get(key) === "neq.specialty")).toBe(true);
+    expect(
+      urls.some((url) =>
+        key === "catalogRpc"
+          ? url.pathname.endsWith("/rpc/list_effectively_priced_products")
+          : url.searchParams.get(key) === "neq.specialty",
+      ),
+    ).toBe(true);
   }
   urls.length = 0;
   await repo.list({ searchMode: "inventory" } as ProductFilters);

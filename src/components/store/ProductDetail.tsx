@@ -1,5 +1,6 @@
 "use client";
 
+import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { useEffect, useRef, useState } from "react";
 import { ProductImage } from "./ProductImage";
@@ -14,23 +15,19 @@ import {
   captureStockoutView,
   captureVariantSelection,
 } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/triggers";
-import type { StorefrontProduct } from "@/types/domain/product";
+import { ProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/ProductPrice";
+import { useLivePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/use-live-prices";
+import type { PriceBatch } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import type { StorefrontProductDescription } from "@/types/domain/product";
 
 import { SpecialtyProductCard } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/SpecialtyProductCard";
 
 interface ProductDetailProps {
-  product: StorefrontProduct;
+  product: StorefrontProductDescription;
+  priceBatch?: PriceBatch | null;
 }
 
 type AddFeedback = { status: "checking" | "success" | "error" };
-
-const formatPrice = (priceCents: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(priceCents / 100);
 
 const getConditionLabel = (condition: string) => {
   if (condition === "used") {
@@ -40,7 +37,7 @@ const getConditionLabel = (condition: string) => {
   return condition.charAt(0).toUpperCase() + condition.slice(1);
 };
 
-export function ProductDetail({ product }: ProductDetailProps) {
+export function ProductDetail({ product, priceBatch }: ProductDetailProps) {
   if (product.category === "specialty")
     return (
       <SpecialtyProductCard
@@ -55,18 +52,29 @@ export function ProductDetail({ product }: ProductDetailProps) {
         }}
       />
     );
-  return <OrdinaryProductDetail product={product} />;
+  return (
+    <OrdinaryProductDetail key={product.id} product={product} priceBatch={priceBatch} />
+  );
 }
 
-function OrdinaryProductDetail({ product }: ProductDetailProps) {
+function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
   const { addItem, items, isReady, validationStatus, retryValidation } = useCart();
+  const live = useLivePrices({ productIds: [product.id] }, priceBatch ?? null);
   const cartUnavailable = !isReady && validationStatus === "error";
   const addInFlight = useRef(false);
   const [addFeedback, setAddFeedback] = useState<AddFeedback | null>(null);
   const grant = useViewGrant();
   const viewedProductId = useRef<string | null>(null);
+  const availableIds = new Set(
+    product.variants.filter((v) => v.stock > 0).map((v) => v.id),
+  );
+  const { pricing: minimum } = minimumProductPrice(
+    priceBatch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
+  );
   const initialVariant =
-    product.variants.find((variant) => variant.stock > 0) ?? product.variants[0];
+    product.variants.find((v) => v.id === minimum?.variantId) ??
+    product.variants.find((v) => v.stock > 0) ??
+    product.variants[0];
   const initialImageIndex = Math.max(
     0,
     product.images.findIndex((image) => image.is_primary),
@@ -80,6 +88,12 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
   const selectedVariant =
     product.variants.find((variant) => variant.id === selectedVariantId) ??
     initialVariant;
+  const price =
+    live.state === "ready"
+      ? live.batch?.prices.find(
+          (row) => row.productId === product.id && row.variantId === selectedVariant?.id,
+        )
+      : undefined;
   const selectedImage =
     product.images[selectedImageIndex] ?? product.images[initialImageIndex];
   const primaryImage = product.images[initialImageIndex];
@@ -125,7 +139,8 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
   }, [product.variants, selectedVariantId]);
 
   const handleAddToCart = async () => {
-    if (addInFlight.current || !isReady || !selectedVariant || !canAddMore) return;
+    if (addInFlight.current || !isReady || !selectedVariant || !price || !canAddMore)
+      return;
 
     addInFlight.current = true;
     setAddFeedback({ status: "checking" });
@@ -137,7 +152,8 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
         brand: product.brand.label,
         name: product.name,
         titleDisplay: product.name,
-        priceCents: selectedVariant.sale_price_cents,
+        priceCents: price.unitPriceCents,
+        pricing: price,
         imageUrl: primaryImage?.url || "/images/logo.png",
         maxStock: selectedVariant.stock,
       });
@@ -212,7 +228,18 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
           </h1>
 
           <p className="mt-4 text-[1.35rem] font-normal text-zinc-950">
-            {formatPrice(selectedVariant?.sale_price_cents ?? 0)}
+            {price ? (
+              <ProductPrice price={price} />
+            ) : live.state === "refreshing" ? (
+              <span role="status">Updating price…</span>
+            ) : (
+              <span role="alert">
+                Price unavailable.{" "}
+                <button className="underline" type="button" onClick={live.retry}>
+                  Retry price
+                </button>
+              </span>
+            )}
           </p>
 
           <fieldset className="mt-10">
@@ -264,7 +291,7 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
             pending={addFeedback?.status === "checking"}
             pendingLabel="Adding…"
             onClick={() => void handleAddToCart()}
-            disabled={!isReady || !selectedVariant || !canAddMore}
+            disabled={!isReady || !selectedVariant || !price || !canAddMore}
             className="mt-7 w-full cursor-pointer bg-zinc-900 px-6 py-4 text-sm font-medium uppercase text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-zinc-400"
           >
             {!isReady

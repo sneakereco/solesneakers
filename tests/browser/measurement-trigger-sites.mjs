@@ -83,6 +83,7 @@ const bundle = await build({
           size: { id: "size-1", label: "10" },
         }],
       };
+      const priceBatch={evaluatedAt:"2030-01-01T00:00:00Z",pricingRevision:"1",nextChangeAt:null,prices:[{productId:product.id,variantId:product.variants[0].id,regularUnitCents:10000,unitPriceCents:10000,savingsUnitCents:0,appliedSale:null}]};
       const initialData = {
         ownerId: null,
         isGuest: true,
@@ -117,12 +118,12 @@ const bundle = await build({
       await resetRoot();
       test.events = [];
       sessionStorage.clear();
-      await render(<CartProvider><ProductDetail product={product} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={product} /></CartProvider>);
       assert.deepEqual(test.events, ["product_viewed"], "product mount must emit once");
-      await render(<CartProvider><ProductDetail product={{ ...product }} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{ ...product }} /></CartProvider>);
       assert.deepEqual(test.events, ["product_viewed"], "product rerender must not duplicate");
       await resetRoot();
-      await render(<CartProvider><ProductDetail product={product} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={product} /></CartProvider>);
       assert.deepEqual(
         test.events,
         ["product_viewed", "product_viewed"],
@@ -131,7 +132,7 @@ const bundle = await build({
       await resetRoot();
       test.events=[];
       const soldOut={...product.variants[0],stock:0,id:"123e4567-e89b-42d3-a456-426614174002",size:{id:"size-2",label:"11"}};
-      await render(<CartProvider><ProductDetail product={{...product,variants:[product.variants[0],soldOut]}} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{...product,variants:[product.variants[0],soldOut]}} /></CartProvider>);
       const sizes=rootElement.querySelectorAll("fieldset button");
       sizes[1].click();
       sizes[1].focus();
@@ -142,7 +143,7 @@ const bundle = await build({
       assert.deepEqual(test.events,["product_viewed","unavailable_size_requested","unavailable_size_requested","variant_selected"],"size intent differs from successful available selection");
       await resetRoot();
       test.events=[];
-      await render(<CartProvider><ProductDetail product={{...product,variants:[soldOut]}} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{...product,variants:[soldOut]}} /></CartProvider>);
       assert.deepEqual(test.events,["product_viewed","out_of_stock_viewed"],"all known variants unavailable at view");
       await resetRoot();test.events=[];test.payloads=[];
       const realFetch = window.fetch;

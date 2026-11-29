@@ -191,6 +191,9 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Cache the PostgREST image for the production pricing fixture
+        if: needs.scope.outputs.chromium == 'true' && env.CI_CHECKOUT_SHARD == '1'
+        run: docker pull postgrest/postgrest@sha256:e9490aa503a5fb07d8e8c80da46e5c0c193894e583b59ed9077e74c4101ffae2
       - name: Install the locked Playwright Chromium runtime
         run: ./node_modules/.bin/playwright install --with-deps chromium
       - name: Prepare private run diagnostics

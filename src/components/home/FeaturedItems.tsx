@@ -13,6 +13,12 @@ import {
 } from "@/components/store/StoreSkeletons";
 import { fetchJsonWithDeadline } from "@/lib/http/request-deadline";
 import { logError } from "@/lib/utils/log";
+import { ProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/ProductPrice";
+import { usePriceRefresh } from "@/Modules/Pricing/Source/Features/ResolvePrices/use-live-prices";
+import type {
+  PriceBatch,
+  VariantPrice,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import type { StorefrontProduct } from "@/types/domain/product";
 
 import { DiscoveryInsertion } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/DiscoveryInsertion";
@@ -21,7 +27,8 @@ type FeaturedProduct = {
   id: string;
   titleDisplay: string;
   primaryImage: string | null;
-  minPrice: number;
+  pricing: VariantPrice | null;
+  priceVaries?: boolean;
 };
 
 export function FeaturedItems({
@@ -36,6 +43,16 @@ export function FeaturedItems({
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [clock, setClock] = useState<Pick<
+    PriceBatch,
+    "evaluatedAt" | "nextChangeAt"
+  > | null>(null);
+  const refresh = useCallback(() => {
+    setIsLoading(true);
+    setHasError(false);
+    setAttempt((v) => v + 1);
+  }, []);
+  usePriceRefresh(isLoading || hasError ? null : clock, refresh);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -59,21 +76,18 @@ export function FeaturedItems({
         const data = await fetchJsonWithDeadline<{
           products?: StorefrontProduct[];
           featured?: FeaturedProduct[];
+          priceBatch?: PriceBatch;
+          priceClock?: Pick<PriceBatch, "evaluatedAt" | "nextChangeAt">;
         } | null>(endpoint, "Unable to load homepage products", controller.signal);
         if (controller.signal.aborted) return;
         if (isClothing) {
           if (!Array.isArray(data?.products))
             throw new Error("Invalid clothing products");
           const products: StorefrontProduct[] = data.products;
+          setClock(data.priceBatch ?? null);
           setFeatured(
             products.flatMap((product) => {
-              const prices = product.variants
-                .filter(
-                  (variant) =>
-                    variant.stock > 0 && Number.isFinite(variant.sale_price_cents),
-                )
-                .map((variant) => variant.sale_price_cents);
-              if (prices.length === 0) return [];
+              if (!product.variants.some((v) => v.stock > 0)) return [];
               return [
                 {
                   id: product.id,
@@ -83,7 +97,8 @@ export function FeaturedItems({
                       product.images.find((image) => image.is_primary) ??
                       product.images[0]
                     )?.url ?? null,
-                  minPrice: Math.min(...prices),
+                  pricing: product.pricing ?? null,
+                  priceVaries: product.priceVaries,
                 },
               ];
             }),
@@ -96,10 +111,11 @@ export function FeaturedItems({
                 !product ||
                 typeof product.id !== "string" ||
                 typeof product.titleDisplay !== "string" ||
-                !Number.isFinite(product.minPrice),
+                !product.pricing,
             )
           )
             throw new Error("Invalid featured products");
+          setClock(data.priceClock ?? null);
           setFeatured(data.featured);
         }
       } catch (error) {
@@ -236,7 +252,14 @@ export function FeaturedItems({
                         {product.titleDisplay}
                       </h3>
                       <p className="mt-1 text-sm tabular-nums text-zinc-500">
-                        ${(product.minPrice / 100).toFixed(2)}
+                        {product.pricing ? (
+                          <ProductPrice
+                            price={product.pricing}
+                            from={product.priceVaries}
+                          />
+                        ) : (
+                          "Price unavailable"
+                        )}
                       </p>
                     </FeedbackLink>
                   ),
