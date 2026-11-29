@@ -11,7 +11,11 @@ create function pricing_private.resolve_prices_with_proposal(
 returns jsonb language sql stable security invoker set search_path = '' set timezone = 'UTC'
 as $function$
   with variants as materialized (
-    select v.id as variant_id, p.id as product_id, p.category, v.sale_price_cents as regular
+    select v.id as variant_id, p.id as product_id, p.category, v.sale_price_cents as regular,
+      (($4).id is not null and ($4).owner_id = $1
+        and (($4).product_id = p.id or ($4).category = p.category)
+        and (($4).ends_at is null or ($4).ends_at > $3)
+        and not (p.id = any($5))) as proposal_eligible
     from public.product_variants v
     join public.products p on p.id = v.product_id and p.tenant_id = $1
     where v.tenant_id = $1 and v.id = any($2)
@@ -35,10 +39,7 @@ as $function$
       union all
       select ($4).id, ($4).name, ($4).percentage, ($4).revision, ($4).created_at,
         ($4).starts_at, ($4).ends_at, ($4).product_id
-      where ($4).id is not null and ($4).owner_id = $1
-        and (($4).product_id = v.product_id or ($4).category = v.category)
-        and (($4).ends_at is null or ($4).ends_at > $3)
-        and not (v.product_id = any($5))
+      where v.proposal_eligible
     ) s
     where v.regular > 0 and v.category in ('sneakers','clothing','accessories','electronics')
   ), saving_candidates as materialized (
@@ -77,8 +78,8 @@ as $function$
       'proposalAppliedVariantCount', count(*) filter (where w.id = ($4).id),
       'proposalBeatenVariantCount', count(*) filter (where w.id <> ($4).id)
     )
-    from saving_candidates proposed join winners w using (variant_id)
-    where proposed.id = ($4).id and proposed.starts_at <= $3
+    from winners w join variants v using (variant_id)
+    where v.proposal_eligible and ($4).starts_at <= $3
   ) else '{}'::jsonb end;
 $function$;
 
@@ -459,7 +460,8 @@ begin
   return (
     with members as materialized (
       select p.id, p.name, p.id = any(exclusions) as excluded,
-        p.is_active and p.archived_at is null and p.go_live_at <= evaluated_at as visible
+        p.is_active and p.archived_at is null and p.go_live_at <= evaluated_at
+          and not p.is_out_of_stock as available
       from public.products p
       where p.tenant_id = owner and (p.id = proposed.product_id or p.category = proposed.category)
     ), variants as materialized (
@@ -494,7 +496,7 @@ begin
       'membershipProductCount', (select count(*) from members),
       'purchasableProductCount', (
         select count(distinct m.id) from members m join variants v on v.product_id = m.id
-        where m.visible and v.stock > 0
+        where m.available and v.stock > 0
       ),
       'excludedProductCount', (select count(*) from members where excluded),
       'discountedVariantCount', batch -> 'proposalAppliedVariantCount',

@@ -303,6 +303,52 @@ test("authorized inventory sale commands", async (t) => {
     );
 
     await scenario(
+      "preview counts an existing winner when the draft saves zero cents, unless its product is excluded",
+      async () => {
+        const seeded = await item({ cents: 2 });
+        const scope = { kind: "category", category: "electronics" };
+        await admin.query(
+          "update public.products set category='electronics' where id=$1",
+          [seeded.productId],
+        );
+        await enable();
+        const winner = await api.apply({
+          proposed: draft({ scope: product(seeded), percentage: 50 }),
+          pricingRevision: await currentRevision(),
+        });
+        const proposed = draft({ scope, percentage: 10 });
+        const preview = await api.preview(proposed);
+        assert.equal(preview.products[0].after[0].unitPriceCents, 1);
+        assert.equal(preview.products[0].after[0].appliedSale.id, winner.id);
+        assert.equal(preview.discountedVariantCount, 0);
+        assert.equal(preview.betterSaleVariantCount, 1);
+        const excluded = await api.preview({
+          ...proposed,
+          excludedProductIds: [seeded.productId],
+        });
+        assert.equal(excluded.products[0].excluded, true);
+        assert.equal(excluded.products[0].after[0].appliedSale.id, winner.id);
+        assert.equal(excluded.betterSaleVariantCount, 0);
+      },
+    );
+
+    await scenario(
+      "a stocked product flagged out of stock remains in scope but is not purchasable",
+      async () => {
+        const seeded = await item({ stock: 3 });
+        const proposed = draft({ scope: product(seeded) });
+        assert.equal((await api.preview(proposed)).purchasableProductCount, 1);
+        await admin.query("update public.products set is_out_of_stock=true where id=$1", [
+          seeded.productId,
+        ]);
+        const preview = await api.preview(proposed);
+        assert.equal(preview.membershipProductCount, 1);
+        assert.equal(preview.products[0].after[0].variantId, seeded.variantId);
+        assert.equal(preview.purchasableProductCount, 0);
+      },
+    );
+
+    await scenario(
       "future preview is read-only and uses canonical rounding even while application is disabled",
       async () => {
         const seeded = await item({ cents: 101 });
