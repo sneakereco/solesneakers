@@ -24,3 +24,32 @@ it.each([
   expect(errorDiagnostics(error)).toMatchObject({ errorCode });
   expect(JSON.stringify(errorDiagnostics(error))).not.toContain("PRIVATE");
 });
+
+it("retains only bounded public-product trace correlation fields", () => {
+  const safe = sanitizeLifecycleEvent({
+    event: "public_product_read",
+    cacheReadId: "10000000-0000-4000-8000-000000000001",
+    cacheReadStage: "after_headers",
+    abortSource: "deadline",
+    rawUrl: "PRIVATE",
+    headers: { authorization: "PRIVATE" },
+    body: "PRIVATE",
+  });
+  expect(safe).toMatchObject({
+    cacheReadId: "10000000-0000-4000-8000-000000000001",
+    cacheReadStage: "after_headers",
+    abortSource: "deadline",
+  });
+  expect(JSON.stringify(safe)).not.toContain("PRIVATE");
+});
+it("drops arbitrary trace stages, abort reasons and malformed identifiers", () => {
+  const safe = sanitizeLifecycleEvent({
+    event: "public_product_read",
+    cacheReadId: "PRIVATE",
+    cacheReadStage: "PRIVATE",
+    abortSource: "PRIVATE",
+    latencyMs: Infinity,
+  });
+  expect(JSON.stringify(safe)).not.toContain("PRIVATE");
+  expect(safe).not.toHaveProperty("cacheReadId", "PRIVATE");
+});
