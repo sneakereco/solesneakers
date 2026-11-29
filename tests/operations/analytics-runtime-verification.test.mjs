@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -8,7 +12,53 @@ import {
   analyticsConfigurationFingerprint,
   analyticsPublicBuildFingerprint,
 } from "../../src/Modules/Analytics/Source/Features/Configuration/deployment-identity.ts";
-import { rollingNativeRetentionFloor } from "../../src/Modules/Analytics/Source/Features/Configuration/native-retention.ts";
+import {
+  readNativeRetentionPolicy,
+  rollingNativeRetentionFloor,
+} from "../../src/Modules/Analytics/Source/Features/Configuration/native-retention.ts";
+
+test("native retention accepts strict UTC instants and preserves microseconds", () => {
+  for (const retainedFrom of [
+    "2026-11-27T18:00:00Z",
+    "2024-02-29T23:59:59.123456Z",
+    "2000-02-29T00:00:00.1Z",
+    "0000-01-01T00:00:00Z",
+  ]) {
+    assert.deepEqual(
+      readNativeRetentionPolicy({
+        POSTHOG_NATIVE_RETENTION_MONTHS: "none",
+        POSTHOG_NATIVE_RETAINED_FROM: retainedFrom,
+      }),
+      { months: null, retainedFrom },
+    );
+  }
+});
+
+test("native retention rejects invalid calendar dates, times and UTC syntax", () => {
+  for (const retainedFrom of [
+    undefined,
+    "2026-02-29T00:00:00Z",
+    "1900-02-29T00:00:00Z",
+    "2026-04-31T00:00:00Z",
+    "2026-13-01T00:00:00Z",
+    "2026-11-27T24:00:00Z",
+    "2026-11-27T18:60:00Z",
+    "2026-11-27T18:00:60Z",
+    "2026-11-27T18:00Z",
+    "2026-11-27T18:00:00+00:00",
+    "2026-11-27T18:00:00.1234567Z",
+    "2026-11-27T18:00:00Z\n",
+  ]) {
+    assert.equal(
+      readNativeRetentionPolicy({
+        POSTHOG_NATIVE_RETENTION_MONTHS: "none",
+        POSTHOG_NATIVE_RETAINED_FROM: retainedFrom,
+      }),
+      null,
+      String(retainedFrom),
+    );
+  }
+});
 const env = {
   VERCEL_PROJECT_ID: "prj_1WYPAufHsDO7qrv5FOhSynqeZski",
   CRON_SECRET: "synthetic-secret",
@@ -259,4 +309,54 @@ test("does not count redirects or malformed CLI output as a verified deployment"
       /inspection_unavailable/,
     );
   }
+});
+
+test("both deployment guards run in a fresh checkout without application packages", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "sole-analytics-bootstrap-"));
+  t.after(() => {
+    assert.equal(dirname(root), tmpdir());
+    assert.ok(basename(root).startsWith("sole-analytics-bootstrap-"));
+    rmSync(root, { recursive: true, force: true });
+  });
+  for (const file of [
+    "scripts/check-analytics-deployment.mjs",
+    "scripts/verify-analytics-runtime.mjs",
+    "src/Modules/Analytics/Source/Features/Configuration/native-retention.ts",
+    "src/Modules/Analytics/Source/Features/Configuration/deployment-identity.ts",
+  ]) {
+    const target = join(root, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(resolve(file), target);
+  }
+  writeFileSync(
+    join(root, "bootstrap.mjs"),
+    `import { checkDeployment } from "./scripts/check-analytics-deployment.mjs";
+import { verifyAnalyticsRuntime } from "./scripts/verify-analytics-runtime.mjs";
+import { analyticsPublicBuildFingerprint } from "./src/Modules/Analytics/Source/Features/Configuration/deployment-identity.ts";
+const env = {
+  NEXT_PUBLIC_POSTHOG_ENABLED: "false",
+  POSTHOG_NATIVE_RETENTION_MONTHS: "none",
+  POSTHOG_NATIVE_RETAINED_FROM: "2026-11-27T18:00:00Z",
+  VERCEL_PROJECT_ID: "prj_ROOpjgDuPj2405JzeR1yG4iRtFMf",
+  CRON_SECRET: "synthetic-bootstrap",
+  DEPLOYMENT_URL: "https://www.solesneakersnc.com",
+};
+checkDeployment("production", env, { NEXT_PUBLIC_POSTHOG_ENABLED: "false" });
+await verifyAnalyticsRuntime("production", env, async () => Response.json({
+  enabled: false,
+  environment: null,
+  publicBuildSha256: analyticsPublicBuildFingerprint(null),
+}));
+console.log("Both deployment guards passed without application packages.");
+`,
+  );
+  const result = spawnSync(process.execPath, [join(root, "bootstrap.mjs")], {
+    cwd: root,
+    env: { SystemRoot: process.env.SystemRoot, NODE_NO_WARNINGS: "1" },
+    encoding: "utf8",
+    timeout: 10000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Both deployment guards passed/);
 });
