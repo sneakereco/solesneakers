@@ -78,13 +78,12 @@ export class AdminAuthService {
       return { requiresTwoFASetup: true, requiresTwoFAChallenge: false };
     }
 
-    const { data: aalData } =
-      await this.supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    const { data: assurance } = await this.supabase.auth.getClaims();
 
-    const requiresTwoFAChallenge =
-      aalData?.nextLevel === "aal2" && aalData?.currentLevel !== "aal2";
-
-    return { requiresTwoFASetup: false, requiresTwoFAChallenge };
+    return {
+      requiresTwoFASetup: false,
+      requiresTwoFAChallenge: assurance?.claims.aal !== "aal2",
+    };
   }
 
   async listTotpFactors(): Promise<Factor[]> {
