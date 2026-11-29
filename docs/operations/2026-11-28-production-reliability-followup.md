@@ -9,7 +9,7 @@
 - Follow-up query at approximately 9:57 PM Eastern: 33 revalidation error records on the current deployment since 9:08:21 PM. The issue has not been established as resolved.
 - Locked dependency install completed successfully. The initial Jest invocation preceded completion and failed to load Next; this was an environment failure, not an application regression.
 
-## Automated verification in progress
+## Automated verification
 
 - Existing cache/deadline baseline: 4 suites, 10 tests passed.
 - Earlier session/MFA/diagnostic regressions: 9 suites, 72 tests passed.
@@ -39,7 +39,7 @@ Diagnostic contracts: seven expected failing trace assertions and one expected f
 
 The CI contract failed without the new cache gate, then all 47 operational assertions passed with the gate. The ordinary build and all existing validation lanes remain intact.
 
-Full local verification: 246 unit suites / 1,885 tests passed; five integration suites / 42 tests passed; TypeScript passed. Full lint/format checks are still running and will be recorded with the candidate review.
+Full local verification: 246 unit suites / 1,885 tests passed; five integration suites / 42 tests passed; TypeScript passed. Full local lint, formatting and TypeScript checks passed; lint has zero errors and four existing warnings.
 
 ## New production lead and its limits
 
@@ -47,7 +47,7 @@ A November 29 03:18:31.380Z product-cache timeout was attributed to GET /refunds
 
 ## Remaining gates
 
-The installed local Vercel CLI cannot access the Sneakereco team, and the available local Doppler account does not contain this application's staging deployment secrets. The connected Vercel API can inspect the staging project, but its deployment tool does not expose per-deployment environment overrides. No credentials were copied, minted, or committed. Hosted trace collection and an evidence-backed repair remain pending an available staging deployment route.
+The installed local Vercel CLI cannot access the Sneakereco team, and the available local Doppler account does not contain this application's staging deployment secrets. The connected Vercel API can inspect the staging project, but its deployment tool does not expose per-deployment environment overrides. No credentials were copied, minted, or committed. Hosted trace collection and an evidence-backed repair remain pending the user-selected staging workflow after the PR merge.
 
 Hosted MFA, native Instagram, and real payment-provider verification remain distinct from the passing automated coverage. Production is unchanged. This batch is diagnostic infrastructure and regression coverage, not a claim that the recurring production timeouts are fixed.
 
@@ -64,9 +64,11 @@ The independent review identified false-positive paths in the first harness. Eig
 - Child network violations are recorded independently, redirects are rejected before their destination is contacted, and the parent requires a clean violation log.
 - Timeout/interrupt cleanup terminates the owned process tree and bounds pipe shutdown; a controlled descendant-holding-pipe test passes.
 
-The review fix pass changes test infrastructure and fixes lint-only fetch factories, without further application behavior changes. Existing focused tests still pass (23/23). Final formatting, lint and type checks are being rerun after these changes.
+The review fix pass changes test infrastructure and fixes lint-only fetch factories, without further application behavior changes. Existing focused tests still pass (23/23). Final local formatting, lint and TypeScript checks passed. Lint has zero errors and four existing warnings.
 
 Deferred review minor: a real-Next specialty eligibility scenario is not in this batch. The product page and live specialty discovery path are unchanged; the new real-Next fixture covers ordinary products. Keep this coverage gap explicit.
 
 The user selected the existing GitHub staging workflow after they merge the candidate PR. Prepare tracing on soles-stg only for that deployment; never enable it on soles-pro. Remove the staging trace switch and deploy its disabled state after the bounded investigation, since changing project settings does not rewrite an already-running deployment's captured environment.
 Staging preparation completed: PUBLIC_PRODUCT_READ_TRACE=1 was created only on soles-stg (project prj_1WYPAufHsDO7qrv5FOhSynqeZski; environment-variable ID CIo7s2FuT4zfrdCZ). Vercel names this staging project default target production; soles-pro and its customer domains were not changed. The switch is captured by the next staging workflow deployment after the user merges. Remove this variable and redeploy the disabled state when collection ends.
+
+Candidate: https://github.com/sneakereco/solesneakers/pull/78. The branch now includes origin/main 5499459dd490ed3071cb574a0c05ea7e806b8947 (PR #77 replay placeholders), merged without conflict. Exact final-head CI is recorded on the PR; no customer-production release has occurred.
