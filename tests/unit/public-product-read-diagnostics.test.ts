@@ -39,14 +39,16 @@ const starts = () =>
 it("is off by default and leaves the real SDK response usable", async () => {
   const fetcher = jest
     .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json([]));
+    .mockImplementation(() => Promise.resolve(Response.json([])));
   const read = await loadReader(false);
   await expect(read("ordinary")).resolves.toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(records()).toEqual([]);
 });
 it("correlates start, headers and successful settlement through the real SDK", async () => {
-  jest.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([]));
+  jest
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(() => Promise.resolve(Response.json([])));
   const read = await loadReader();
   await expect(read("ordinary")).resolves.toBeNull();
   expect(starts()).toHaveLength(1);
@@ -84,7 +86,7 @@ it("keeps overlapping read stages isolated", async () => {
           unblock = resolve;
         }),
     )
-    .mockImplementation(async () => Response.json([]));
+    .mockImplementation(() => Promise.resolve(Response.json([])));
   const read = await loadReader();
   const pending = read("blocked");
   await read("healthy");
@@ -103,8 +105,8 @@ it("keeps overlapping read stages isolated", async () => {
 });
 it("identifies deadline cancellation after headers without duplicating the failure", async () => {
   jest.useFakeTimers();
-  jest.spyOn(globalThis, "fetch").mockImplementation(
-    async (_input, init) =>
+  jest.spyOn(globalThis, "fetch").mockImplementation((_input, init) =>
+    Promise.resolve(
       new Response(
         new ReadableStream({
           start(controller) {
@@ -116,6 +118,7 @@ it("identifies deadline cancellation after headers without duplicating the failu
           },
         }),
       ),
+    ),
   );
   const read = await loadReader();
   const operation = read("blocked-body");
@@ -155,8 +158,8 @@ it("resets the observed stage for a network retry within the same fill", async (
   jest.useFakeTimers();
   const fetcher = jest
     .spyOn(globalThis, "fetch")
-    .mockImplementationOnce(
-      async () =>
+    .mockImplementationOnce(() =>
+      Promise.resolve(
         new Response(
           new ReadableStream({
             start(controller) {
@@ -164,6 +167,7 @@ it("resets the observed stage for a network retry within the same fill", async (
             },
           }),
         ),
+      ),
     )
     .mockImplementation(
       (_input, init) =>
@@ -192,13 +196,15 @@ it("bounds trace admission while preserving unsampled errors and allowing later 
   jest.useFakeTimers({ now: 0 });
   const fetcher = jest
     .spyOn(globalThis, "fetch")
-    .mockImplementation(async () => Response.json([]));
+    .mockImplementation(() => Promise.resolve(Response.json([])));
   const read = await loadReader();
   for (let i = 0; i < 101; i++) await read("ordinary");
   expect(starts()).toHaveLength(100);
   expect(records().filter((entry) => entry.outcome === "completed")).toHaveLength(100);
-  fetcher.mockImplementationOnce(async () =>
-    Response.json({ code: "42501", message: "PRIVATE" }, { status: 403 }),
+  fetcher.mockImplementationOnce(() =>
+    Promise.resolve(
+      Response.json({ code: "42501", message: "PRIVATE" }, { status: 403 }),
+    ),
   );
   await expect(read("denied")).rejects.toMatchObject({ code: "42501" });
   expect(records().filter((entry) => entry.outcome === "failed")).toHaveLength(1);
@@ -238,7 +244,9 @@ it("drops late observations after a timed-out read has been disposed", async () 
   ).toHaveLength(0);
 });
 it("never lets a failing trace sink change the product result", async () => {
-  jest.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json([]));
+  jest
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(() => Promise.resolve(Response.json([])));
   info.mockImplementation(() => {
     throw new Error("sink failed");
   });

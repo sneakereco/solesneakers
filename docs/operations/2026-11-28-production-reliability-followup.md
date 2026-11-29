@@ -51,3 +51,22 @@ The installed local Vercel CLI cannot access the Sneakereco team, and the availa
 
 Hosted MFA, native Instagram, and real payment-provider verification remain distinct from the passing automated coverage. Production is unchanged. This batch is diagnostic infrastructure and regression coverage, not a claim that the recurring production timeouts are fixed.
 
+## Review fixes and deployment qualification
+
+Locked versions: Next.js 16.3.3, @supabase/supabase-js 2.86.1 and @supabase/postgrest-js 2.86.1; local Node 24.14.1 matches CI. The compiled cache callback includes the instrumentation body, changing Next's computed cache identity. Qualify this candidate as a cold-cache start even though the explicit key prefix and 60-second policy remain the same. Quiet logs immediately after deployment are not evidence of a repaired refresh.
+
+The independent review identified false-positive paths in the first harness. Eight guard/gate checks failed before the fix pass. All 56 fixture/guard/CI contract checks then passed. The strengthened real-Next run passed ten scenarios with tracing disabled and the same ten with tracing enabled, including these stricter contracts:
+
+- The exact held upstream fill must finish un-aborted after response completion or an actual client disconnect, and its changed value must be cached without a replacement fetch.
+- One product stays held while another becomes visibly fresh; release occurs only after that independence assertion.
+- Cold failures require a genuine error boundary/5xx, no not-found digest, bounded upstream cancellation, and successful immediate retry.
+- Every admitted trace requires exactly one start and one terminal event; CI explicitly exercises both trace modes.
+- Child network violations are recorded independently, redirects are rejected before their destination is contacted, and the parent requires a clean violation log.
+- Timeout/interrupt cleanup terminates the owned process tree and bounds pipe shutdown; a controlled descendant-holding-pipe test passes.
+
+The review fix pass changes test infrastructure and fixes lint-only fetch factories, without further application behavior changes. Existing focused tests still pass (23/23). Final formatting, lint and type checks are being rerun after these changes.
+
+Deferred review minor: a real-Next specialty eligibility scenario is not in this batch. The product page and live specialty discovery path are unchanged; the new real-Next fixture covers ordinary products. Keep this coverage gap explicit.
+
+The user selected the existing GitHub staging workflow after they merge the candidate PR. Prepare tracing on soles-stg only for that deployment; never enable it on soles-pro. Remove the staging trace switch and deploy its disabled state after the bounded investigation, since changing project settings does not rewrite an already-running deployment's captured environment.
+Staging preparation completed: PUBLIC_PRODUCT_READ_TRACE=1 was created only on soles-stg (project prj_1WYPAufHsDO7qrv5FOhSynqeZski; environment-variable ID CIo7s2FuT4zfrdCZ). Vercel names this staging project default target production; soles-pro and its customer domains were not changed. The switch is captured by the next staging workflow deployment after the user merges. Remove this variable and redeploy the disabled state when collection ends.

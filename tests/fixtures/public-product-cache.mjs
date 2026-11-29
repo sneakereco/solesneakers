@@ -45,6 +45,7 @@ export async function startPublicProductFixture() {
   const products = new Map();
   const modes = new Map();
   const delays = new Map();
+  const gates = new Map();
   const reads = [];
   const unexpected = [];
   const sockets = new Set();
@@ -111,6 +112,10 @@ export async function startPublicProductFixture() {
         read.headersSent = true;
         send(products.has(id) ? [products.get(id)] : []);
       };
+      if (gates.has(id)) {
+        gates.get(id).add(complete);
+        return;
+      }
       const delay = delays.get(id) ?? 0;
       if (!delay) return complete();
       const timer = setTimeout(() => {
@@ -160,6 +165,15 @@ export async function startPublicProductFixture() {
     },
     setDelay(id, ms) {
       delays.set(id, ms);
+    },
+    holdProduct(id) {
+      if (gates.has(id)) throw new Error("Product already held");
+      const completions = new Set();
+      gates.set(id, completions);
+      return () => {
+        gates.delete(id);
+        for (const complete of completions) complete();
+      };
     },
     async close() {
       for (const timer of timers) clearTimeout(timer);

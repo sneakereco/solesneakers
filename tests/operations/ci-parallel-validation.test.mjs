@@ -229,6 +229,11 @@ test("ordinary checks require the real product-cache regression alongside the no
   const gate = step("Public product cache refresh regression");
   assert.equal(gate.if, undefined, "The cache regression must not be scope-skipped");
   assert.match(gate.run, /node scripts\/test-public-product-cache\.mjs --scenario=all/);
+  assert.match(
+    gate.run,
+    /--trace=both/,
+    "Compiled tracing must run in CI alongside default-off behavior",
+  );
   const ordinaryBuild = step("Build without deployment credentials");
   assert.notEqual(
     gate,

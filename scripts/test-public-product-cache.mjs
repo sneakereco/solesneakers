@@ -1,13 +1,21 @@
-import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { startPublicProductFixture } from "../tests/fixtures/public-product-cache.mjs";
-import { runProductCacheScenarios, assertProductCacheTraceOutput } from "../tests/integration/public-product-cache.test.mjs";
+import {
+  spawnOwnedProcess,
+  stopOwnedProcess,
+  waitForOwnedProcess,
+} from "../tests/fixtures/public-product-cache-process.mjs";
+import {
+  runProductCacheScenarios,
+  assertProductCacheTraceOutput,
+} from "../tests/integration/public-product-cache.test.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const scratch = resolve(
@@ -22,7 +30,7 @@ async function freePort() {
   await new Promise((done) => server.close(done));
   return port;
 }
-function childEnvironment(fixtureUrl, appUrl) {
+function childEnvironment(fixtureUrl, appUrl, networkLog) {
   const env = {};
   for (const key of Object.keys(process.env)) {
     if (
@@ -42,6 +50,7 @@ function childEnvironment(fixtureUrl, appUrl) {
       pathToFileURL(resolve(root, "tests/fixtures/public-product-cache-network.mjs"))
         .href,
     PRODUCT_CACHE_FIXTURE_ORIGINS: fixtureUrl + "," + appUrl,
+    PRODUCT_CACHE_FIXTURE_NETWORK_LOG: networkLog,
     NEXT_PUBLIC_SITE_URL: appUrl,
     NEXT_PUBLIC_SUPABASE_URL: fixtureUrl,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "fixture-public-key",
@@ -64,109 +73,155 @@ function childEnvironment(fixtureUrl, appUrl) {
     SQUARE_ACCESS_TOKEN: "fixture",
     TURNSTILE_SECRET_KEY: "fixture",
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: "fixture",
-    PUBLIC_PRODUCT_READ_TRACE: process.env.PUBLIC_PRODUCT_READ_TRACE === "1" ? "1" : "",
+    PUBLIC_PRODUCT_READ_TRACE: "",
   };
 }
-async function stop(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  child.kill();
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-  try {
-    await once(child, "close");
-  } finally {
-    clearTimeout(timer);
-  }
+async function finishLog(log) {
+  if (!log || log.writableEnded) return;
+  await new Promise((done, reject) =>
+    log.end((error) => (error ? reject(error) : done())),
+  );
 }
 async function main() {
   const args = process.argv.slice(2);
-  if (args.some((arg) => !["--scenario=all"].includes(arg)))
-    throw new Error("Usage: node scripts/test-public-product-cache.mjs --scenario=all");
+  if (
+    args.some(
+      (arg) =>
+        !["--scenario=all", "--trace=both", "--trace=on", "--trace=off"].includes(arg),
+    )
+  )
+    throw new Error(
+      "Usage: node scripts/test-public-product-cache.mjs --scenario=all --trace=both",
+    );
+  const selection = args.find((arg) => arg.startsWith("--trace="))?.slice(8) ?? "both";
+  const modes = selection === "both" ? ["off", "on"] : [selection];
   await mkdir(scratch, { recursive: true });
+  const networkLog = resolve(scratch, "cache-network-violations.jsonl");
+  await writeFile(networkLog, "", { mode: 0o600 });
   const fixture = await startPublicProductFixture();
   const appUrl = "http://127.0.0.1:" + (await freePort());
-  const env = childEnvironment(fixture.url, appUrl);
+  const baseEnv = childEnvironment(fixture.url, appUrl, networkLog);
   const next = resolve(root, "node_modules/next/dist/bin/next");
-  const log = createWriteStream(resolve(scratch, "real-next-cache.log"), { flags: "w" });
-  let app;
-  let build;
+  const controller = new AbortController();
+  let app, build, output;
   const abort = async () => {
-    await stop(app);
-    await stop(build);
+    await Promise.all([stopOwnedProcess(app), stopOwnedProcess(build)]);
   };
   const onSignal = () => {
-    void abort().finally(() => process.exit(130));
+    controller.abort(new DOMException("Interrupted", "AbortError"));
+    void abort().catch(() => {});
   };
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
-  try {
-    {
-      console.log(
-        "Building actual Next application with loopback-only fixture configuration",
-      );
-      build = spawn(process.execPath, [next, "build"], {
-        cwd: root,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      build.stdout.pipe(log, { end: false });
-      build.stderr.pipe(log, { end: false });
-      const timer = setTimeout(() => build.kill("SIGKILL"), 600000);
-      try {
-        const [code] = await once(build, "close");
-        if (code !== 0)
-          throw new Error("Fixture build failed; see private real-next-cache.log");
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    app = spawn(
-      process.execPath,
-      [next, "start", "--hostname", "127.0.0.1", "--port", new URL(appUrl).port],
-      { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
+  const assertNetwork = async () => {
+    assert.equal(
+      (await readFile(networkLog, "utf8")).trim(),
+      "",
+      "A child attempted a forbidden fetch or redirect; see private network report",
     );
-    app.stdout.pipe(log, { end: false });
-    app.stderr.pipe(log, { end: false });
-    let ready = false;
-    for (let i = 0; i < 100; i++) {
-      if (app.exitCode !== null || app.signalCode !== null)
-        throw new Error("Fixture app exited before readiness");
-      try {
-        const response = await fetch(appUrl + "/robots.txt", {
-          signal: AbortSignal.timeout(1000),
-          redirect: "manual",
-        });
-        await response.arrayBuffer();
-        if (response.status < 500) {
-          ready = true;
-          break;
-        }
-      } catch {
-        /* startup only */
-      }
-      await delay(250);
-    }
-    if (!ready) throw new Error("Fixture app readiness timed out");
-    const results = await runProductCacheScenarios({
-      appUrl,
-      fixture,
-      progress: (message) => console.log(message),
+  };
+  try {
+    console.log(
+      "Building actual Next application with loopback-only fixture configuration",
+    );
+    output = createWriteStream(resolve(scratch, "real-next-cache-build.log"), {
+      flags: "w",
     });
-    await stop(app);
-    app = undefined;
-    await new Promise((done) => log.write("", done));
-    assertProductCacheTraceOutput(await readFile(resolve(scratch, "real-next-cache.log"), "utf8"), env.PUBLIC_PRODUCT_READ_TRACE === "1");
-    for (const result of results) console.log(JSON.stringify(result));
-    console.log("Real Next product cache scenarios passed: " + results.length);
+    build = spawnOwnedProcess(process.execPath, [next, "build"], {
+      cwd: root,
+      env: baseEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    build.stdout.pipe(output, { end: false });
+    build.stderr.pipe(output, { end: false });
+    const result = await waitForOwnedProcess(build, 600000);
+    await finishLog(output);
+    output = undefined;
+    if (result.code !== 0) throw new Error("Fixture build failed; see private build log");
+    await assertNetwork();
+    for (const mode of modes) {
+      controller.signal.throwIfAborted();
+      const appLog = resolve(scratch, "real-next-cache-" + mode + ".log");
+      output = createWriteStream(appLog, { flags: "w" });
+      app = spawnOwnedProcess(
+        process.execPath,
+        [next, "start", "--hostname", "127.0.0.1", "--port", new URL(appUrl).port],
+        {
+          cwd: root,
+          env: { ...baseEnv, PUBLIC_PRODUCT_READ_TRACE: mode === "on" ? "1" : "" },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      app.stdout.pipe(output, { end: false });
+      app.stderr.pipe(output, { end: false });
+      let ready = false;
+      for (let i = 0; i < 100; i++) {
+        controller.signal.throwIfAborted();
+        if (app.exitCode !== null || app.signalCode !== null)
+          throw new Error("Fixture app exited before readiness");
+        try {
+          const response = await fetch(appUrl + "/robots.txt", {
+            signal: AbortSignal.timeout(1000),
+            redirect: "manual",
+          });
+          await response.arrayBuffer();
+          if (response.status < 500) {
+            ready = true;
+            break;
+          }
+        } catch {
+          /* startup only */
+        }
+        await delay(250, undefined, { signal: controller.signal });
+      }
+      if (!ready) throw new Error("Fixture app readiness timed out");
+      console.log("Running real cache scenarios; tracing=" + mode);
+      const results = await runProductCacheScenarios({
+        appUrl,
+        fixture,
+        signal: controller.signal,
+        progress: (message) => console.log(message),
+      });
+      // Wait for all admitted fills to settle while the process is still alive.
+      const settlementDeadline = Date.now() + 10000;
+      for (;;) {
+        try {
+          await new Promise((done) => output.write("", done));
+          assertProductCacheTraceOutput(await readFile(appLog, "utf8"), mode === "on");
+          break;
+        } catch (error) {
+          if (Date.now() >= settlementDeadline) throw error;
+          await delay(100, undefined, { signal: controller.signal });
+        }
+      }
+      await stopOwnedProcess(app);
+      app = undefined;
+      await finishLog(output);
+      output = undefined;
+      assertProductCacheTraceOutput(await readFile(appLog, "utf8"), mode === "on");
+      await assertNetwork();
+      for (const scenario of results)
+        console.log(JSON.stringify({ trace: mode, ...scenario }));
+      console.log(
+        "Real Next product cache scenarios passed: " +
+          results.length +
+          " (trace " +
+          mode +
+          ")",
+      );
+    }
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
-    await abort();
-    await fixture.close();
-    await new Promise((done) => log.end(done));
+    try {
+      await abort();
+    } finally {
+      await fixture.close();
+      await finishLog(output);
+    }
   }
 }
 main().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
+  process.exitCode = error.name === "AbortError" ? 130 : 1;
 });
-
