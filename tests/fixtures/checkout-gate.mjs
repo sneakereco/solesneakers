@@ -62,13 +62,31 @@ const errorCodes = new Set([
 
 // Keep fixture payloads private while retaining the exact owned assertion site.
 const browserSource = new RegExp(
-  String.raw`((?:src/Modules/Cart/Tests/Features/(?:ManageBasket/(?:purchase-capture|basket-state|retained-cart)|ValidateBasket/availability)\.browser|src/Modules/Checkout/Tests/Features/(?:Outcomes/checkout-outcome\.browser|Preparation/guest-context\.browser\.test)|tests/browser/(?:checkout-ui|measurement-(?:trigger-sites|sdk-boundary|lifecycle)|fixtures/checkout-hardening))\.mjs:[1-9]\d{0,4}:[1-9]\d{0,3})\)?$`,
+  String.raw`((?:src/Modules/Cart/Tests/Features/(?:ManageBasket/(?:purchase-capture|basket-state|retained-cart)|ValidateBasket/availability)\.browser|src/Modules/Checkout/Tests/Features/(?:Outcomes/checkout-outcome\.browser|Preparation/guest-context\.browser\.test)|tests/browser/(?:checkout-ui|checkout-replay|measurement-(?:trigger-sites|sdk-boundary|lifecycle)|fixtures/checkout-hardening))\.mjs:[1-9]\d{0,4}:[1-9]\d{0,3})\)?$`,
 );
+// Emit fixed stage names for exact completion markers, without replaying child output.
+const measurementCompletions = new Map([
+  [
+    "PASS browser trigger sites: storefront, safe search, size selection with mouse and keyboard, stockout, cart, checkout",
+    "measurement-trigger-sites",
+  ],
+  [
+    "PASS installed PostHog boundary: sanitized event dispatched; SDK failure preserved cart and checkout",
+    "measurement-sdk-boundary",
+  ],
+  [
+    "Installed PostHog checkout replay wire and lifecycle checks passed.",
+    "checkout-replay",
+  ],
+]);
 export function browserFailureDiagnostics(output) {
+  let lastCompletedMeasurementSuite;
   const types = new Set(),
     codes = new Set(),
     locations = new Set();
   for (const raw of output.split(/\r?\n/)) {
+    lastCompletedMeasurementSuite =
+      measurementCompletions.get(raw) ?? lastCompletedMeasurementSuite;
     const line = raw.replaceAll("\\", "/").replace(/^# /, "");
     const error = /^\s*([A-Za-z]+)(?: \[([A-Z0-9_]+)\])?:/.exec(line);
     if (error && (errorNames.has(error[1]) || error[1] === "TimeoutError")) {
@@ -78,7 +96,12 @@ export function browserFailureDiagnostics(output) {
     const frame = /^\s+at /.test(line) ? browserSource.exec(line) : null;
     if (frame && locations.size < 5) locations.add(frame[1]);
   }
-  return { errorTypes: [...types], codes: [...codes], locations: [...locations] };
+  return {
+    errorTypes: [...types],
+    codes: [...codes],
+    locations: [...locations],
+    ...(lastCompletedMeasurementSuite && { lastCompletedMeasurementSuite }),
+  };
 }
 
 export function reportCheckoutFixtureError(error) {
