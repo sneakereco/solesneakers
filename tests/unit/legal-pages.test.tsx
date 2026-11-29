@@ -15,7 +15,7 @@ describe("storefront legal policies", () => {
     expect(privacy).toContain("Cloudflare security services");
     expect(privacy).not.toContain("Cloudflare Web Analytics");
     expect(privacy).toContain("do not sell personal information");
-    expect(privacy).toContain("September 18, 2026");
+    expect(privacy).toContain("Last updated: November 27, 2026");
     expect(privacy).not.toContain("if your implementation");
   });
 

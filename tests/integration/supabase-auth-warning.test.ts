@@ -25,9 +25,10 @@ const user: User = {
 function createClient(aal: "aal1" | "aal2", rejectUser = false) {
   const encode = (value: unknown) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   const accessToken = [
     encode({ alg: "HS256", typ: "JWT" }),
-    encode({ sub: user.id, aal, amr: [] }),
+    encode({ sub: user.id, aal, amr: [], exp: expiresAt }),
     encode("fixture-signature"),
   ].join(".");
   return createServerClient<Database>("https://fixture.supabase.co", "fixture-key", {
@@ -39,7 +40,7 @@ function createClient(aal: "aal1" | "aal2", rejectUser = false) {
             access_token: accessToken,
             refresh_token: "fixture-refresh-token",
             token_type: "bearer",
-            expires_at: Math.floor(Date.now() / 1000) + 3600,
+            expires_at: expiresAt,
             expires_in: 3600,
             user,
           }),
