@@ -59,18 +59,24 @@ export type Database = {
       }
       analytics_consent_receipts: {
         Row: {
+          consent_version: number
+          current_accepted_at: string | null
           dataset_id: string
           granted_at: string
           receipt_id: string
           revoked_at: string | null
         }
         Insert: {
+          consent_version?: number
+          current_accepted_at?: string | null
           dataset_id: string
           granted_at?: string
           receipt_id?: string
           revoked_at?: string | null
         }
         Update: {
+          consent_version?: number
+          current_accepted_at?: string | null
           dataset_id?: string
           granted_at?: string
           receipt_id?: string
@@ -2576,7 +2582,19 @@ export type Database = {
         Returns: Json
       }
       analytics_append_fact: { Args: { p_fact: Json }; Returns: string }
+      analytics_accept_current_consent: {
+        Args: {
+          p_consent_version: number
+          p_dataset_id: string
+          p_prior_receipt_id?: string
+        }
+        Returns: string
+      }
       analytics_claim_batch: {
+        Args: { p_dataset_id: string; p_lease_seconds: number; p_limit: number }
+        Returns: Json
+      }
+      analytics_claim_purchase_batch: {
         Args: { p_dataset_id: string; p_lease_seconds: number; p_limit: number }
         Returns: Json
       }
@@ -2590,6 +2608,17 @@ export type Database = {
           lease_token: string
           publication_id: string
         }[]
+      }
+      analytics_commerce_query: {
+        Args: {
+          p_behavior?: Json
+          p_dataset_id: string
+          p_limit: number
+          p_offset: number
+          p_operation: string
+          p_variables: Json
+        }
+        Returns: Json
       }
       analytics_complete_publication: {
         Args: { p_dataset_id: string; p_id: string; p_lease_token: string }
@@ -2613,6 +2642,7 @@ export type Database = {
       }
       activate_analytics_dataset: { Args: { p_environment: string; p_at: string; p_history_mode: string }; Returns: Json }
       analytics_refresh_claim: { Args: { p_dataset_id: string }; Returns: Json }
+      analytics_report_privacy_epoch: { Args: { p_dataset_id: string }; Returns: string }
       analytics_refresh_snapshot: { Args: { p_dataset_id: string; p_token: string }; Returns: Json }
       analytics_refresh_finish: { Args: { p_dataset_id: string; p_token: string; p_result: string; p_observed_at: string | null }; Returns: boolean }
       analytics_native_probe: { Args: { p_dataset_id: string }; Returns: Json }

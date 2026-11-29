@@ -163,7 +163,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const files = readdirSync(migrations)
     .sort()
     .filter((file) =>
-      /^(20260918180000|20260919090000|20261123120000|2026112512|20261127)/.test(file),
+      /^(20260918180000|20260919090000|20261123120000|2026112512|20261127|20261128231917_|20261128232004_|20261128232036_|20261128232618_)/.test(
+        file,
+      ),
     );
   for (const file of files) {
     if (file.startsWith("20261127030000"))
