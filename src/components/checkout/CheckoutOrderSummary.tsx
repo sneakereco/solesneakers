@@ -34,7 +34,8 @@ export function CheckoutOrderSummary({
   );
   const loading = quoteState.status === "loading";
   const quote =
-    quoteState.status === "ready" && !items.some(needsBasketReview)
+    quoteState.status === "ready" &&
+    !items.some((item) => item.availability || item.previousPriceCents !== undefined)
       ? quoteState.quote
       : undefined;
   const pendingAmount = loading ? (
@@ -42,6 +43,8 @@ export function CheckoutOrderSummary({
   ) : (
     "Unavailable"
   );
+  const merchandise = quote?.merchandise;
+  const prices = new Map(quote?.prices.map((price) => [price.variantId, price]));
   const subtotal = quote?.totals.subtotalCents ?? cartSubtotal;
   const shipping = quote?.totals.shippingCents;
   const exact = quote?.completeness === "exact" ? quote : null;
@@ -58,36 +61,54 @@ export function CheckoutOrderSummary({
       </h2>
       <div className="w-full max-w-[25rem]">
         <div className="space-y-5">
-          {items.map((item) => (
-            <div key={`${item.productId}-${item.variantId}`} className="flex gap-4">
-              <div className="relative h-20 w-20 shrink-0 rounded-xl border border-zinc-200 bg-white">
-                <Image
-                  src={item.imageUrl}
-                  alt={item.titleDisplay}
-                  fill
-                  sizes="80px"
-                  className="object-contain p-1 mix-blend-multiply"
-                />
-                <span className="absolute -right-2 -top-2 grid h-5 min-w-5 place-items-center rounded-full bg-zinc-700 px-1 text-xs text-white">
-                  {item.quantity}
-                </span>
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{item.titleDisplay}</p>
-                <p className="mt-1 text-xs text-zinc-500">
-                  Size {item.sizeLabel} · Qty {item.quantity}
+          {items.map((item) => {
+            const price = prices.get(item.variantId) ?? item.pricing;
+            return (
+              <div key={`${item.productId}-${item.variantId}`} className="flex gap-4">
+                <div className="relative h-20 w-20 shrink-0 rounded-xl border border-zinc-200 bg-white">
+                  <Image
+                    src={item.imageUrl}
+                    alt={item.titleDisplay}
+                    fill
+                    sizes="80px"
+                    className="object-contain p-1 mix-blend-multiply"
+                  />
+                  <span className="absolute -right-2 -top-2 grid h-5 min-w-5 place-items-center rounded-full bg-zinc-700 px-1 text-xs text-white">
+                    {item.quantity}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{item.titleDisplay}</p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    Size {item.sizeLabel} · Qty {item.quantity}
+                  </p>
+                  {(item.availability ||
+                    item.previousPriceCents !== undefined ||
+                    item.orderScoped) && <BasketLineReview item={item} />}
+                </div>
+                <p className="text-sm font-medium">
+                  {item.availability ? (
+                    "Unavailable"
+                  ) : (
+                    <>
+                      {!!price?.savingsUnitCents && (
+                        <>
+                          <span className="sr-only">Regular price </span>
+                          <s className="mr-2 text-zinc-600">
+                            {formatPrice(price.regularUnitCents * item.quantity)}
+                          </s>
+                          <span className="sr-only">Sale price </span>
+                        </>
+                      )}
+                      {formatPrice(
+                        (price?.unitPriceCents ?? item.priceCents) * item.quantity,
+                      )}
+                    </>
+                  )}
                 </p>
-                {(item.availability ||
-                  item.previousPriceCents !== undefined ||
-                  item.orderScoped) && <BasketLineReview item={item} />}
               </div>
-              <p className="text-sm font-medium">
-                {item.availability
-                  ? "Unavailable"
-                  : formatPrice(item.priceCents * item.quantity)}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {loading && (
@@ -99,8 +120,20 @@ export function CheckoutOrderSummary({
           aria-busy={loading}
           className="mt-8 space-y-3 border-t border-zinc-200 pt-6 text-sm"
         >
+          {merchandise && merchandise.savingsCents > 0 && (
+            <>
+              <div className="flex justify-between gap-4">
+                <dt>Regular subtotal</dt>
+                <dd>{formatPrice(merchandise.regularSubtotalCents)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt>Savings</dt>
+                <dd>−{formatPrice(merchandise.savingsCents)}</dd>
+              </div>
+            </>
+          )}
           <div className="flex justify-between gap-4">
-            <dt>Subtotal</dt>
+            <dt>{merchandise?.savingsCents ? "Merchandise subtotal" : "Subtotal"}</dt>
             <dd>{formatPrice(subtotal)}</dd>
           </div>
           <div className="flex justify-between gap-4">

@@ -21,6 +21,7 @@ import type {
   PurchaseLine,
 } from "../../Contracts/Basket";
 import type { ValidationOrder } from "../ValidateBasket/validation-contract";
+import { samePricing } from "../ValidateBasket/reconcile-validation";
 import { requestValidation } from "../ValidateBasket/request-validation";
 
 import {
@@ -369,7 +370,8 @@ export class BasketStorage {
             rows.map((row) => {
               if (
                 pairKey(row.item) !== pairKey(line) ||
-                row.item.priceCents !== line.priceCents
+                row.item.priceCents !== line.priceCents ||
+                !samePricing(row.item.pricing, line.pricing)
               )
                 return row;
               const item = { ...row.item };

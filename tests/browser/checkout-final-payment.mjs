@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "@playwright/test";
@@ -52,6 +53,7 @@ async function finalFixture(
           : "a"
         ).repeat(64),
         totals,
+        ...fixtureQuotePricing(body.items, [shoe]),
       },
     });
   });
@@ -453,6 +455,7 @@ test("a changed review quote refreshes the visible total before another approval
         completeness: "exact",
         quoteFingerprint: (changed ? "b" : "a").repeat(64),
         totals: changed ? { ...totals, totalCents: 2100, taxCents: 100 } : totals,
+        ...fixtureQuotePricing(route.request().postDataJSON().items, [shoe]),
       },
     }),
   );
@@ -898,3 +901,91 @@ for (const [method, factory] of [
     assert.equal(calls.submissions.length, 0);
   });
 }
+
+test("repricing the same items requires review and a fresh exact quote before payment", async (t) => {
+  const { ctx, open, calls } = await finalFixture(t);
+  const sale = {
+    ...shoe,
+    pricing: {
+      productId: shoe.productId,
+      variantId: shoe.variantId,
+      regularUnitCents: 1250,
+      unitPriceCents: 1000,
+      savingsUnitCents: 250,
+      appliedSale: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Holiday sale",
+        revision: 1,
+        percentage: 20,
+      },
+    },
+  };
+  const regular = { ...shoe, priceCents: 1250 };
+  let stopped = false;
+  const quoteRequests = [];
+  let releaseUpdatedQuote;
+  const updatedQuote = new Promise((resolve) => (releaseUpdatedQuote = resolve));
+  t.after(releaseUpdatedQuote);
+  await ctx.route(origin + "/api/cart/validate", (route) =>
+    route.fulfill({
+      json: {
+        items: route
+          .request()
+          .postDataJSON()
+          .items.map((line) => ({
+            ...(stopped ? regular : sale),
+            ...line,
+            maxStock: 10,
+          })),
+        removed: [],
+      },
+    }),
+  );
+  await ctx.route(origin + "/api/checkout/quote", async (route) => {
+    const { items } = route.request().postDataJSON();
+    const afterSale = stopped;
+    quoteRequests.push({ items, afterSale });
+    if (afterSale) await updatedQuote;
+    const quotePricing = fixtureQuotePricing(items, [afterSale ? regular : sale]);
+    const subtotalCents = quotePricing.merchandise.subtotalCents;
+    return route.fulfill({
+      json: {
+        completeness: "exact",
+        quoteFingerprint: (afterSale ? "b" : "a").repeat(64),
+        totals: {
+          subtotalCents,
+          shippingCents: 0,
+          taxCents: 0,
+          totalCents: subtotalCents,
+        },
+        ...quotePricing,
+      },
+    });
+  });
+
+  const page = await open();
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+  await expect(page.getByText("−$5.00", { exact: true })).toBeVisible();
+  stopped = true;
+  await page.evaluate(() => window.cart.recheckAvailability());
+  const accept = page.getByRole("button", { name: "Accept updated price" });
+  await expect(accept).toBeVisible();
+  assert.equal(
+    quoteRequests.some((request) => request.afterSale),
+    false,
+  );
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).not.toBeVisible();
+
+  await accept.click();
+  await expect.poll(() => quoteRequests.some((request) => request.afterSale)).toBe(true);
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).not.toBeVisible();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  assert.deepEqual(
+    quoteRequests.find((request) => request.afterSale).items,
+    quoteRequests[0].items,
+  );
+  assert.equal(calls.submissions.length, 0);
+  releaseUpdatedQuote();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).toBeEnabled();
+  await expect(page.getByText("−$5.00", { exact: true })).toHaveCount(0);
+});

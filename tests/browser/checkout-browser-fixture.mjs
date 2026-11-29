@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { after, before } from "node:test";
 import { build } from "esbuild";
@@ -299,7 +300,12 @@ async function fixture(
     if (url.pathname === "/api/checkout/quote") {
       flow.quotes++;
       return route.fulfill({
-        json: { completeness: "exact", quoteFingerprint: "a".repeat(64), totals },
+        json: {
+          completeness: "exact",
+          quoteFingerprint: "a".repeat(64),
+          totals,
+          ...fixtureQuotePricing(route.request().postDataJSON().items, [shoe]),
+        },
       });
     }
     if (url.pathname === "/api/checkout/review") {

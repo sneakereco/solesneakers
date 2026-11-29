@@ -95,3 +95,55 @@ describe("CheckoutOrderSummary", () => {
     expect(html).not.toContain("Protection Coverage");
   });
 });
+
+it("shows accepted quantity-extended savings once and uses the accepted selected-size amount", () => {
+  const merchandise = {
+    regularSubtotalCents: 40_000,
+    savingsCents: 8_000,
+    subtotalCents: 32_000,
+  };
+  const prices = [
+    {
+      ...merchandiseQuote.prices[0],
+      regularUnitCents: 20_000,
+      unitPriceCents: 16_000,
+      savingsUnitCents: 4_000,
+      appliedSale: {
+        id: "33333333-3333-4333-8333-333333333333",
+        revision: 1,
+        name: "Holiday sale",
+        percentage: 20,
+      },
+    },
+  ];
+  const html = renderToStaticMarkup(
+    <CheckoutOrderSummary
+      items={[{ ...items[0], quantity: 2, priceCents: 19_000 }]}
+      quoteState={{
+        status: "ready",
+        quote: {
+          completeness: "exact",
+          merchandise,
+          prices,
+          quoteFingerprint: "a".repeat(64),
+          totals: {
+            subtotalCents: 32_000,
+            shippingCents: 1500,
+            taxCents: 2240,
+            totalCents: 35_740,
+          },
+        },
+      }}
+    />,
+  );
+  expect(html).toContain(">Regular subtotal<");
+  expect(html).toContain(">Savings<");
+  expect(html).toContain(">Merchandise subtotal<");
+  expect(html).toContain("$400.00");
+  expect(html).toContain("−$80.00");
+  expect(html).toContain("$320.00");
+  expect(html).toContain("$15.00");
+  expect(html).toContain("$22.40");
+  expect(html).toContain("$357.40");
+  expect(html).not.toContain("$380.00");
+});

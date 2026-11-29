@@ -30,7 +30,11 @@ jest.mock("@/contexts/SessionContext", () => ({
 import {
   buildCheckoutPreparePayload,
   CheckoutClient,
+  checkoutBasketKey,
+  requestCheckoutQuote,
 } from "@/components/checkout/CheckoutClient";
+
+import { reconcileValidation } from "@/Modules/Cart/Source/Features/ValidateBasket/reconcile-validation";
 
 describe("CheckoutClient", () => {
   it("includes the selected payment method and billing address in prepare", () => {
@@ -138,5 +142,109 @@ describe("CheckoutClient", () => {
     ]) {
       expect(html).not.toContain(excluded);
     }
+  });
+});
+
+describe("checkout quote pricing", () => {
+  const productId = "11111111-1111-4111-8111-111111111111",
+    variantId = "22222222-2222-4222-8222-222222222222";
+  const input = {
+    items: [{ productId, variantId, quantity: 2 }],
+    fulfillment: "pickup" as const,
+    shippingAddress: null,
+  };
+  const price = {
+    productId,
+    variantId,
+    regularUnitCents: 20_000,
+    unitPriceCents: 16_000,
+    savingsUnitCents: 4000,
+    appliedSale: {
+      id: "33333333-3333-4333-8333-333333333333",
+      revision: 1,
+      name: "Sale",
+      percentage: 20,
+    },
+  };
+  const exact = {
+    completeness: "exact",
+    quoteFingerprint: "a".repeat(64),
+    prices: [price],
+    merchandise: {
+      regularSubtotalCents: 40_000,
+      savingsCents: 8_000,
+      subtotalCents: 32_000,
+    },
+    totals: {
+      subtotalCents: 32_000,
+      shippingCents: 0,
+      taxCents: 2240,
+      totalCents: 34_240,
+    },
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+  it("accepts a complete exact quote with authoritative line prices", async () => {
+    jest.spyOn(global, "fetch").mockResolvedValue(Response.json(exact));
+    await expect(requestCheckoutQuote(input)).resolves.toEqual(exact);
+  });
+  it("invalidates the prior quote after accepting a new price on identical variants and quantities", () => {
+    const original = {
+      ...input.items[0],
+      priceCents: price.unitPriceCents,
+      pricing: price,
+      maxStock: 3,
+      name: "Runner",
+      titleDisplay: "Runner",
+      brand: "Sole",
+      sizeLabel: "10",
+      imageUrl: "/images/logo.png",
+    };
+    const oldQuoteBasket = checkoutBasketKey([original]);
+    expect(checkoutBasketKey(JSON.parse(JSON.stringify([original])))).toBe(
+      oldQuoteBasket,
+    );
+    const revised = { ...price, appliedSale: { ...price.appliedSale, revision: 2 } };
+    expect(checkoutBasketKey([{ ...original, pricing: revised }])).not.toBe(
+      oldQuoteBasket,
+    );
+    const stopped = {
+      ...price,
+      unitPriceCents: 20_000,
+      savingsUnitCents: 0,
+      appliedSale: null,
+    };
+    const reconciled = reconcileValidation([original], {
+      removed: [],
+      items: [{ ...original, priceCents: 20_000, pricing: stopped }],
+    });
+    if (reconciled.kind !== "apply") throw new Error("Expected a validated cart");
+    const { previousPriceCents, ...accepted } = reconciled.items[0];
+    expect(previousPriceCents).toBe(16_000);
+    expect(accepted).toMatchObject({
+      ...input.items[0],
+      priceCents: 20_000,
+      pricing: stopped,
+    });
+    expect(checkoutBasketKey([accepted])).not.toBe(oldQuoteBasket);
+  });
+  it.each([
+    ["missing breakdown", { ...exact, merchandise: undefined }],
+    ["missing price", { ...exact, prices: [] }],
+    ["unknown pricing format", { ...exact, prices: [{ ...price, version: 1 }] }],
+    ["wrong selection", { ...exact, prices: [{ ...price, variantId: productId }] }],
+    [
+      "inconsistent savings",
+      { ...exact, merchandise: { ...exact.merchandise, savingsCents: 4000 } },
+    ],
+    [
+      "double-subtracted total",
+      { ...exact, totals: { ...exact.totals, totalCents: 26_240 } },
+    ],
+  ])("rejects an otherwise exact quote with %s", async (_label, response) => {
+    jest.spyOn(global, "fetch").mockResolvedValue(Response.json(response));
+    await expect(requestCheckoutQuote(input)).rejects.toThrow(
+      "Unable to verify checkout totals.",
+    );
   });
 });

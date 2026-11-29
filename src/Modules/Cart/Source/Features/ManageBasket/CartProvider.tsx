@@ -167,6 +167,20 @@ export function CartProvider({
     () => mutate((current) => current.setItems([])),
     [mutate],
   );
+  const merchandise = useMemo(() => {
+    let subtotalCents = 0;
+    let savingsCents = 0;
+    for (const item of items) {
+      if (needsBasketReview(item)) continue;
+      subtotalCents += item.quantity * item.priceCents;
+      savingsCents += item.quantity * (item.pricing?.savingsUnitCents ?? 0);
+    }
+    return {
+      regularSubtotalCents: subtotalCents + savingsCents,
+      savingsCents,
+      subtotalCents,
+    };
+  }, [items]);
   const storageBlocked = view?.basket === basket && !view.writable;
   return (
     <cartContext.Provider
@@ -182,10 +196,8 @@ export function CartProvider({
         setCartItems,
         clearCart,
         itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
-        total: items.reduce(
-          (sum, i) => sum + (needsBasketReview(i) ? 0 : i.quantity * i.priceCents),
-          0,
-        ),
+        total: merchandise.subtotalCents,
+        merchandise,
         isReady: Boolean(basket && view?.basket === basket && view.writable),
         hasCartView: Boolean(basket && view?.basket === basket),
         writePending: !!feedback && feedback.basket === basket && feedback.pending > 0,

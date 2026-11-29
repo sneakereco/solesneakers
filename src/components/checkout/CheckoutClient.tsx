@@ -17,6 +17,9 @@ import { withRequestDeadline } from "@/lib/http/request-deadline";
 import { inventoryConflict } from "@/Modules/Checkout/Source/Features/Preparation/reservation-contract";
 import { provenConflictMessage, needsBasketReview } from "@/Modules/Cart/Source/Client";
 import { useCart } from "@/components/cart/CartProvider";
+import type { CartItem } from "@/types/domain/cart";
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { CheckoutContactSection } from "@/components/checkout/CheckoutContactSection";
 import { CheckoutDeliverySection } from "@/components/checkout/CheckoutDeliverySection";
 import { CheckoutHeader } from "@/components/checkout/CheckoutHeader";
@@ -98,11 +101,39 @@ function normalizedAddress(address: CheckoutAddressForm): CheckoutPaymentAddress
   return parsed.success ? { ...parsed.data, line2: parsed.data.line2 ?? null } : null;
 }
 
+const quoteCents = z.number().int().nonnegative();
 function isCents(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return quoteCents.safeParse(value).success;
 }
+const quoteTotals = z.strictObject({
+  subtotalCents: quoteCents,
+  shippingCents: quoteCents,
+  totalCents: quoteCents,
+});
+const quotePricing = {
+  merchandise: z.strictObject({
+    regularSubtotalCents: quoteCents,
+    savingsCents: quoteCents,
+    subtotalCents: quoteCents,
+  }),
+  prices: z.array(variantPriceSchema),
+};
+const checkoutQuoteReply = z.discriminatedUnion("completeness", [
+  z.strictObject({
+    completeness: z.literal("exact"),
+    totals: quoteTotals.extend({ taxCents: quoteCents }),
+    quoteFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    ...quotePricing,
+  }),
+  z.strictObject({
+    completeness: z.literal("preliminary"),
+    totals: quoteTotals.extend({ taxCents: z.null() }),
+    quoteFingerprint: z.null(),
+    ...quotePricing,
+  }),
+]);
 
-async function requestCheckoutQuote(
+export async function requestCheckoutQuote(
   input: CheckoutQuoteRequest,
   signal?: AbortSignal,
 ): Promise<CheckoutQuoteResponse> {
@@ -117,23 +148,55 @@ async function requestCheckoutQuote(
     if (!response.ok) {
       throw new Error(data?.error || "Unable to calculate checkout totals");
     }
-    const totals = data?.totals;
-    const exact =
-      data?.completeness === "exact" &&
-      isCents(totals?.taxCents) &&
-      typeof data.quoteFingerprint === "string" &&
-      data.quoteFingerprint.length > 0;
-    const preliminary =
-      data?.completeness === "preliminary" &&
-      totals?.taxCents === null &&
-      data.quoteFingerprint === null;
+    const invalid = () => new Error("Unable to verify checkout totals.");
+    const parsed = checkoutQuoteReply.safeParse(data);
+    if (!parsed.success) throw invalid();
+    const { prices, merchandise, totals } = parsed.data;
     if (
-      (!exact && !preliminary) ||
-      ![totals?.subtotalCents, totals?.shippingCents, totals?.totalCents].every(isCents)
+      prices.length !== input.items.length ||
+      !prices.every(
+        (price, i) =>
+          price.productId === input.items[i].productId &&
+          price.variantId === input.items[i].variantId,
+      )
     )
-      throw Error("Unable to verify checkout totals.");
-    return data as CheckoutQuoteResponse;
+      throw invalid();
+    const expected = summarizeMerchandise(
+      prices.map((price, i) => ({
+        quantity: input.items[i].quantity,
+        price,
+      })),
+    );
+    if (
+      merchandise.regularSubtotalCents !== expected.regularSubtotalCents ||
+      merchandise.savingsCents !== expected.savingsCents ||
+      merchandise.subtotalCents !== expected.subtotalCents ||
+      totals.subtotalCents !== expected.subtotalCents ||
+      totals.totalCents !==
+        totals.subtotalCents + totals.shippingCents + (totals.taxCents ?? 0)
+    )
+      throw invalid();
+    return parsed.data;
   }, signal);
+}
+
+export function checkoutBasketKey(items: readonly CartItem[]) {
+  return JSON.stringify(
+    items.map((item) => [
+      item.productId,
+      item.variantId,
+      item.quantity,
+      item.priceCents,
+      item.availability,
+      item.previousPriceCents,
+      item.pricing?.regularUnitCents,
+      item.pricing?.savingsUnitCents,
+      item.pricing?.appliedSale?.id,
+      item.pricing?.appliedSale?.revision,
+      item.pricing?.appliedSale?.name,
+      item.pricing?.appliedSale?.percentage,
+    ]),
+  );
 }
 
 type CheckoutPreparePayload = {
@@ -264,16 +327,7 @@ function OwnerCheckout({
   const lookupFlight = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => lookupFlight.current?.abort(), []);
   const stockBlocked = items.some(needsBasketReview);
-  const basketKey = JSON.stringify(
-    items.map((i) => [
-      i.productId,
-      i.variantId,
-      i.quantity,
-      i.priceCents,
-      i.availability,
-      i.previousPriceCents,
-    ]),
-  );
+  const basketKey = checkoutBasketKey(items);
   const currentBasket = useRef(basketKey);
   const latestCart = useRef(cart);
   const captureView = useRef(cart.captureForCheckout);

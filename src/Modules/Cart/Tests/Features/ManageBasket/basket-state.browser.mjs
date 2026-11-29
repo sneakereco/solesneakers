@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "../../../../../../tests/browser/fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "@playwright/test";
@@ -1340,15 +1341,21 @@ async function checkoutOwnershipFixture(
         });
       }
       if (url.pathname === "/api/checkout/quote") {
-        requests.quotes.push(route.request().postDataJSON());
+        const input = route.request().postDataJSON();
+        requests.quotes.push(input);
         if (holdQuote) await holdQuote;
         return route.fulfill({
           json: {
             completeness: "exact",
             quoteFingerprint: fingerprint,
+            ...fixtureQuotePricing(input.items, [
+              checkoutLine("a"),
+              checkoutLine("b"),
+              checkoutLine("guest"),
+            ]),
             totals: fingerprint.startsWith("a")
               ? totals
-              : { ...totals, totalCents: 1200 },
+              : { ...totals, taxCents: 100, totalCents: 1200 },
           },
         });
       }
@@ -1381,7 +1388,7 @@ async function checkoutOwnershipFixture(
             json: {
               code: "CHECKOUT_TOTALS_CHANGED",
               error: "Fixture totals changed",
-              totals: { ...totals, totalCents: 1200 },
+              totals: { ...totals, taxCents: 100, totalCents: 1200 },
               quoteFingerprint: fingerprint,
               paymentState: "not_submitted",
             },

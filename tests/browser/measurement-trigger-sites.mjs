@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 // Run: node tests/browser/measurement-trigger-sites.mjs
 // Mounts the real Phase A trigger components in a browser; hosted services are replaced.
 import assert from "node:assert/strict";
@@ -502,6 +503,13 @@ try {
       body: JSON.stringify({
         completeness: "preliminary",
         quoteFingerprint: null,
+        ...fixtureQuotePricing(
+          route.request().postDataJSON().items,
+          route
+            .request()
+            .postDataJSON()
+            .items.map((item) => ({ ...item, priceCents: 10000 })),
+        ),
         totals: {
           subtotalCents: 10000,
           shippingCents: 0,

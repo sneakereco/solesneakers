@@ -1,3 +1,4 @@
+import type { VariantPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import type { BasketLine, PurchaseLine } from "../../Contracts/Basket";
 import {
   basketImage,
@@ -82,18 +83,42 @@ export function reconcileValidation(
       item.previousPriceCents = previous;
     // Retain an unchanged observed row so a focus check does not advance its revision.
     const fields = Object.keys({ ...old, ...item }) as (keyof BasketLine)[];
-    items.push(fields.every((field) => old[field] === item[field]) ? old : item);
+    items.push(
+      fields.every((field) =>
+        field === "pricing"
+          ? samePricing(old.pricing, item.pricing)
+          : old[field] === item[field],
+      )
+        ? old
+        : item,
+    );
   }
   return { kind: "apply", items };
 }
 function sameFacts(a: z.infer<typeof catalogFacts>, b: z.infer<typeof catalogFacts>) {
   return (
     a.priceCents === b.priceCents &&
+    samePricing(a.pricing, b.pricing) &&
     a.sizeLabel === b.sizeLabel &&
     a.titleDisplay === b.titleDisplay &&
     a.name === b.name &&
     a.brand === b.brand &&
     basketImage(a.imageUrl) === basketImage(b.imageUrl)
+  );
+}
+export function samePricing(a: VariantPrice | undefined, b: VariantPrice | undefined) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.productId === b.productId &&
+    a.variantId === b.variantId &&
+    a.regularUnitCents === b.regularUnitCents &&
+    a.unitPriceCents === b.unitPriceCents &&
+    a.savingsUnitCents === b.savingsUnitCents &&
+    a.appliedSale?.id === b.appliedSale?.id &&
+    a.appliedSale?.revision === b.appliedSale?.revision &&
+    a.appliedSale?.name === b.appliedSale?.name &&
+    a.appliedSale?.percentage === b.appliedSale?.percentage
   );
 }
 export function lineUnavailableMessage(item: BasketLine) {
