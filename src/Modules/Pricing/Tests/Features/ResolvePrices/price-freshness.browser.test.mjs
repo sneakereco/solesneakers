@@ -57,6 +57,7 @@ test(
         let reads = 0;
         let priceReads = 0;
         let denyPrices = false;
+        let delayProductOffer;
         const gateway = createServer(async (req, res) => {
           try {
             const url = new URL(req.url, "http://127.0.0.1");
@@ -89,10 +90,13 @@ test(
               headers,
               body: body.length ? Buffer.concat(body) : undefined,
             });
+            const responseBody = await upstream.text();
+            if (route === "rpc/resolve_store_product_offer" && delayProductOffer)
+              await delayProductOffer();
             res.writeHead(upstream.status, {
               "Content-Type": upstream.headers.get("content-type") ?? "application/json",
             });
-            res.end(await upstream.text());
+            res.end(responseBody);
           } catch {
             res.writeHead(500).end();
           }
@@ -387,16 +391,33 @@ test(
           await page.getByRole("button", { name: /Checkout fixture size/ }).click();
           await page.getByText("$6.00", { exact: true }).waitFor();
           const add = page.getByRole("button", { name: /^(Add to Cart|Out of Stock)$/ });
-          await page.route("**/api/store/prices", (route) =>
-            route.fulfill({ status: 503, json: { error: "Current prices unavailable" } }),
-          );
+          // Let pre-expiry refreshes read their real response. Simulate the outage
+          // on the first offer the database actually evaluated without this sale.
+          await page.route("**/api/store/prices", async (route) => {
+            const response = await route.fetch();
+            const offer = await response.json();
+            if (offer.batch.prices.some((price) => price.appliedSale?.id === rule))
+              return route.fulfill({ response });
+            return route.fulfill({
+              status: 503,
+              json: { error: "Current prices unavailable" },
+            });
+          });
           await page
             .getByRole("button", { name: /retry pric/i })
             .waitFor({ timeout: 20000 });
           assert.equal(await add.isDisabled(), true);
+          await admin.query(
+            "select pg_sleep(greatest(0, extract(epoch from ends_at - clock_timestamp()))) from pricing_private.sale_rules where id=$1",
+            [rule],
+          );
           await page.unroute("**/api/store/prices");
           await page.getByRole("button", { name: /retry pric/i }).click();
-          await page.getByText("$10.00", { exact: true }).last().waitFor();
+          await page
+            .getByText("$10.00", { exact: true })
+            .and(page.locator("span"))
+            .last()
+            .waitFor();
           await requestPrice(10);
           await admin.query(
             "update public.product_variants set sale_price_cents=1200 where id=$1",
@@ -452,7 +473,15 @@ test(
           );
           assert.equal(featured.featured[0].pricing.unitPriceCents, 720);
           assert.ok(!JSON.stringify(featured).includes("unit_cost"));
-          await page.goto(url);
+          // A scheduled SSR offer triggers an intentional browser recheck on hydration.
+          // Start counting only once that real response has arrived.
+          const [hydrated] = await Promise.all([
+            page.waitForResponse(
+              (response) => new URL(response.url()).pathname === "/api/store/prices",
+            ),
+            page.goto(url),
+          ]);
+          assert.equal(hydrated.status(), 200);
           const farFutureReads = priceReads;
           await delay(150);
           assert.equal(
@@ -494,46 +523,51 @@ test(
           await t.test(
             "a delayed pre-boundary result cannot re-enable add at the expired amount",
             async () => {
+              // The grid scenario made the alternate size cheaper. Pin the $12 size so
+              // the recovery assertion follows the same variant across the boundary.
+              await page.getByRole("button", { name: /Checkout fixture size/ }).click();
               await admin.query(
                 "update pricing_private.sale_rules set starts_at=now()-interval '1 hour',ends_at=now()+interval '5 seconds' where id=$1",
                 [rule],
               );
-              let notifyDelivered, releaseCurrent;
-              const delivered = new Promise((resolve) => {
-                notifyDelivered = resolve;
-              });
-              const holdCurrent = new Promise((resolve) => {
-                releaseCurrent = resolve;
-              });
-              let requests = 0;
-              await page.route("**/api/store/prices", async (route) => {
-                if (++requests === 1) {
-                  const response = await route.fetch();
-                  await delay(5600);
-                  await route.fulfill({ response });
-                  notifyDelivered();
-                } else {
-                  await holdCurrent;
-                  await route.continue();
-                }
-              });
+              // Buffer the database's real pre-expiry response in the owned gateway.
+              // Keep the corrective response pending while inspecting the Add button.
+              const releaseCurrent = Promise.withResolvers();
+              let observations = 0;
+              delayProductOffer = () =>
+                ++observations === 1 ? delay(5600) : releaseCurrent.promise;
+              const isOffer = (request) =>
+                new URL(request.url()).pathname === "/api/store/prices";
               try {
-                await page.evaluate(() =>
-                  document.dispatchEvent(new Event("visibilitychange")),
+                const [stale] = await Promise.all([
+                  page.waitForResponse((response) => isOffer(response.request()), {
+                    timeout: 12000,
+                  }),
+                  page.waitForRequest((request) => isOffer(request) && observations > 0, {
+                    timeout: 12000,
+                  }),
+                  page.evaluate(() =>
+                    document.dispatchEvent(new Event("visibilitychange")),
+                  ),
+                ]);
+                const staleOffer = await stale.json();
+                const expired = staleOffer.batch.prices.find(
+                  (price) => price.variantId === item.variantId,
                 );
-                await delivered;
-                await delay(250);
+                assert.equal(expired?.appliedSale?.id, rule);
+                assert.equal(expired.unitPriceCents, 720);
                 assert.equal(
                   await add.isDisabled(),
                   true,
                   "expired in-flight price must never become purchasable",
                 );
               } finally {
-                releaseCurrent();
-                await page.unroute("**/api/store/prices");
+                delayProductOffer = undefined;
+                releaseCurrent.resolve();
               }
               await page
                 .getByText("$12.00", { exact: true })
+                .and(page.locator("span"))
                 .last()
                 .waitFor({ timeout: 5000 });
             },
