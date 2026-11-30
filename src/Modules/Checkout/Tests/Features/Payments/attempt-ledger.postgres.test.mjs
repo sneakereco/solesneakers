@@ -79,6 +79,7 @@ test("one durable payment attempt per order", async (t) => {
           id,
           square,
           userId,
+          productId,
           variantId,
           binding: guest
             ? guarded
@@ -141,7 +142,6 @@ test("one durable payment attempt per order", async (t) => {
                   : (await tokens.createToken({ orderId: o.id })).token;
                 return { orderId: o.id, guestAccessToken: grant };
               };
-              const active = { quantity: 1, recovery: false };
               const recovery = { quantity: 0, recovery: true };
               const held = async (o, reference) =>
                 (await readOwnHolds(reference)).get(o.variantId);
@@ -166,6 +166,18 @@ test("one durable payment attempt per order", async (t) => {
                   async () => {
                     const original = await order({ guest });
                     const reference = await view(original);
+                    const active = {
+                      quantity: 1,
+                      recovery: false,
+                      pricing: {
+                        productId: original.productId,
+                        variantId: original.variantId,
+                        regularUnitCents: 1000,
+                        unitPriceCents: 1000,
+                        savingsUnitCents: 0,
+                        appliedSale: null,
+                      },
+                    };
                     assert.deepEqual(await held(original, reference), active);
                     assert.equal(await qualification(original), null);
                     const first = await get(svc, original);
