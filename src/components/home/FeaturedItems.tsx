@@ -39,21 +39,27 @@ export function FeaturedItems({
   const heading = isClothing ? "Shop Clothing" : "Featured Items";
   const headingId = isClothing ? "clothing-items-heading" : "featured-items-heading";
   const productLabel = isClothing ? "clothing products" : "featured products";
-  const [featured, setFeatured] = useState<FeaturedProduct[]>([]);
+  const [observation, setObservation] = useState<{
+    featured: FeaturedProduct[];
+    clock?: Pick<PriceBatch, "evaluatedAt" | "nextChangeAt"> | null;
+    requestedAt: number;
+  }>({ featured: [], requestedAt: 0 });
+  const { featured } = observation;
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const requestedAt = useRef(0);
-  const [clock, setClock] = useState<Pick<
-    PriceBatch,
-    "evaluatedAt" | "nextChangeAt"
-  > | null>(null);
   const refresh = useCallback(() => {
     setIsLoading(true);
     setHasError(false);
     setAttempt((v) => v + 1);
   }, []);
-  usePriceRefresh(clock, refresh, !isLoading, !hasError, requestedAt.current);
+  usePriceRefresh(
+    observation.clock,
+    refresh,
+    !isLoading,
+    !hasError,
+    observation.requestedAt,
+  );
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -74,7 +80,7 @@ export function FeaturedItems({
         const endpoint = isClothing
           ? "/api/store/products?category=clothing&sort=newest&limit=12"
           : "/api/featured-items";
-        requestedAt.current = performance.now();
+        const requestedAt = performance.now();
         const data = await fetchJsonWithDeadline<{
           products?: StorefrontProduct[];
           featured?: FeaturedProduct[];
@@ -86,9 +92,10 @@ export function FeaturedItems({
           if (!Array.isArray(data?.products))
             throw new Error("Invalid clothing products");
           const products: StorefrontProduct[] = data.products;
-          setClock(data.priceBatch ?? null);
-          setFeatured(
-            products.flatMap((product) => {
+          setObservation({
+            requestedAt,
+            clock: data.priceBatch,
+            featured: products.flatMap((product) => {
               if (!product.variants.some((v) => v.stock > 0)) return [];
               return [
                 {
@@ -104,7 +111,7 @@ export function FeaturedItems({
                 },
               ];
             }),
-          );
+          });
         } else {
           if (
             !Array.isArray(data?.featured) ||
@@ -117,8 +124,11 @@ export function FeaturedItems({
             )
           )
             throw new Error("Invalid featured products");
-          setClock(data.priceClock ?? null);
-          setFeatured(data.featured);
+          setObservation({
+            requestedAt,
+            clock: data.priceClock,
+            featured: data.featured,
+          });
         }
       } catch (error) {
         if (controller.signal.aborted) return;

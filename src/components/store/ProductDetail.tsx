@@ -5,7 +5,7 @@ import { samePricing } from "@/Modules/Cart/Source/Features/ValidateBasket/recon
 import { needsBasketReview } from "@/Modules/Cart/Source/Contracts/Basket";
 import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProductImage } from "./ProductImage";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 import { ChevronDown } from "lucide-react";
@@ -31,7 +31,7 @@ interface ProductDetailProps {
   availableVariantIds?: string[];
 }
 
-type AddFeedback = { status: "checking" | "success" | "error" };
+type AddStatus = "checking" | "success" | "error";
 
 const getConditionLabel = (condition: string) => {
   if (condition === "used") {
@@ -82,7 +82,6 @@ function OrdinaryProductDetail({
     product.id,
   );
   const cartUnavailable = !isReady && validationStatus === "error";
-  const [addFeedback, setAddFeedback] = useState<AddFeedback | null>(null);
   const grant = useViewGrant();
   const viewedProductId = useRef<string | null>(null);
   const availableIds = new Set(
@@ -135,20 +134,28 @@ function OrdinaryProductDetail({
       (knownMax === undefined || knownMax > inCartQuantity),
   );
   const addOwner = useRef<AbortController | null>(null);
-  useLayoutEffect(() => {
-    setAddFeedback(null);
-    return () => {
+  const selection = useMemo(
+    () => ({ variantId: selectedVariant?.id, addItem }),
+    [selectedVariant?.id, addItem],
+  );
+  const [feedback, setFeedback] = useState<{
+    selection: typeof selection;
+    batch: PriceBatch | null;
+    status: AddStatus;
+  } | null>(null);
+  const addFeedback =
+    feedback?.selection === selection &&
+    (feedback.status !== "checking" ||
+      (live.state === "ready" && feedback.batch === live.batch))
+      ? feedback
+      : null;
+  useLayoutEffect(
+    () => () => {
       addOwner.current?.abort();
       addOwner.current = null;
-    };
-  }, [selectedVariant?.id, addItem]);
-  useLayoutEffect(() => {
-    setAddFeedback((previous) => (previous?.status === "checking" ? null : previous));
-    return () => {
-      addOwner.current?.abort();
-      addOwner.current = null;
-    };
-  }, [live.batch, live.state]);
+    },
+    [selection, live.batch, live.state],
+  );
   const conditionLabel = getConditionLabel(product.condition);
 
   useEffect(() => {
@@ -195,7 +202,9 @@ function OrdinaryProductDetail({
     }
     const owner = new AbortController();
     addOwner.current = owner;
-    setAddFeedback({ status: "checking" });
+    const report = (status: AddStatus) =>
+      setFeedback({ status, selection, batch: live.batch });
+    report("checking");
     try {
       const item = {
         productId: product.id,
@@ -226,7 +235,7 @@ function OrdinaryProductDetail({
           !line.maxStock ||
           !live.isFresh()
         ) {
-          setAddFeedback({ status: "error" });
+          report("error");
           live.retry();
           return;
         }
@@ -236,10 +245,9 @@ function OrdinaryProductDetail({
         { ...item, maxStock },
         () => !owner.signal.aborted && live.isFresh(),
       );
-      if (!owner.signal.aborted)
-        setAddFeedback({ status: saved.status === "saved" ? "success" : "error" });
+      if (!owner.signal.aborted) report(saved.status === "saved" ? "success" : "error");
     } catch {
-      if (!owner.signal.aborted) setAddFeedback({ status: "error" });
+      if (!owner.signal.aborted) report("error");
     } finally {
       if (addOwner.current === owner) addOwner.current = null;
     }
@@ -453,7 +461,7 @@ function OrdinaryProductDetail({
         open={added || addFeedback?.status === "error"}
         message={added ? "Added to cart." : "Could not add this item. Please try again."}
         tone={added ? "success" : "error"}
-        onClose={() => setAddFeedback(null)}
+        onClose={() => setFeedback(null)}
       />
     </section>
   );

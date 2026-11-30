@@ -8,6 +8,7 @@ import { env } from "@/config/env";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { requireAdminApi } from "@/lib/auth/session";
 import { OrderEmailService } from "@/services/order-email-service";
+import { hasStoredOrderPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import {
   hasConfirmedReceipt,
   readOrderFinancialEvidence,
@@ -101,10 +102,7 @@ export async function POST(
     }
 
     const tenantId = order.tenant_id ?? null;
-    if (
-      emailType === "order_confirmation" &&
-      order.items?.some((item) => item.pricing_snapshot != null)
-    ) {
+    if (emailType === "order_confirmation" && order.items?.some(hasStoredOrderPrice)) {
       const evidence = await readOrderFinancialEvidence(order, admin);
       if (!hasConfirmedReceipt(evidence.order, evidence.financial)) {
         return NextResponse.json(

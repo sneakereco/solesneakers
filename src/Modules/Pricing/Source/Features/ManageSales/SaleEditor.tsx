@@ -33,8 +33,8 @@ const eastern = new Intl.DateTimeFormat("sv-SE", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-function wallTime(instant?: string | null) {
-  return instant ? eastern.format(new Date(instant)).replace(" ", "T") : "";
+function wallTime(timestamp?: string | null) {
+  return timestamp ? eastern.format(new Date(timestamp)).replace(" ", "T") : "";
 }
 function instant(value: string, original?: string | null) {
   if (original && wallTime(original) === value) return original;

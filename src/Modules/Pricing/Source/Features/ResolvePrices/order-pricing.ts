@@ -6,7 +6,7 @@ const storedPriceSchema = variantPriceSchema.safeExtend({ version: z.literal(1) 
 type HistoricalLine = { quantity: number; unitPriceCents: number; pricing: unknown };
 
 function readLine(line: HistoricalLine): VariantPrice | null {
-  if (line.pricing == null) return null;
+  if (line.pricing === null || line.pricing === undefined) return null;
   const { version, ...price } = storedPriceSchema.parse(line.pricing);
   if (version !== 1 || price.unitPriceCents !== line.unitPriceCents)
     throw new Error("Order pricing snapshot disagrees with charged unit price");
@@ -50,8 +50,12 @@ function cents(amount: number | null | undefined) {
   return value;
 }
 
+export function hasStoredOrderPrice(row: StoredOrderLine) {
+  return row.pricing_snapshot !== null && row.pricing_snapshot !== undefined;
+}
+
 export function readStoredLinePrice(row: StoredOrderLine) {
-  if (row.pricing_snapshot == null) return null;
+  if (!hasStoredOrderPrice(row)) return null;
   const quantity = row.quantity ?? 0;
   const unitPriceCents = cents(row.unit_price);
   const price = readLine({ pricing: row.pricing_snapshot, quantity, unitPriceCents });
@@ -61,8 +65,12 @@ export function readStoredLinePrice(row: StoredOrderLine) {
     quantity < 1 ||
     !Number.isSafeInteger(price.regularUnitCents * quantity) ||
     quantity * unitPriceCents !== cents(row.line_total) ||
-    (row.product_id != null && price.productId !== row.product_id) ||
-    (row.variant_id != null && price.variantId !== row.variant_id)
+    (row.product_id !== null &&
+      row.product_id !== undefined &&
+      price.productId !== row.product_id) ||
+    (row.variant_id !== null &&
+      row.variant_id !== undefined &&
+      price.variantId !== row.variant_id)
   )
     throw new Error("Order pricing snapshot disagrees with stored line");
   return price;

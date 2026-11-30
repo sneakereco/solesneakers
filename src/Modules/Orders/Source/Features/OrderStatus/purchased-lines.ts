@@ -1,7 +1,10 @@
 import type { TypedSupabaseClient } from "@/lib/supabase/server";
 import type { OrderStatusResponse } from "@/types/domain/checkout";
 import { z } from "zod";
-import { readReceiptPricing } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
+import {
+  hasStoredOrderPrice,
+  readReceiptPricing,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 type PurchasedLine = NonNullable<OrderStatusResponse["purchasedLines"]>[number];
 
 const rowSchema = z.object({
@@ -88,7 +91,7 @@ export async function readPurchaseReceipt(
   const rows = await readRows(access, client);
   return {
     purchasedLines: purchasedLines(rows),
-    pricing: rows?.some((row) => row.pricing_snapshot != null)
+    pricing: rows?.some(hasStoredOrderPrice)
       ? readReceiptPricing(rows, subtotal)
       : undefined,
   };

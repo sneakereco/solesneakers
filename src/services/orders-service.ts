@@ -14,7 +14,10 @@ import {
   readOrderFinancialEvidence,
 } from "@/Modules/Orders/Source/Features/OrderStatus/financial-evidence";
 import { readPurchaseReceipt } from "@/Modules/Orders/Source/Features/OrderStatus/purchased-lines";
-import { readReceiptPricing } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
+import {
+  hasStoredOrderPrice,
+  readReceiptPricing,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import type { Tables } from "@/types/db/database.types";
 import { SUPPORT_EMAIL } from "@/config/constants/mail";
 import { PICKUP_INSTRUCTIONS } from "@/config/pickup";
@@ -136,7 +139,7 @@ export class OrdersService {
         authorizedAccess: confirmed
           ? {
               orderId: order.id,
-              status: order.status ?? "pending",
+              status,
               financialReview,
             }
           : null,
@@ -156,7 +159,7 @@ export class OrdersService {
       purchasedLines,
       ...(purchasedLines ? { purchasedItems: purchasedLines } : {}),
       customerId: authorized.user_id,
-      status: order.status ?? "pending",
+      status,
       fulfillment: order.fulfillment,
       updatedAt: order.updated_at?.toString() ?? order.created_at?.toString() ?? "",
       events: events.map((event) => ({
@@ -176,7 +179,7 @@ export class OrdersService {
         order.user_id === userId &&
         (order.status === "paid" || order.status === "shipped") &&
         !order.checkout_financial_review &&
-        order.items.some((item) => item.pricing_snapshot != null),
+        order.items.some(hasStoredOrderPrice),
     );
     const confirmed = await confirmedAccountReceipts(
       userId,

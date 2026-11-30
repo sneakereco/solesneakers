@@ -132,7 +132,7 @@ describe("POST /api/cart/validate", () => {
         variantId: "22222222-2222-4222-8222-" + index.toString(16).padStart(12, "0"),
       }));
       getVariantsForCart.mockResolvedValue(
-        items.map(({ variantId }) => ({ ...liveVariant, variantId })),
+        items.map((item) => ({ ...liveVariant, variantId: item.variantId })),
       );
       let batchNumber = 0;
       currentPrices.mockImplementation((_name, { p_selection }) => {

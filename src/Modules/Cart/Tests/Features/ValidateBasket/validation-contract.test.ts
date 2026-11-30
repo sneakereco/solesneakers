@@ -107,12 +107,12 @@ test("same-net sale terms need review only when a previous snapshot exists", asy
   };
   jest
     .spyOn(global, "fetch")
-    .mockImplementation(async () =>
-      Response.json({ items: [{ ...row, pricing: sale }], removed: [] }),
+    .mockImplementation(() =>
+      Promise.resolve(Response.json({ items: [{ ...row, pricing: sale }], removed: [] })),
     );
-  const legacy = (await requestValidation([row]))?.[0];
-  expect(legacy?.pricing).toEqual(sale);
-  expect(legacy?.previousPriceCents).toBeUndefined();
+  const upgraded = (await requestValidation([row]))?.[0];
+  expect(upgraded?.pricing).toEqual(sale);
+  expect(upgraded?.previousPriceCents).toBeUndefined();
   const changed = (await requestValidation([current]))?.[0];
   expect(changed).toMatchObject({ pricing: sale, previousPriceCents: row.priceCents });
   const previousSale = {
