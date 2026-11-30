@@ -33,7 +33,7 @@ export async function GET(
         *,
         items:order_items(
           id, product_name, brand, model, category, condition, variant_sku, size_label,
-          quantity, unit_price, line_total, refund_amount, refunded_at,
+          quantity, unit_price, line_total, product_id, variant_id, pricing_snapshot, refund_amount, refunded_at,
           product:products(
             id, name, category, description, created_at,
             images:product_images(url, is_primary, sort_order)

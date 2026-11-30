@@ -18,6 +18,28 @@ const order = {
   id: "72111111-1111-4111-8111-111111111111",
   status: "paid",
   subtotal: 2,
+  pricing: {
+    merchandise: { regularSubtotalCents: 250, savingsCents: 50, subtotalCents: 200 },
+    lines: [
+      {
+        title: row.name,
+        quantity: 1,
+        price: {
+          productId: row.productId,
+          variantId: row.variantId,
+          regularUnitCents: 250,
+          savingsUnitCents: 50,
+          unitPriceCents: 200,
+          appliedSale: {
+            id: "72111111-1111-4111-8111-111111111114",
+            revision: 1,
+            name: "Holiday",
+            percentage: 20,
+          },
+        },
+      },
+    ],
+  },
   total: 2,
   tax: 0,
   shipping: 0,
@@ -159,6 +181,8 @@ async function checkColdReceipt(browser, owner) {
     const confirmation = page.getByRole("heading", { name: "Order Confirmed!" });
     const retry = page.getByRole("button", { name: "Retry cart update" });
     await expect(confirmation).toBeVisible();
+    await expect(page.getByText("−$0.50", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Shoes × 1 · Holiday/)).toBeVisible();
     await expect(page.locator("output")).toHaveText("unready");
     await expect(retry).toBeVisible();
     const requests = [];

@@ -1,5 +1,11 @@
 // src/lib/email/orders/types.ts
+import type {
+  MerchandiseSummary,
+  VariantPrice,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+
 export type OrderItemEmail = {
+  pricing?: VariantPrice | null;
   title: string;
   sizeLabel?: string | null;
   quantity: number;
@@ -25,6 +31,7 @@ export type ShippingAddress = {
 };
 
 export type OrderConfirmationEmailInput = {
+  pricing?: MerchandiseSummary | null;
   to: string;
   orderId: string;
   createdAt: string;
@@ -68,6 +75,7 @@ export type PickupInstructionsEmailInput = {
 };
 
 export type AdminOrderPlacedEmailInput = {
+  pricing?: MerchandiseSummary | null;
   to: string;
   orderId: string;
   fulfillment: "ship" | "pickup";

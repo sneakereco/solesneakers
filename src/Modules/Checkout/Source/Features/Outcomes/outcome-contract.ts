@@ -2,6 +2,7 @@ import type { OrderStatusResponse } from "@/types/domain/checkout";
 import { financialSnapshot } from "../Payments/payment-facts";
 import { classifyCheckoutOrderStatus } from "./order-state";
 import { z } from "zod";
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 
 const date = z.iso.datetime({ offset: true });
 const amount = z
@@ -29,6 +30,24 @@ export const orderStatus = z.object({
   id: z.uuid(),
   status: z.string().min(1),
   subtotal: amount,
+  pricing: z
+    .object({
+      lines: z.array(
+        z.object({
+          title: z.string(),
+          quantity: z.number().int().positive(),
+          price: variantPriceSchema.nullable(),
+        }),
+      ),
+      merchandise: z
+        .object({
+          regularSubtotalCents: z.number().int().nonnegative(),
+          savingsCents: z.number().int().nonnegative(),
+          subtotalCents: z.number().int().nonnegative(),
+        })
+        .nullable(),
+    })
+    .optional(),
   shipping: amount,
   tax: amount,
   total: amount,

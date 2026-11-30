@@ -1,6 +1,8 @@
 // src/components/account/AccountProfile.tsx
 "use client";
 import { publishSessionChange } from "@/contexts/session-change";
+import { ReceiptSavings } from "@/components/orders/ReceiptSavings";
+import type { ReceiptPricing } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -41,6 +43,7 @@ type AccountOrderItem = {
 };
 
 type AccountOrder = {
+  pricing?: ReceiptPricing;
   id: string;
   created_at: string;
   status?: string | null;
@@ -1251,6 +1254,7 @@ function AccountDetails({
                             </div>
                           ))}
                         </div>
+                        <ReceiptSavings pricing={order.pricing} />
                         {showTracking ? (
                           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-5 text-sm text-zinc-500">
                             <span>

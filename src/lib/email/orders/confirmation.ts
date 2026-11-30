@@ -2,12 +2,14 @@
 import { EMAIL_COLORS, emailStyles } from "@/lib/email/theme";
 import { renderEmailLayout } from "@/lib/email/template";
 import type { OrderConfirmationEmailInput } from "@/types/domain/email";
+import { saleDescription } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import {
   buildAddressLines,
   buildEmailFooterText,
   buildOrderUrl,
   brandLine,
   formatMoney,
+  savingsRows,
 } from "@/lib/email/orders/utils";
 
 const escapeHtml = (value: string) =>
@@ -49,6 +51,7 @@ export const buildOrderConfirmationEmail = (input: OrderConfirmationEmailInput) 
   const itemsHtml = input.items
     .map((item) => {
       const title = safeText(item.title) || "Item";
+      const sale = saleDescription(item.pricing);
       const size = item.sizeLabel ? ` (${safeText(item.sizeLabel)})` : "";
       const imageUrl = safeHttpsUrl(item.imageUrl);
 
@@ -77,6 +80,7 @@ export const buildOrderConfirmationEmail = (input: OrderConfirmationEmailInput) 
                   <div style="font-size:12px;color:${EMAIL_COLORS.muted};margin-top:6px;">Qty ${
                     item.quantity
                   }</div>
+                  ${sale ? `<div>${escapeHtml(sale)}</div>` : ""}
                 </td>
               </tr>
             </table>
@@ -151,6 +155,12 @@ export const buildOrderConfirmationEmail = (input: OrderConfirmationEmailInput) 
               </td>
             </tr>
             ${itemsHtml}
+            ${savingsRows(input.pricing)
+              .map(
+                ([label, amount]) =>
+                  `<tr><td>${label}</td><td align="right">$${formatMoney(amount)}</td></tr>`,
+              )
+              .join("")}
             <tr>
               <td style="padding:12px 0 4px;font-size:13px;color:${EMAIL_COLORS.muted};">Subtotal</td>
               <td align="right" style="padding:12px 0 4px;font-size:13px;color:${EMAIL_COLORS.text};">
@@ -203,9 +213,13 @@ export const buildOrderConfirmationEmail = (input: OrderConfirmationEmailInput) 
     "Items:",
     ...input.items.map((item) => {
       const size = item.sizeLabel ? ` (${item.sizeLabel})` : "";
-      return `- ${item.title}${size} x${item.quantity} - $${formatMoney(item.lineTotal)}`;
+      const sale = saleDescription(item.pricing);
+      return `- ${item.title}${size} x${item.quantity} - $${formatMoney(item.lineTotal)}${sale ? "\n  " + sale : ""}`;
     }),
     "",
+    ...savingsRows(input.pricing).map(
+      ([label, amount]) => `${label}: $${formatMoney(amount)}`,
+    ),
     `Subtotal: $${formatMoney(input.subtotal)}`,
     `Shipping: $${formatMoney(input.shipping)}`,
     `Tax: $${formatMoney(input.tax)}`,

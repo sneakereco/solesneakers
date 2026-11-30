@@ -109,7 +109,7 @@ async function loadDetailedOrder(admin: AdminSupabaseClient, orderId: string) {
       profiles!user_id(email),
       items:order_items(
         product_name, brand, model, category, variant_sku, size_label,
-        quantity, unit_price, line_total,
+        quantity, unit_price, line_total, product_id, variant_id, pricing_snapshot,
         product:products(name, category, images:product_images(url, is_primary, sort_order)),
         variant:product_variants(sku)
       ),

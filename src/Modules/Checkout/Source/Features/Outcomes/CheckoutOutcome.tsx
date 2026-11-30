@@ -15,6 +15,7 @@ import { useSession } from "@/contexts/SessionContext";
 import { useCart } from "@/Modules/Cart/Source/Client";
 import { INSTAGRAM_HANDLE, INSTAGRAM_URL } from "@/config/constants/contact";
 import type { OrderStatusResponse } from "@/types/domain/checkout";
+import { ReceiptSavings } from "@/components/orders/ReceiptSavings";
 import { observeCheckoutOutcome } from "./outcome-observer";
 import type { Outcome } from "./outcome-contract";
 import {
@@ -388,6 +389,7 @@ function Receipt({
             <span>Order ID:</span>
             <span className="font-mono text-sm text-zinc-950">{visibleStatus.id}</span>
           </div>
+          <ReceiptSavings pricing={visibleStatus.pricing} />
           <div className="flex justify-between">
             <span>Subtotal:</span>
             <span className="text-zinc-950">${visibleStatus.subtotal.toFixed(2)}</span>

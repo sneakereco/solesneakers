@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { classifyObservedOrder } from "@/Modules/Checkout/Source/Features/Outcomes/outcome-contract";
 import type { AdminSupabaseClient } from "@/lib/supabase/service-role";
 import type { Tables } from "@/types/db/database.types";
 import type { ReceiptFinancialEvidence } from "@/types/domain/checkout";
@@ -307,22 +308,73 @@ type OrderOwner = Pick<
 
 class OrderOwnerMismatch extends Error {}
 
+const financialFields =
+  "id,user_id,tenant_id,checkout_guest_context_hash,status,total,subtotal,shipping,tax_amount,fulfillment,fulfillment_status,pickup_instructions,updated_at,created_at,currency,refund_amount,checkout_financial_review,checkout_attempt_guarded,payment_transaction_id,square_order_id,facts:checkout_financial_facts(order_id,kind,provider_id,provider_version,payment_id,amount_cents,currency,status),factCount:checkout_financial_facts(count),attempts:checkout_payment_attempts(id,sequence,order_id,provider_payment_id,square_order_id,amount_cents,currency,state,terminal_capture),attemptCount:checkout_payment_attempts(count),refunds:square_refunds(order_id,tenant_id,square_refund_id,square_payment_id,status,amount_cents,currency,checkout_status_conflict),refundCount:square_refunds(count)";
+
+function sameOrderOwner(left: OrderOwner, right: OrderOwner) {
+  return (
+    left.id === right.id &&
+    left.user_id === right.user_id &&
+    left.tenant_id === right.tenant_id &&
+    left.checkout_guest_context_hash === right.checkout_guest_context_hash
+  );
+}
+
+export function hasConfirmedReceipt(order: Order, financial: ReceiptFinancialEvidence) {
+  const total = Number(order.total);
+  return (
+    order.total !== null &&
+    Number.isSafeInteger(Math.round(total * 100)) &&
+    Math.round(total * 100) / 100 === total &&
+    total >= 0 &&
+    classifyObservedOrder({
+      id: order.id,
+      status: order.status ?? "pending",
+      total,
+      financial,
+      financialReview: Boolean(order.checkout_financial_review),
+    }) === "confirmed"
+  );
+}
+
+// Only inspect payment evidence for candidate orders already returned by the owner's RLS query.
+export async function confirmedAccountReceipts(
+  userId: string,
+  candidates: ReadonlyArray<Order>,
+  admin?: AdminSupabaseClient,
+) {
+  const confirmed = new Set<string>();
+  if (!admin) return confirmed;
+  for (let start = 0; start < candidates.length; start += 40) {
+    const batch = candidates.slice(start, start + 40);
+    const owners = new Map(batch.map((order) => [order.id, order]));
+    const { data, error } = await admin
+      .from("orders")
+      .select(financialFields)
+      .eq("user_id", userId)
+      .in(
+        "id",
+        batch.map((order) => order.id),
+      );
+    if (error) continue;
+    for (const row of data ?? []) {
+      const owner = owners.get(row.id);
+      if (!owner || row.user_id !== userId || !sameOrderOwner(row, owner))
+        throw new OrderOwnerMismatch("Unauthorized");
+      if (hasConfirmedReceipt(row, project(row))) confirmed.add(row.id);
+    }
+  }
+  return confirmed;
+}
+
 async function readBoundEvidence(authorized: OrderOwner, admin: AdminSupabaseClient) {
   const { data, error } = await admin
     .from("orders")
-    .select(
-      "id,user_id,tenant_id,checkout_guest_context_hash,status,total,subtotal,shipping,tax_amount,fulfillment,fulfillment_status,pickup_instructions,updated_at,created_at,currency,refund_amount,checkout_financial_review,checkout_attempt_guarded,payment_transaction_id,square_order_id,facts:checkout_financial_facts(order_id,kind,provider_id,provider_version,payment_id,amount_cents,currency,status),factCount:checkout_financial_facts(count),attempts:checkout_payment_attempts(id,sequence,order_id,provider_payment_id,square_order_id,amount_cents,currency,state,terminal_capture),attemptCount:checkout_payment_attempts(count),refunds:square_refunds(order_id,tenant_id,square_refund_id,square_payment_id,status,amount_cents,currency,checkout_status_conflict),refundCount:square_refunds(count)",
-    )
+    .select(financialFields)
     .eq("id", authorized.id)
     .maybeSingle();
   if (error) return null;
-  if (
-    !data ||
-    data.id !== authorized.id ||
-    data.user_id !== authorized.user_id ||
-    data.checkout_guest_context_hash !== authorized.checkout_guest_context_hash ||
-    data.tenant_id !== authorized.tenant_id
-  )
+  if (!data || !sameOrderOwner(data, authorized))
     throw new OrderOwnerMismatch("Unauthorized");
   return { order: data, financial: project(data) };
 }

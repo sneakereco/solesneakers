@@ -3,8 +3,17 @@ import { EMAIL_DISPLAY_NAME } from "@/config/constants/mail";
 import { emailFooterText } from "@/lib/email/footer";
 import { EMAIL_COLORS, emailStyles } from "@/lib/email/theme";
 import type { OrderTrackingEmailBase, ShippingAddress } from "@/types/domain/email";
+import type { MerchandiseSummary } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 
 export const formatMoney = (value: number) => value.toFixed(2);
+
+export function savingsRows(pricing?: MerchandiseSummary | null): [string, number][] {
+  if (!pricing?.savingsCents) return [];
+  return [
+    ["Regular merchandise", pricing.regularSubtotalCents / 100],
+    ["Savings", -pricing.savingsCents / 100],
+  ];
+}
 
 const formatLine = (value?: string | null) => (value ? value.trim() : "");
 

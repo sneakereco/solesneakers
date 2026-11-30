@@ -15,6 +15,23 @@ const rows = [
     product_id: product,
     variant_id: variant,
     quantity: 2,
+    product_name: "Historical shoes",
+    unit_price: 5,
+    line_total: 10,
+    pricing_snapshot: {
+      version: 1,
+      productId: product,
+      variantId: variant,
+      regularUnitCents: 1000,
+      unitPriceCents: 500,
+      savingsUnitCents: 500,
+      appliedSale: {
+        id: crypto.randomUUID(),
+        revision: 1,
+        name: "Holiday",
+        percentage: 50,
+      },
+    },
   },
 ];
 
@@ -91,6 +108,15 @@ test.each(["owner", "token"])(
     expect(result).toMatchObject({
       customerId: mode === "owner" ? "buyer" : null,
       purchasedItems: [{ productId: product, variantId: variant, quantity: 2 }],
+      subtotal: 10,
+      total: 10,
+      pricing: {
+        merchandise: {
+          regularSubtotalCents: 2000,
+          savingsCents: 1000,
+          subtotalCents: 1000,
+        },
+      },
     });
     expect(result.purchasedItems).toEqual(result.purchasedLines);
     expect(mode === "owner" ? session.reads : admin.reads).toContain("order_items");
@@ -129,4 +155,68 @@ test("a receipt still reports its confirmed payment when optional purchased item
   expect(result.status).toBe("paid");
   expect(result.purchasedItems).toBeUndefined();
   expect(result.purchasedLines).toBeNull();
+  expect(result.pricing).toBeUndefined();
+});
+
+test("account history releases savings only after owner-bound payment evidence confirms the order", async () => {
+  const pending = crypto.randomUUID();
+  const review = crypto.randomUUID();
+  const unavailable = crypto.randomUUID();
+  const owner = {
+    id: orderId,
+    user_id: "buyer",
+    tenant_id: "tenant",
+    checkout_guest_context_hash: null,
+    status: "paid",
+    total: 10,
+    subtotal: 10,
+    currency: "USD",
+    refund_amount: null,
+    checkout_attempt_guarded: false,
+    checkout_financial_review: null,
+    fulfillment_status: "unfulfilled",
+    items: rows,
+  };
+  const history = jest
+    .spyOn(OrdersRepository.prototype, "listOrdersForUser")
+    .mockResolvedValue([
+      owner,
+      { ...owner, id: pending, status: "pending" },
+      { ...owner, id: review },
+      { ...owner, id: unavailable },
+    ] as never);
+  const settled = {
+    ...owner,
+    facts: [],
+    attempts: [],
+    refunds: [],
+    factCount: [{ count: 0 }],
+    attemptCount: [{ count: 0 }],
+    refundCount: [{ count: 0 }],
+  };
+  const query = jest
+    .fn()
+    .mockResolvedValue({
+      data: [
+        settled,
+        { ...settled, id: review, checkout_financial_review: "needs review" },
+      ],
+      error: null,
+    });
+  const eq = jest.fn().mockReturnValue({ in: query });
+  const admin = { from: () => ({ select: () => ({ eq }) }) };
+  try {
+    const orders = await new OrdersService(
+      db("buyer", true).client,
+      admin as never,
+    ).listOrdersForUser("buyer");
+    expect(eq).toHaveBeenCalledWith("user_id", "buyer");
+    expect(query).toHaveBeenCalledWith("id", [orderId, review, unavailable]);
+    expect(orders[0].pricing?.merchandise?.subtotalCents).toBe(1000);
+    expect(orders.slice(1).every((order) => !order.pricing)).toBe(true);
+    for (const order of orders)
+      expect(order.items[0]).not.toHaveProperty("pricing_snapshot");
+  } finally {
+    history.mockRestore();
+  }
 });

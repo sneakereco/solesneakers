@@ -1,7 +1,8 @@
 import { env } from "@/config/env";
 import { renderEmailLayout } from "@/lib/email/template";
 import { EMAIL_COLORS, emailStyles } from "@/lib/email/theme";
-import { brandLine, buildEmailFooterText, formatMoney } from "./utils";
+import { brandLine, buildEmailFooterText, formatMoney, savingsRows } from "./utils";
+import { saleDescription } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import type { AdminOrderPlacedEmailInput } from "@/types/domain/email";
 
 const escapeHtml = (value: string) =>
@@ -27,12 +28,14 @@ export function buildResellerOrderPlacedEmail(input: AdminOrderPlacedEmailInput)
   const customer = input.customerEmail || "Email unavailable";
   const items = input.items.map((item) => {
     const size = item.sizeLabel ? ` (${item.sizeLabel})` : "";
+    const sale = saleDescription(item.pricing);
     return {
-      label: `${item.title}${size} x${item.quantity}`,
+      label: `${item.title}${size} x${item.quantity}${sale ? " · " + sale : ""}`,
       total: formatMoney(item.lineTotal),
     };
   });
   const totals: [string, number][] = [
+    ...savingsRows(input.pricing),
     ["Subtotal", input.subtotal],
     ["Shipping", input.shipping],
     ["Tax", input.tax],

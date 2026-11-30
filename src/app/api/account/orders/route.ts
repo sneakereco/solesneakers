@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { OrdersService } from "@/services/orders-service";
 import { AccountSessionError, requireAccountSession } from "@/lib/account/session";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
   try {
     const session = await requireAccountSession(request, "read");
     const supabase = await createSupabaseServerClient();
-    const service = new OrdersService(supabase);
+    const service = new OrdersService(supabase, createSupabaseAdminClient());
 
     const orders = await service.listOrdersForUser(session.user.id);
     return NextResponse.json({ orders }, { headers: { "Cache-Control": "no-store" } });
