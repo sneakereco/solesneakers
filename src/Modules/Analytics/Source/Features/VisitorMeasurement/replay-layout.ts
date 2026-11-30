@@ -1,5 +1,11 @@
 export type ReplayLayout = { style: string; hidden: boolean };
 
+const placeholderPaint = new Map([
+  ["background-color", "#e5e7eb"],
+  ["outline", "1px solid #9ca3af"],
+  ["outline-offset", "-1px"],
+]);
+
 // Preserve the rendered layout with bounded CSS primitives. No selectors,
 // authored declarations, custom properties, functions, font names or URLs.
 const keywords: Record<string, string> = {
@@ -73,7 +79,8 @@ export function sanitizeReplayStyle(style: unknown): string {
     if (separator < 1) continue;
     const name = declaration.slice(0, separator).trim();
     const value = declaration.slice(separator + 1).trim();
-    if (allowedValue(name, value)) declarations.set(name, value);
+    if (allowedValue(name, value) || placeholderPaint.get(name) === value)
+      declarations.set(name, value);
   }
   return Array.from(declarations, ([name, value]) => name + ":" + value).join(";");
 }
@@ -84,5 +91,8 @@ export function readReplayLayout(element: Element): ReplayLayout {
     const value = styles.getPropertyValue(name);
     return allowedValue(name, value) ? [name + ":" + value] : [];
   });
+  // These are generated for the player's privacy shapes. Never read paint from the DOM.
+  if (element.hasAttribute("data-checkout-replay-block"))
+    for (const [name, value] of placeholderPaint) declarations.push(name + ":" + value);
   return { style: declarations.join(";"), hidden: element.hasAttribute("hidden") };
 }
