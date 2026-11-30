@@ -62,30 +62,28 @@ type Observation = {
   requestedAt: number;
   availableVariantIds?: string[];
 };
-export function useLivePrices(
-  selection: PriceSelection,
-  initial: PriceBatch,
-): {
+type LivePrices<Batch extends PriceBatch | null> = {
   state: LiveState;
-  batch: PriceBatch;
-  retry(): void;
-};
-export function useLivePrices(
-  selection: PriceSelection,
-  initial: PriceBatch | null,
-  detailProductId?: string,
-): {
-  state: LiveState;
-  batch: PriceBatch | null;
+  batch: Batch;
   availableVariantIds?: string[];
   retry(): void;
   isFresh(): boolean;
 };
 export function useLivePrices(
   selection: PriceSelection,
+  initial: PriceBatch,
+  detailProductId?: string,
+): LivePrices<PriceBatch>;
+export function useLivePrices(
+  selection: PriceSelection,
   initial: PriceBatch | null,
   detailProductId?: string,
-) {
+): LivePrices<PriceBatch | null>;
+export function useLivePrices(
+  selection: PriceSelection,
+  initial: PriceBatch | null,
+  detailProductId?: string,
+): LivePrices<PriceBatch | null> {
   const key = JSON.stringify(selection);
   const [observation, setObservation] = useState<Observation | null>(null);
   const pending = useRef<AbortController | null>(null);
