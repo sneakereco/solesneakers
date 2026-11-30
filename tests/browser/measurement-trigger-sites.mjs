@@ -179,8 +179,8 @@ const bundle = await build({
       const brandReadsBeforeFocus = successfulBrandRequests;
       window.dispatchEvent(new Event("focus"));
       await new Promise(resolve => setTimeout(resolve, 400));
-      assert.equal(successfulBrandRequests, brandReadsBeforeFocus + 1, "focus refreshes the current catalog result");
-      assert.equal(test.payloads.length, 1, "a background price refresh is not a second shopper search");
+      assert.deepEqual(successfulBrandRequests, brandReadsBeforeFocus + 1, "focus refreshes the current catalog result");
+      assert.deepEqual(test.payloads.length, 1, "a background price refresh is not a second shopper search");
       await search("failed");await search("private@example.com");
       assert.deepEqual(test.payloads,[{event:"catalog_search_results",result_count:1,concept_kind:"brand",concept_id:product.id},{event:"catalog_search_results",result_count:0}],"only current successful safe search evidence");
       test.payloads = [];
