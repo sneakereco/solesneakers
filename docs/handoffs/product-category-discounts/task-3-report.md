@@ -110,13 +110,13 @@ The v2 expiry scenario marks and finishes expiry through the existing RPCs and i
 
 Fix commit `a22fcc508b9f4d6346c4c7d313541312b80bc5a3`, `fix: guard effective catalog pricing changes`. The six invocations below each exited 0 with zero failures or skips and printed `Verified owned checkout project cleanup`. All six replayed 142 migrations at schema hash `9fdda364b1eecebd92643545022e8ad9835036b960be8208b4117b82dce85e76`.
 
-| Command | TAP output |
-| --- | --- |
-| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs` | `# tests 19`, `# pass 19`, `# fail 0`, `# skipped 0` |
-| `node scripts/test-checkout-hardening-db.mjs --mode populated --test src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs` | `# tests 19`, `# pass 19`, `# fail 0`, `# skipped 0` |
-| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs` | `# tests 14`, `# pass 14`, `# fail 0`, `# skipped 0` |
-| `node scripts/test-checkout-hardening-db.mjs --mode populated --test src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs` | `# tests 14`, `# pass 14`, `# fail 0`, `# skipped 0` |
-| `$env:CHECKOUT_LEDGER_MODE='fresh'; node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Checkout/Tests/Features/Recovery/expiry-races.postgres.test.mjs` | `# tests 12`, `# pass 12`, `# fail 0`, `# skipped 0` |
+| Command                                                                                                                                                                                  | TAP output                                           |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs`                               | `# tests 19`, `# pass 19`, `# fail 0`, `# skipped 0` |
+| `node scripts/test-checkout-hardening-db.mjs --mode populated --test src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs`                           | `# tests 19`, `# pass 19`, `# fail 0`, `# skipped 0` |
+| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs`                                              | `# tests 14`, `# pass 14`, `# fail 0`, `# skipped 0` |
+| `node scripts/test-checkout-hardening-db.mjs --mode populated --test src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs`                                          | `# tests 14`, `# pass 14`, `# fail 0`, `# skipped 0` |
+| `$env:CHECKOUT_LEDGER_MODE='fresh'; node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Checkout/Tests/Features/Recovery/expiry-races.postgres.test.mjs`         | `# tests 12`, `# pass 12`, `# fail 0`, `# skipped 0` |
 | `$env:CHECKOUT_LEDGER_MODE='populated'; node scripts/test-checkout-hardening-db.mjs --mode populated --test src/Modules/Checkout/Tests/Features/Recovery/expiry-races.postgres.test.mjs` | `# tests 12`, `# pass 12`, `# fail 0`, `# skipped 0` |
 
 `node node_modules/eslint/bin/eslint.js --max-warnings 0 src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs` exited 0. `node node_modules/prettier/bin/prettier.cjs --check src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs` printed `All matched files use Prettier code style!`. `git diff --cached --check` and `git show --format=oneline --check --no-renames HEAD` exited 0. `git status --short --branch` reported `## HEAD (no branch)`.

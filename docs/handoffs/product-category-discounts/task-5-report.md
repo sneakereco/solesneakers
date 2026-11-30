@@ -17,12 +17,12 @@ The public repository passes its existing `buildSearchTerms` values to SQL so th
 
 ## Failing regressions before implementation
 
-| Invocation | Observed failure |
-| --- | --- |
-| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs` | Fresh base fixture, 142 migrations. PostgreSQL 42883, function public.list_effectively_priced_products(unknown) does not exist. |
-| `node node_modules/jest/bin/jest.js --runInBand --runTestsByPath src/Modules/Pricing/Tests/Features/ResolvePrices/price-display.test.tsx` | ProductCard rendered the raw $30–$250 range instead of struck-through $250 paired with the qualifying $150. |
-| `node --test src/Modules/Pricing/Tests/Features/ResolvePrices/price-freshness.browser.test.mjs` | Warm production product page metadata stayed at $10 after the sale started, expected $6. |
-| Expanded DB case in the first invocation and focused storefront pagination/taxonomy Jest suites | The expanded SQL brand query returned 0 of 521 expected and two service assertions still saw a pre-page bounded candidate lookup. The corrected ordinary query performs matching inside SQL. |
+| Invocation                                                                                                                                          | Observed failure                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node scripts/test-checkout-hardening-db.mjs --mode fresh --test src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs` | Fresh base fixture, 142 migrations. PostgreSQL 42883, function public.list_effectively_priced_products(unknown) does not exist.                                                              |
+| `node node_modules/jest/bin/jest.js --runInBand --runTestsByPath src/Modules/Pricing/Tests/Features/ResolvePrices/price-display.test.tsx`           | ProductCard rendered the raw $30–$250 range instead of struck-through $250 paired with the qualifying $150.                                                                                  |
+| `node --test src/Modules/Pricing/Tests/Features/ResolvePrices/price-freshness.browser.test.mjs`                                                     | Warm production product page metadata stayed at $10 after the sale started, expected $6.                                                                                                     |
+| Expanded DB case in the first invocation and focused storefront pagination/taxonomy Jest suites                                                     | The expanded SQL brand query returned 0 of 521 expected and two service assertions still saw a pre-page bounded candidate lookup. The corrected ordinary query performs matching inside SQL. |
 
 ## PostgreSQL and query plans
 
@@ -32,10 +32,10 @@ The two-page fixture selects $250→$150 ahead of $180, and only the $150 item m
 
 The test analyzes products/variants and explains the installed catalog function's nested statement using an equivalent temporary wrapper with the original PL/pgSQL bindings. It uses `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` on real local PostgreSQL. Seq Scan, Hash Join, Nested Loop, Function Scan, WindowAgg, Incremental Sort, Limit and Aggregate were present. Times below are the root node's actual total time and represent this synthetic fixture only.
 
-| Mode | Normal ms / shared hits | Search ms / hits | Range ms / hits | Price descending ms / hits |
-| --- | --- | --- | --- | --- |
-| Fresh | 17.755 / 1685 | 23.741 / 1658 | 16.381 / 1668 | 19.773 / 1668 |
-| Populated | 19.865 / 1687 | 31.455 / 1657 | 18.220 / 1670 | 16.088 / 1670 |
+| Mode      | Normal ms / shared hits | Search ms / hits | Range ms / hits | Price descending ms / hits |
+| --------- | ----------------------- | ---------------- | --------------- | -------------------------- |
+| Fresh     | 17.755 / 1685           | 23.741 / 1658    | 16.381 / 1668   | 19.773 / 1668              |
+| Populated | 19.865 / 1687           | 31.455 / 1657    | 18.220 / 1670   | 16.088 / 1670              |
 
 ## Production cache and browser evidence
 
@@ -47,25 +47,24 @@ The fixture supplies a minimal layout, local font path and ready cart provider. 
 
 ## Other verification and prior browser failures
 
-
-| Command | Result |
-| --- | --- |
-| `node node_modules/jest/bin/jest.js --config jest.config.ts --runInBand --silent` | 250/250 suites, 1,945/1,945 tests, 85.328 s. |
-| `node node_modules/jest/bin/jest.js --config jest.integration.config.ts --runInBand --silent` | 5/5 suites, 42/42 tests. |
-| Focused Jest runs for price display, page-read deadline, pagination and taxonomy | 4 suites, 29/29 tests. The old deadline fixture's raw-price expectation was updated for description-only caching. |
+| Command                                                                                                                                                             | Result                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `node node_modules/jest/bin/jest.js --config jest.config.ts --runInBand --silent`                                                                                   | 250/250 suites, 1,945/1,945 tests, 85.328 s.                                                                                     |
+| `node node_modules/jest/bin/jest.js --config jest.integration.config.ts --runInBand --silent`                                                                       | 5/5 suites, 42/42 tests.                                                                                                         |
+| Focused Jest runs for price display, page-read deadline, pagination and taxonomy                                                                                    | 4 suites, 29/29 tests. The old deadline fixture's raw-price expectation was updated for description-only caching.                |
 | `node --test tests/operations/checkout-browser-runner.test.mjs tests/operations/checkout-database-runner.test.mjs tests/operations/ci-parallel-validation.test.mjs` | 73/73. DB modes and browser shard registration verified. CI prepares the pinned PostgREST fixture image before the browser test. |
-| `node tests/browser/home-featured-items.mjs`, `node tests/browser/home-clothing.mjs`, `node tests/browser/measurement-trigger-sites.mjs` | Passed using the browser fixture and API doubles. |
-| `node --test --test-name-pattern 'recovers .*saved basket on a deliberate add' src/Modules/Cart/Tests/Features/ManageBasket/basket-state.browser.mjs` | 8 selected account/guest recovery cases passed. |
-| `node node_modules/typescript/bin/tsc --noEmit --incremental false`, scoped ESLint, scoped Prettier, `git diff --check`, `git diff --cached --check` | Passed. |
-| Pinned Supabase CLI 2.117 `gen types typescript --db-url <owned-loopback-db> --schema public` | Regenerated the public schema type against the migrated fixture. Four new lines describe the catalog RPC. |
+| `node tests/browser/home-featured-items.mjs`, `node tests/browser/home-clothing.mjs`, `node tests/browser/measurement-trigger-sites.mjs`                            | Passed using the browser fixture and API doubles.                                                                                |
+| `node --test --test-name-pattern 'recovers .*saved basket on a deliberate add' src/Modules/Cart/Tests/Features/ManageBasket/basket-state.browser.mjs`               | 8 selected account/guest recovery cases passed.                                                                                  |
+| `node node_modules/typescript/bin/tsc --noEmit --incremental false`, scoped ESLint, scoped Prettier, `git diff --check`, `git diff --cached --check`                | Passed.                                                                                                                          |
+| Pinned Supabase CLI 2.117 `gen types typescript --db-url <owned-loopback-db> --schema public`                                                                       | Regenerated the public schema type against the migrated fixture. Four new lines describe the catalog RPC.                        |
 
 The older broad `node tests/browser/ux-storefront.mjs` harness was compared against an archive of exact base `849e69c8dac92172672703a9b82e930b76e8291f`. To reproduce, archive `src tests/browser package.json tsconfig.json tailwind.config.ts postcss.config.js` with `git archive` at that exact base. The baseline run expanded those paths into an owned temporary directory under `.superpowers/verification/task5-ux-base-*`, linked the original dependency installation there, and ran the same browser command from the archive. The archive was removed afterwards. The baseline had 16 failing scenario/viewport combinations.
 
-| Baseline viewport | Failing scenarios |
-| --- | --- |
-| 320 | canceled native checkout navigation, hard checkout navigation feedback, product can retry unavailable cart after storage, product can retry unavailable cart after session, cart retains last confirmed basket during owner lookup, drawer retains last confirmed basket during owner lookup |
-| 320, 768, 1440 each | cart waits for hydration before showing empty, same-turn add is acknowledged once |
-| 1440 | session follows soft navigation after password, session follows soft navigation after otp, session follows soft navigation after challenge, session follows soft navigation after setup |
+| Baseline viewport   | Failing scenarios                                                                                                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 320                 | canceled native checkout navigation, hard checkout navigation feedback, product can retry unavailable cart after storage, product can retry unavailable cart after session, cart retains last confirmed basket during owner lookup, drawer retains last confirmed basket during owner lookup |
+| 320, 768, 1440 each | cart waits for hydration before showing empty, same-turn add is acknowledged once                                                                                                                                                                                                            |
+| 1440                | session follows soft navigation after password, session follows soft navigation after otp, session follows soft navigation after challenge, session follows soft navigation after setup                                                                                                      |
 
 The last broad current-tree run still had seven failures, all present at base. They were product recovery after storage, both owner-lookup views and all four auth-handoff cases listed above. The recovery case timed out waiting for an enabled Add control. The owner cases expected the previous owner's basket heading during identity resolution, and the auth cases timed out waiting for their destination headings, including Set up 2FA. The test harness now uses valid ordinary fixture IDs, current-price fixtures, cart-read ownership IDs, validate responses and a guest default session fixture. Owner masking, auth-handoff rules and their production implementations were outside this change. The last default-session fixture adjustment did not receive another broad sweep. Task 8 retains the whole-browser gate triage.
 
@@ -112,7 +111,6 @@ The last broad current-tree run still had seven failures, all present at base. T
 - `src/Modules/Pricing/Tests/Features/ResolvePrices/price-freshness.browser.test.mjs`
 - `src/app/api/store/prices/route.ts`
 - `supabase/migrations/20261129195657_effective_storefront_prices.sql`
-
 
 ## Paused at user request – Task 5 fix round 1
 

@@ -194,15 +194,13 @@ test("account history releases savings only after owner-bound payment evidence c
     attemptCount: [{ count: 0 }],
     refundCount: [{ count: 0 }],
   };
-  const query = jest
-    .fn()
-    .mockResolvedValue({
-      data: [
-        settled,
-        { ...settled, id: review, checkout_financial_review: "needs review" },
-      ],
-      error: null,
-    });
+  const query = jest.fn().mockResolvedValue({
+    data: [
+      settled,
+      { ...settled, id: review, checkout_financial_review: "needs review" },
+    ],
+    error: null,
+  });
   const eq = jest.fn().mockReturnValue({ in: query });
   const admin = { from: () => ({ select: () => ({ eq }) }) };
   try {

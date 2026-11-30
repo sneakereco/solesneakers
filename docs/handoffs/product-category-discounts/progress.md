@@ -11,53 +11,56 @@ Ruling: managed worktree creation is authorized by the approved execution setup 
 Ruling: worktree shell and Docker calls use required escalation — the normal sandbox cannot access this managed checkout or Docker pipe — auto-review remains in force.
 
 ## Preflight: task self-consistency
-| Task | Findings |
-| --- | --- |
-| 1 | Canonical SQL amounts and typed projection align; private state initially disabled. |
-| 2 | Commands extend task-1 tables; future preview is staff-only. |
-| 3 | v3 snapshot validation aligns with spec; old v2 recovery preserved and new v2 blocked only when sales enabled. |
-| 4 | Live cart vs authorized accepted-order facts are separate; previousPriceCents is never regular price. |
-| 5 | Effective filtering/sorting occurs before pagination; cached product descriptions do not authorize prices. |
-| 6 | Scope explicitly category-wide; editor uses task-2 preview and mutation recovery. |
-| 7 | Historical snapshot-only savings align with net accounting and no false legacy discounts. |
-| 8 | Gate registration and disabled-by-default activation align; hosted evidence remains separately authorized. |
+
+| Task | Findings                                                                                                       |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| 1    | Canonical SQL amounts and typed projection align; private state initially disabled.                            |
+| 2    | Commands extend task-1 tables; future preview is staff-only.                                                   |
+| 3    | v3 snapshot validation aligns with spec; old v2 recovery preserved and new v2 blocked only when sales enabled. |
+| 4    | Live cart vs authorized accepted-order facts are separate; previousPriceCents is never regular price.          |
+| 5    | Effective filtering/sorting occurs before pagination; cached product descriptions do not authorize prices.     |
+| 6    | Scope explicitly category-wide; editor uses task-2 preview and mutation recovery.                              |
+| 7    | Historical snapshot-only savings align with net accounting and no false legacy discounts.                      |
+| 8    | Gate registration and disabled-by-default activation align; hosted evidence remains separately authorized.     |
 
 ## Preflight: shared files and interfaces
-| Tasks | Shared production/consumption and finding |
-| --- | --- |
-| 1-2 | sale contracts/tables -> commands; aligned additive command migration. |
-| 1-3 | price contracts/evaluator/types/DB runner -> reservation snapshots; aligned. |
-| 1-4 | VariantPrice -> cart facts and summary; net remains priceCents. |
-| 1-5 | current projection -> catalog/Price component; no duplicated math. |
-| 1-6 | SaleRecord and prices -> admin; aligned. |
-| 1-7 | VariantPrice -> immutable order projection; no live history calculation. |
-| 1-8 | state/evaluator/runner -> activation and full qualification; aligned. |
-| 2-3 | rule mutation serialization -> pricing guard; task 3 adds guard to existing writes. |
-| 2-4 | sale changes -> cart validation; require review and preserve accepted order. |
-| 2-5 | commands -> current price freshness; no stale price cache. |
-| 2-6 | route/preview/mutation contracts -> editor; aligned exact property names. |
-| 2-7 | mutable rule text -> immutable snapshots; copied names escape at rendering. |
-| 2-8 | management/state -> activation; fixtures may enable private state locally before final operator RPC. |
-| 3-4 | quote/line schemas -> UI and own holds; aligned snapshot-null legacy parsing. |
-| 3-5 | product repository/type generation -> discovery pricing; preserve regular column semantics. |
-| 3-6 | price writes -> admin regular-price editor; guard comes before row locks. |
-| 3-7 | order_items snapshot -> authorized receipt/email readers; aligned. |
-| 3-8 | DB runner/races -> final acceptance; no skipped concurrency claim. |
-| 4-5 | add/validation/net display -> live browsing; both use same projection. |
-| 4-6 | editor changes -> basket next validation; no broadcast required. |
-| 4-7 | accepted pricing + totals -> receipt; subtotal stays net. |
-| 4-8 | cart/checkout state -> full browser gate; preserve identity and recovery. |
-| 5-6 | ProductPrice/current projections -> inventory; public vs staff fields remain separate. |
-| 5-7 | price display type -> history renderer; never use live hook on receipts. |
-| 5-8 | cache/runtime fixtures/runner -> full-flow tests; actual Next evidence required. |
-| 6-7 | sale names shown in admin/email -> escaping; no HTML injection. |
-| 6-8 | inventory editor -> owned browser flow; aligned. |
-| 7-8 | historical receipt -> end-to-end recovery; confirmation authority unchanged. |
+
+| Tasks | Shared production/consumption and finding                                                            |
+| ----- | ---------------------------------------------------------------------------------------------------- |
+| 1-2   | sale contracts/tables -> commands; aligned additive command migration.                               |
+| 1-3   | price contracts/evaluator/types/DB runner -> reservation snapshots; aligned.                         |
+| 1-4   | VariantPrice -> cart facts and summary; net remains priceCents.                                      |
+| 1-5   | current projection -> catalog/Price component; no duplicated math.                                   |
+| 1-6   | SaleRecord and prices -> admin; aligned.                                                             |
+| 1-7   | VariantPrice -> immutable order projection; no live history calculation.                             |
+| 1-8   | state/evaluator/runner -> activation and full qualification; aligned.                                |
+| 2-3   | rule mutation serialization -> pricing guard; task 3 adds guard to existing writes.                  |
+| 2-4   | sale changes -> cart validation; require review and preserve accepted order.                         |
+| 2-5   | commands -> current price freshness; no stale price cache.                                           |
+| 2-6   | route/preview/mutation contracts -> editor; aligned exact property names.                            |
+| 2-7   | mutable rule text -> immutable snapshots; copied names escape at rendering.                          |
+| 2-8   | management/state -> activation; fixtures may enable private state locally before final operator RPC. |
+| 3-4   | quote/line schemas -> UI and own holds; aligned snapshot-null legacy parsing.                        |
+| 3-5   | product repository/type generation -> discovery pricing; preserve regular column semantics.          |
+| 3-6   | price writes -> admin regular-price editor; guard comes before row locks.                            |
+| 3-7   | order_items snapshot -> authorized receipt/email readers; aligned.                                   |
+| 3-8   | DB runner/races -> final acceptance; no skipped concurrency claim.                                   |
+| 4-5   | add/validation/net display -> live browsing; both use same projection.                               |
+| 4-6   | editor changes -> basket next validation; no broadcast required.                                     |
+| 4-7   | accepted pricing + totals -> receipt; subtotal stays net.                                            |
+| 4-8   | cart/checkout state -> full browser gate; preserve identity and recovery.                            |
+| 5-6   | ProductPrice/current projections -> inventory; public vs staff fields remain separate.               |
+| 5-7   | price display type -> history renderer; never use live hook on receipts.                             |
+| 5-8   | cache/runtime fixtures/runner -> full-flow tests; actual Next evidence required.                     |
+| 6-7   | sale names shown in admin/email -> escaping; no HTML injection.                                      |
+| 6-8   | inventory editor -> owned browser flow; aligned.                                                     |
+| 7-8   | historical receipt -> end-to-end recovery; confirmation authority unchanged.                         |
 
 Ruling: pricingRevision is an invalidation/preview token, not a whole-cart fingerprint input — unrelated edits must not invalidate exact quotes — per-line accepted snapshots still fingerprint all meaningful pricing terms.
 Ruling: until task 8 exposes activation RPC, fixture admin may enable its private state inside an owned test database — required to test task-local evaluator/commands — never enable hosted sales during implementation.
 
 ## Tasks
+
 - [x] Task 1: canonical storage and price resolution
 - [x] Task 2: commands, preview, recovery, schedules
 - [x] Task 3: atomic reservation snapshots
@@ -68,6 +71,7 @@ Ruling: until task 8 exposes activation RPC, fixture admin may enable its privat
 - [ ] Task 8: complete-flow qualification and activation
 
 ## Active
+
 Setup: baseline Jest unit and integration validation; Task 1 base c2b71606.
 
 Baseline: unit 245 suites / 1874 tests passed; integration 5 suites / 42 tests passed. Existing application console logging is present in baseline output. No new diagnostics attributed to implementation.
@@ -163,6 +167,8 @@ Task5 Ruling: add a focused single-statement public detail pricing/availability 
 Task5 automatic approval review REJECTED creation of public product-offer RPC exposing exact stock counts, directing availability-only alternative (implementer report, exact text requested). Existing variant allowlist includes stock but do not bypass rejection. Continue available-ID/boolean projection, preserve quantity validation via existing cart facts/validation; report any material quantity-control behavior issue. User informed in separate commentary paragraph; repeat disclosure in final. No permission request because safe authorized alternative remains.
 Task5 fixround1 RED: installedRuntime warmstock10!=15, delayedexpiredpayloadAddenabled, searchvisibilitynoRecovery, hiddenproductHTTP200!=503; ownedfreshDB anonreceivesmarkedproductprice. Four original findings reproduced.
 Task5 Ruling: include focused api/cart/validate eligibility guard and direct route regression — tighter public visibility must preserve existing shortage handling and separately verified accepted owned-hold snapshots, not convert normal unavailability to price-service failure — cost if wrong is localized eligibility adaptation/rework. Do not bypass owner/financial verification or change checkout schema.
+
 ## USER PAUSE
+
 User explicitly selected Pause at checkpoint due nearly exhausted Codex usage. Do not dispatch more implementation/reviews/tests. Tasks1–4 complete; Task5 initial implementation33660445 reviewed with4Important findings, fixround1 remains UNFINISHED/unreviewed; Tasks6–8 not started. /root/discount_task5 interrupted, resumed for checkpoint/owned-resource cleanup only. Preserve all dirty fixes and this plan workspace. Resume at Task5 fixround1, read final checkpoint in task-5-report.md first; do not repeat completed tasks or broad baseline UX comparisons. A final whole-branch review has not occurred; no push/merge/deploy/hosted sale activation performed.
 Pause cleanup complete per implementer: HEAD33660445770c4b78e91363e6fb851f47c5af64fb,15unstaged files preserved, no new commit, no owned fixture processes/containers remain. Resume next exact failing case: marked-product cart validation currently503 expected200; guard normal ineligible price lookup while retaining verified order holds. Read task-5-report.md checkpoint before any work. User pause remains in force.

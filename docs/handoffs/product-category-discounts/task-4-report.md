@@ -60,7 +60,6 @@ Base `a22fcc508b9f4d6346c4c7d313541312b80bc5a3`. Implementation commit `cc809e81
 - `tests/unit/checkout-client.test.tsx`
 - `tests/unit/checkout-order-summary.test.tsx`
 
-
 ## Review fixes
 
 Fix base `cc809e81853511931f4e81dd0545ba519d276b57`. Fix commit `9b8bada1c7e684fd09ab4df219d19e8880ead86b`.
@@ -96,7 +95,6 @@ Browser evidence used local Chromium, fixture price HTTP responses, and mocked S
 - `tests/browser/checkout-final-payment.mjs`
 - `src/Modules/Cart/Tests/Features/ValidateBasket/availability.browser.mjs`
 - `tests/unit/cart-checkout.test.tsx`
-
 
 ## Second review fix
 
