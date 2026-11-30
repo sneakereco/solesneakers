@@ -93,6 +93,37 @@ const regularPrice = {
   appliedSale: null,
 };
 const current = { ...row, pricing: regularPrice };
+test("same-net sale terms need review only when a previous snapshot exists", async () => {
+  const sale = {
+    ...regularPrice,
+    regularUnitCents: 2000,
+    savingsUnitCents: 200,
+    appliedSale: {
+      id: "33333333-3333-4333-8333-333333333333",
+      revision: 2,
+      name: "New terms",
+      percentage: 10,
+    },
+  };
+  jest
+    .spyOn(global, "fetch")
+    .mockImplementation(async () =>
+      Response.json({ items: [{ ...row, pricing: sale }], removed: [] }),
+    );
+  const legacy = (await requestValidation([row]))?.[0];
+  expect(legacy?.pricing).toEqual(sale);
+  expect(legacy?.previousPriceCents).toBeUndefined();
+  const changed = (await requestValidation([current]))?.[0];
+  expect(changed).toMatchObject({ pricing: sale, previousPriceCents: row.priceCents });
+  const previousSale = {
+    ...sale,
+    appliedSale: { ...sale.appliedSale, revision: 1, name: "Earlier terms" },
+  };
+  expect(
+    (await requestValidation([{ ...row, pricing: previousSale }]))?.[0]
+      .previousPriceCents,
+  ).toBe(row.priceCents);
+});
 test.each([
   { ...regularPrice, productId: pair.variantId },
   { ...regularPrice, unitPriceCents: row.priceCents - 1 },

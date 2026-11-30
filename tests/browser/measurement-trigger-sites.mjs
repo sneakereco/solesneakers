@@ -149,6 +149,7 @@ const bundle = await build({
       const realFetch = window.fetch;
       let finishStale, finishHeld;
       let heldRequests = 0;
+      let successfulBrandRequests = 0;
       window.fetch=async (url,...args)=>{
         if(typeof url!=="string" || !url.startsWith("/api/store/products"))return realFetch(url,...args);
         if(url.includes("stale"))return new Promise(resolve=>{finishStale=()=>resolve(Response.json({products:[product],total:99}));});
@@ -159,6 +160,7 @@ const bundle = await build({
           });
         }
         if(url.includes("failed"))return new Response(null,{status:503});
+        if (url.includes("Sole")) successfulBrandRequests++;
         return Response.json(url.includes("Sole")?{products:[{...product,brand:{id:product.id,label:"Sole"}}],total:1}:{products:[],total:0});
       };
       const renderSearch = () => render(<SearchOverlay isOpen={true} onClose={() => {}} />);
@@ -174,6 +176,11 @@ const bundle = await build({
         field.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,360));
       };
       await search("stale");await search("Sole");finishStale();await pause();
+      const brandReadsBeforeFocus = successfulBrandRequests;
+      window.dispatchEvent(new Event("focus"));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.equal(successfulBrandRequests, brandReadsBeforeFocus + 1, "focus refreshes the current catalog result");
+      assert.equal(test.payloads.length, 1, "a background price refresh is not a second shopper search");
       await search("failed");await search("private@example.com");
       assert.deepEqual(test.payloads,[{event:"catalog_search_results",result_count:1,concept_kind:"brand",concept_id:product.id},{event:"catalog_search_results",result_count:0}],"only current successful safe search evidence");
       test.payloads = [];

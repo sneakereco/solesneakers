@@ -135,9 +135,9 @@ export function CartProvider({
     [basket, isCurrent, unavailable],
   );
   const addItem = useCallback(
-    async (item: Omit<CartItem, "quantity">) => {
+    async (item: Omit<CartItem, "quantity">, eligible?: () => boolean) => {
       const startedWith = currentGrant.current;
-      const added = await mutate((current) => current.addItem(item));
+      const added = await mutate((current) => current.addItem(item, eligible));
       if (
         added.status === "saved" &&
         isCurrent() &&

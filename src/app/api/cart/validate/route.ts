@@ -62,6 +62,7 @@ async function validate(request: NextRequest, requestId: string) {
         items.flatMap(({ productId, variantId }) => {
           const variant = variantMap.get(variantId);
           return variant?.isActive &&
+            !variant.isOutOfStock &&
             variant.productId === productId &&
             !holds?.get(variantId)?.pricing
             ? [variantId]
@@ -70,11 +71,23 @@ async function validate(request: NextRequest, requestId: string) {
       ),
     ];
     const prices = new Map<string, VariantPrice>();
+    let firstRevision: string | undefined;
+    let earliestBoundary = Infinity;
     // The saved basket supports more rows than an individual price request.
     for (let start = 0; start < priceIds.length; start += 200) {
       const batch = await resolvePrices(supabase, {
         variantIds: priceIds.slice(start, start + 200),
       });
+      // A saved cart may span requests. Never join observations separated by a
+      // rule edit or by an already-observed scheduled pricing boundary.
+      if (
+        (firstRevision !== undefined && batch.pricingRevision !== firstRevision) ||
+        Date.parse(batch.evaluatedAt) >= earliestBoundary
+      )
+        throw new Error("Cart pricing changed during validation");
+      firstRevision = batch.pricingRevision;
+      if (batch.nextChangeAt)
+        earliestBoundary = Math.min(earliestBoundary, Date.parse(batch.nextChangeAt));
       for (const price of batch.prices) {
         if (price.productId !== variantMap.get(price.variantId)?.productId)
           throw new Error("Mismatched current cart pricing");
@@ -89,7 +102,10 @@ async function validate(request: NextRequest, requestId: string) {
       const pricing = match?.isActive
         ? (hold?.pricing ?? prices.get(item.variantId))
         : undefined;
-      if (match?.isActive && (!pricing || pricing.productId !== item.productId))
+      if (
+        (match?.isActive && !match.isOutOfStock && !pricing) ||
+        (pricing && pricing.productId !== item.productId)
+      )
         throw new Error("Missing current cart pricing");
       const facts =
         match && pricing

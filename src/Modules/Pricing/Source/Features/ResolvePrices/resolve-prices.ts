@@ -51,17 +51,24 @@ export type ProductOffer = z.infer<typeof productOfferSchema>;
 
 export function readProductOffer(productId: string, data: unknown): ProductOffer {
   const offer = productOfferSchema.parse(data);
-  const batch = readSelectedPriceBatch({productIds:[productId]},offer.batch);
-  const priced = new Set(batch.prices.map(row => row.variantId));
-  if (new Set(offer.availableVariantIds).size !== offer.availableVariantIds.length ||
-      offer.availableVariantIds.some(id => !priced.has(id))) throw Error("Unexpected product availability");
+  const batch = readSelectedPriceBatch({ productIds: [productId] }, offer.batch);
+  const priced = new Set(batch.prices.map((row) => row.variantId));
+  if (
+    new Set(offer.availableVariantIds).size !== offer.availableVariantIds.length ||
+    offer.availableVariantIds.some((id) => !priced.has(id))
+  )
+    throw Error("Unexpected product availability");
   return offer;
 }
 
 export async function resolveProductOffer(
-  db: Pick<SupabaseClient<Database>,"rpc">, productId: string, signal: AbortSignal,
+  db: Pick<SupabaseClient<Database>, "rpc">,
+  productId: string,
+  signal: AbortSignal,
 ): Promise<ProductOffer> {
-  const { data,error } = await db.rpc("resolve_store_product_offer",{p_product_id:productId}).abortSignal(signal);
-  if (error) throw Error("Current product offer unavailable",{cause:error});
-  return readProductOffer(productId,data);
+  const { data, error } = await db
+    .rpc("resolve_store_product_offer", { p_product_id: productId })
+    .abortSignal(signal);
+  if (error) throw Error("Current product offer unavailable", { cause: error });
+  return readProductOffer(productId, data);
 }

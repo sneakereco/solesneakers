@@ -1,9 +1,11 @@
 "use client";
 
 import { requestValidation } from "@/Modules/Cart/Source/Features/ValidateBasket/request-validation";
+import { samePricing } from "@/Modules/Cart/Source/Features/ValidateBasket/reconcile-validation";
+import { needsBasketReview } from "@/Modules/Cart/Source/Contracts/Basket";
 import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ProductImage } from "./ProductImage";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 import { ChevronDown } from "lucide-react";
@@ -39,7 +41,11 @@ const getConditionLabel = (condition: string) => {
   return condition.charAt(0).toUpperCase() + condition.slice(1);
 };
 
-export function ProductDetail({ product, priceBatch, availableVariantIds }: ProductDetailProps) {
+export function ProductDetail({
+  product,
+  priceBatch,
+  availableVariantIds,
+}: ProductDetailProps) {
   if (product.category === "specialty")
     return (
       <SpecialtyProductCard
@@ -55,20 +61,34 @@ export function ProductDetail({ product, priceBatch, availableVariantIds }: Prod
       />
     );
   return (
-    <OrdinaryProductDetail key={product.id} product={product} priceBatch={priceBatch} availableVariantIds={availableVariantIds} />
+    <OrdinaryProductDetail
+      key={product.id}
+      product={product}
+      priceBatch={priceBatch}
+      availableVariantIds={availableVariantIds}
+    />
   );
 }
 
-function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: ProductDetailProps) {
+function OrdinaryProductDetail({
+  product,
+  priceBatch,
+  availableVariantIds,
+}: ProductDetailProps) {
   const { addItem, items, isReady, validationStatus, retryValidation } = useCart();
-  const live = useLivePrices({ productIds: [product.id] }, priceBatch ?? null, product.id);
+  const live = useLivePrices(
+    { productIds: [product.id] },
+    priceBatch ?? null,
+    product.id,
+  );
   const cartUnavailable = !isReady && validationStatus === "error";
-  const addInFlight = useRef(false);
   const [addFeedback, setAddFeedback] = useState<AddFeedback | null>(null);
   const grant = useViewGrant();
   const viewedProductId = useRef<string | null>(null);
   const availableIds = new Set(
-    live.availableVariantIds ?? availableVariantIds ?? product.variants.filter((v) => (v.stock ?? 0) > 0).map((v) => v.id),
+    live.availableVariantIds ??
+      availableVariantIds ??
+      product.variants.filter((v) => (v.stock ?? 0) > 0).map((v) => v.id),
   );
   const { pricing: minimum } = minimumProductPrice(
     live.batch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
@@ -88,8 +108,9 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
   const [showShipping, setShowShipping] = useState(false);
 
   const selectedVariant =
-    product.variants.find((variant) => variant.id === selectedVariantId && availableIds.has(variant.id)) ??
-    initialVariant;
+    product.variants.find(
+      (variant) => variant.id === selectedVariantId && availableIds.has(variant.id),
+    ) ?? initialVariant;
   const price =
     live.state === "ready"
       ? live.batch?.prices.find(
@@ -105,10 +126,29 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
       )
     : undefined;
   const inCartQuantity = inCartItem?.quantity ?? 0;
+  const reviewRequired = Boolean(inCartItem && needsBasketReview(inCartItem));
   const knownMax = selectedVariant?.stock ?? inCartItem?.maxStock;
-  const canAddMore = Boolean(selectedVariant && availableIds.has(selectedVariant.id) && (knownMax === undefined || knownMax > inCartQuantity));
-  const addOwner = useRef<AbortController|null>(null);
-  useEffect(() => () => {addOwner.current?.abort();}, [selectedVariant?.id, live.batch]);
+  const canAddMore = Boolean(
+    selectedVariant &&
+      availableIds.has(selectedVariant.id) &&
+      !reviewRequired &&
+      (knownMax === undefined || knownMax > inCartQuantity),
+  );
+  const addOwner = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setAddFeedback(null);
+    return () => {
+      addOwner.current?.abort();
+      addOwner.current = null;
+    };
+  }, [selectedVariant?.id, addItem]);
+  useLayoutEffect(() => {
+    setAddFeedback((previous) => (previous?.status === "checking" ? null : previous));
+    return () => {
+      addOwner.current?.abort();
+      addOwner.current = null;
+    };
+  }, [live.batch, live.state]);
   const conditionLabel = getConditionLabel(product.condition);
 
   useEffect(() => {
@@ -117,7 +157,12 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
     }
     viewedProductId.current = grant + product.id;
     captureProductViewed(product.id);
-    if (product.variants.length && (availableVariantIds ? !availableVariantIds.length : product.variants.every((v) => v.stock === 0)))
+    if (
+      product.variants.length &&
+      (availableVariantIds
+        ? !availableVariantIds.length
+        : product.variants.every((v) => v.stock === 0))
+    )
       captureStockoutView(product.id);
   }, [grant, product.id, product.variants, availableVariantIds]);
 
@@ -133,10 +178,7 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
     const variantWithSameSize = fallbackSizeId
       ? product.variants.find((variant) => variant.size.id === fallbackSizeId)
       : undefined;
-    const nextVariant =
-      variantWithSameSize ??
-      initialVariant ??
-      product.variants[0];
+    const nextVariant = variantWithSameSize ?? initialVariant ?? product.variants[0];
 
     if (nextVariant && nextVariant.id !== selectedVariantId) {
       selectedSizeIdRef.current = nextVariant.size.id;
@@ -145,13 +187,14 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
   }, [product.variants, selectedVariantId, initialVariant]);
 
   const handleAddToCart = async () => {
-    if (addInFlight.current || !isReady || !selectedVariant || !price || !canAddMore)
-      return;
+    if (addOwner.current || !isReady || !selectedVariant || !price || !canAddMore) return;
 
-    if (!live.isFresh()) {live.retry();return;}
+    if (!live.isFresh()) {
+      live.retry();
+      return;
+    }
     const owner = new AbortController();
     addOwner.current = owner;
-    addInFlight.current = true;
     setAddFeedback({ status: "checking" });
     try {
       const item = {
@@ -169,22 +212,36 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
       // carries only availability, so validate the shopper's intended count.
       let maxStock = selectedVariant.stock;
       if (maxStock === undefined) {
-        const checked = await requestValidation([{...item,quantity:inCartQuantity+1}]);
+        const checked = await requestValidation(
+          [{ ...item, quantity: inCartQuantity + 1 }],
+          undefined,
+          owner.signal,
+        );
         const line = checked?.[0];
         if (owner.signal.aborted) return;
-        if (!line || line.availability || !line.pricing || line.priceCents !== price.unitPriceCents || !line.maxStock || !live.isFresh()) {
-          setAddFeedback({status:"error"});
+        if (
+          !line ||
+          line.availability ||
+          !samePricing(line.pricing, price) ||
+          !line.maxStock ||
+          !live.isFresh()
+        ) {
+          setAddFeedback({ status: "error" });
           live.retry();
           return;
         }
-        maxStock=line.maxStock;
+        maxStock = line.maxStock;
       }
-      const saved = await addItem({...item,maxStock});
-      setAddFeedback({ status: saved.status === "saved" ? "success" : "error" });
+      const saved = await addItem(
+        { ...item, maxStock },
+        () => !owner.signal.aborted && live.isFresh(),
+      );
+      if (!owner.signal.aborted)
+        setAddFeedback({ status: saved.status === "saved" ? "success" : "error" });
     } catch {
-      setAddFeedback({ status: "error" });
+      if (!owner.signal.aborted) setAddFeedback({ status: "error" });
     } finally {
-      addInFlight.current = false;
+      if (addOwner.current === owner) addOwner.current = null;
     }
   };
 
@@ -323,13 +380,20 @@ function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: Pro
                 : "Loading cart…"
               : !selectedVariant || !availableIds.has(selectedVariant.id)
                 ? "Out of Stock"
-                : inCartQuantity > 0
-                  ? canAddMore
-                    ? `Add Another (${inCartQuantity} in cart)`
-                    : "In Cart (Max)"
-                  : "Add to Cart"}
+                : reviewRequired
+                  ? "Review cart"
+                  : inCartQuantity > 0
+                    ? canAddMore
+                      ? `Add Another (${inCartQuantity} in cart)`
+                      : "In Cart (Max)"
+                    : "Add to Cart"}
           </ActionButton>
 
+          {reviewRequired && (
+            <FeedbackLink href="/cart" className="mt-3 inline-block underline">
+              Review this item in your cart
+            </FeedbackLink>
+          )}
           {cartUnavailable && (
             <div className="mt-3 text-sm">
               <p role="alert">We could not load your cart.</p>

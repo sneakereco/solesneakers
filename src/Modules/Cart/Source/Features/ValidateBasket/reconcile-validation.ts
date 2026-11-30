@@ -79,7 +79,7 @@ export function reconcileValidation(
     if (state?.orderScoped || old.orderScoped) item.orderScoped = true;
     if (status !== "available") item.availability = status;
     const previous = old.previousPriceCents ?? old.priceCents;
-    if (old.previousPriceCents !== undefined || previous !== item.priceCents)
+    if (old.previousPriceCents !== undefined || priceTermsChanged(old, item))
       item.previousPriceCents = previous;
     // Retain an unchanged observed row so a focus check does not advance its revision.
     const fields = Object.keys({ ...old, ...item }) as (keyof BasketLine)[];
@@ -106,6 +106,18 @@ function sameFacts(a: z.infer<typeof catalogFacts>, b: z.infer<typeof catalogFac
     basketImage(a.imageUrl) === basketImage(b.imageUrl)
   );
 }
+type OfferedPrice = Pick<BasketLine, "priceCents" | "pricing">;
+export function priceTermsChanged(previous: OfferedPrice, current: OfferedPrice) {
+  return (
+    previous.priceCents !== current.priceCents ||
+    Boolean(
+      previous.pricing &&
+        current.pricing &&
+        !samePricing(previous.pricing, current.pricing),
+    )
+  );
+}
+
 export function samePricing(a: VariantPrice | undefined, b: VariantPrice | undefined) {
   if (a === b) return true;
   if (!a || !b) return false;

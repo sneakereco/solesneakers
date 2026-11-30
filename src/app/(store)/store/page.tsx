@@ -314,6 +314,7 @@ export default async function StorePage({
           }
         >
           <ProductGrid
+            key={storeHref}
             allowSpecialty={isSpecialtyDiscoveryAllowed({
               ...rawFilters,
               sort: undefined,

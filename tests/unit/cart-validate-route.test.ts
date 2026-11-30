@@ -110,13 +110,51 @@ describe("POST /api/cart/validate", () => {
     });
   });
   it("returns a shortage without requesting public prices for a marked product", async () => {
-    getVariantsForCart.mockResolvedValue([{...liveVariant,isOutOfStock:true}]);
-    currentPrices.mockResolvedValue({data:priceBatch([]),error:null});
-    const response=await validate();
+    getVariantsForCart.mockResolvedValue([{ ...liveVariant, isOutOfStock: true }]);
+    currentPrices.mockResolvedValue({ data: priceBatch([]), error: null });
+    const response = await validate();
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({removed:[{reason:"out_of_stock"}],lineState:[{availableQuantity:0,availability:"unavailable"}]});
+    expect(await response.json()).toMatchObject({
+      removed: [{ reason: "out_of_stock" }],
+      lineState: [{ availableQuantity: 0, availability: "unavailable" }],
+    });
     expect(currentPrices).not.toHaveBeenCalled();
   });
+  it.each([
+    ["same observation", "12", "2026-11-28T22:00:01Z", 200],
+    ["rule changed", "13", "2026-11-28T22:00:01Z", 503],
+    ["scheduled boundary passed", "12", "2026-11-28T22:00:02Z", 503],
+  ] as const)(
+    "validates multi-batch carts atomically: %s",
+    async (_case, revision, evaluatedAt, status) => {
+      const items = Array.from({ length: 201 }, (_, index) => ({
+        ...selectedLine,
+        variantId: "22222222-2222-4222-8222-" + index.toString(16).padStart(12, "0"),
+      }));
+      getVariantsForCart.mockResolvedValue(
+        items.map(({ variantId }) => ({ ...liveVariant, variantId })),
+      );
+      let batchNumber = 0;
+      currentPrices.mockImplementation((_name, { p_selection }) => {
+        const batch = priceBatch(
+          p_selection.variantIds.map((id: string) => undiscounted(id, 1200)),
+        );
+        return {
+          data:
+            ++batchNumber === 1
+              ? { ...batch, nextChangeAt: "2026-11-28T22:00:02Z" }
+              : { ...batch, pricingRevision: revision, evaluatedAt },
+          error: null,
+        };
+      });
+      const response = await validate(items);
+      expect(response.status).toBe(status);
+      expect(currentPrices).toHaveBeenCalledTimes(2);
+      const body = await response.json();
+      if (status === 200) expect(body.items).toHaveLength(items.length);
+      else expect(body).not.toHaveProperty("items");
+    },
+  );
   it.each([
     ["verified account", "u", "u", false, false, false, 1],
     ["verified guest", null, null, true, false, false, 1],
@@ -186,7 +224,7 @@ describe("POST /api/cart/validate", () => {
         requestedQuantity: 1,
         availableQuantity: expected,
         availability: expected ? "available" : "unavailable",
-        ...(expected ? {facts: { imageUrl: "/images/logo.png" }} : {}),
+        ...(expected ? { facts: { imageUrl: "/images/logo.png" } } : {}),
       });
       if (!expected) expect(body.lineState[0].facts).toBeUndefined();
       expect(currentPrices).not.toHaveBeenCalled();

@@ -121,6 +121,7 @@ export function SearchOverlay({
     currentGrant.current = grant;
   }, [grant]);
   const requestGeneration = useRef(0);
+  const searchResultReported = useRef(false);
   const requestedAt = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -148,8 +149,11 @@ export function SearchOverlay({
     setAttempt((v) => v + 1);
   }, []);
   usePriceRefresh(
-    response?.priceBatch, refreshPrices, isOpen && !isClosing && Boolean(normalizedQuery) && !isLoading,
-    !searchError, requestedAt.current,
+    response?.priceBatch,
+    refreshPrices,
+    isOpen && !isClosing && Boolean(normalizedQuery) && !isLoading,
+    !searchError,
+    requestedAt.current,
   );
   const previous = response !== null && response.query !== normalizedQuery;
   const suggestions = useMemo(
@@ -190,6 +194,10 @@ export function SearchOverlay({
   }, []);
 
   useEffect(() => {
+    searchResultReported.current = false;
+  }, [normalizedQuery, isOpen]);
+
+  useEffect(() => {
     if (!isOpen || isClosing || !normalizedQuery) return;
 
     const originalGrant = currentGrant.current;
@@ -218,6 +226,7 @@ export function SearchOverlay({
         )
           throw new Error("Invalid search results");
         if (
+          !searchResultReported.current &&
           originalGrant &&
           currentGrant.current === originalGrant &&
           originalEpoch !== null &&
@@ -226,6 +235,7 @@ export function SearchOverlay({
         ) {
           captureCatalogSearchResults(data.total, normalizedQuery, data.products);
         }
+        searchResultReported.current = true;
         setResponse({
           query: normalizedQuery,
           products: data.products,

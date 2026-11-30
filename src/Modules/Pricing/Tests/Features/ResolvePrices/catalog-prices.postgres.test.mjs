@@ -103,17 +103,30 @@ test("catalog prices qualify the same variant before sorting, counting and pagin
         await admin.query("set role " + role);
         try {
           for (const key of ["productIds", "variantIds"]) {
-            const id = key === "productIds" ? unavailable.productId : unavailable.variantId;
-            const forbidden = await admin.query("select public.resolve_current_prices($1) result", [{[key]: [id]}]);
-            assert.deepEqual(forbidden.rows[0].result.prices, [], role + " " + key + " must omit a marked product");
+            const id =
+              key === "productIds" ? unavailable.productId : unavailable.variantId;
+            const forbidden = await admin.query(
+              "select public.resolve_current_prices($1) result",
+              [{ [key]: [id] }],
+            );
+            assert.deepEqual(
+              forbidden.rows[0].result.prices,
+              [],
+              role + " " + key + " must omit a marked product",
+            );
           }
-          const offer = async id => (await admin.query("select public.resolve_store_product_offer($1) offer", [id])).rows[0].offer;
+          const offer = async (id) =>
+            (
+              await admin.query("select public.resolve_store_product_offer($1) offer", [
+                id,
+              ])
+            ).rows[0].offer;
           assert.deepEqual((await offer(unavailable.productId)).availableVariantIds, []);
           const visible = await offer(sale.productId);
-          assert.deepEqual(Object.keys(visible).sort(), ['availableVariantIds', 'batch']);
+          assert.deepEqual(Object.keys(visible).sort(), ["availableVariantIds", "batch"]);
           assert.ok(!visible.availableVariantIds.includes(sold.variant));
           assert.ok(visible.availableVariantIds.includes(sale.variantId));
-          assert.ok(visible.batch.prices.some(p => p.variantId === sold.variant));
+          assert.ok(visible.batch.prices.some((p) => p.variantId === sold.variant));
           const publicRows = await read({
             matchingProductIds: [
               ...productIds,

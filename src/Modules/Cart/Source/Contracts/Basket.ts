@@ -107,7 +107,10 @@ export interface BasketReviewActions {
 }
 export interface CartContextType extends CartPurchaseActions, BasketReviewActions {
   items: CartItem[];
-  addItem: (item: Omit<CartItem, "quantity">) => Promise<BasketMutationResult>;
+  addItem: (
+    item: Omit<CartItem, "quantity">,
+    eligible?: () => boolean,
+  ) => Promise<BasketMutationResult>;
   removeItem: (productId: string, variantId: string) => Promise<BasketMutationResult>;
   updateQuantity: (
     productId: string,

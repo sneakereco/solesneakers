@@ -63,7 +63,10 @@ test(
             assert.ok(url.pathname.startsWith("/rest/v1/"));
             const route = url.pathname.slice("/rest/v1/".length);
             if (route === "products") reads++;
-            if (route === "rpc/resolve_current_prices" || route === "rpc/resolve_store_product_offer") {
+            if (
+              route === "rpc/resolve_current_prices" ||
+              route === "rpc/resolve_store_product_offer"
+            ) {
               priceReads++;
               if (denyPrices) {
                 res.writeHead(503).end();
@@ -119,7 +122,12 @@ test(
               "./catalog.ttf",
             ),
           );
-          for (const apiPath of ["store/prices", "store/products", "featured-items"]) {
+          for (const apiPath of [
+            "store/prices",
+            "store/products",
+            "featured-items",
+            "cart/validate",
+          ]) {
             const dir = path.join(fixture, "app/api", apiPath);
             await mkdir(dir, { recursive: true });
             await cp(
@@ -133,16 +141,32 @@ test(
             "junction",
           );
           await writeFile(path.join(fixture, "package.json"), '{"private":true}');
-          await mkdir(path.join(fixture,"app/recovery"));
-          await writeFile(path.join(fixture,"app/recovery/page.jsx"),
-            '"use client"; import {FeaturedItems} from "@/components/home/FeaturedItems"; import {SearchOverlay} from "@/components/search/SearchOverlay"; export default function Page(){return <><FeaturedItems/><SearchOverlay isOpen={true} onClose={()=>{}}/></>}');
+          await mkdir(path.join(fixture, "app/recovery"));
+          await writeFile(
+            path.join(fixture, "app/recovery/page.jsx"),
+            '"use client"; import {FeaturedItems} from "@/components/home/FeaturedItems"; import {SearchOverlay} from "@/components/search/SearchOverlay"; export default function Page(){return <><FeaturedItems/><SearchOverlay isOpen={true} onClose={()=>{}}/></>}',
+          );
           await writeFile(
             path.join(fixture, "app/layout.jsx"),
             "export default function Root({children}) {return <html><body>{children}</body></html>}",
           );
           await writeFile(
             path.join(fixture, "fixture-cart.js"),
-            '"use client"; export function useCart(){return {isReady:true,items:[],addItem:async()=>true}}',
+            `"use client";
+            import { useCallback, useState } from "react";
+            export function useCart() {
+              const [items, setItems] = useState([]);
+              const addItem = useCallback(async item => {
+                setItems(current => {
+                  const existing = current.find(row => row.variantId === item.variantId);
+                  return existing
+                    ? current.map(row => row === existing ? { ...item, quantity: row.quantity + 1 } : row)
+                    : [...current, { ...item, quantity: 1 }];
+                });
+                return { status: "saved" };
+              }, []);
+              return { isReady: true, items, addItem };
+            }`,
           );
           await writeFile(
             path.join(fixture, "next.config.js"),
@@ -223,17 +247,132 @@ test(
             1,
             "page and metadata share one request-local price result",
           );
-          await t.test("new requests observe a size sellout and restock on a warm description", async () => {
+          await t.test(
+            "new requests observe a size sellout and restock on a warm description",
+            async () => {
+              try {
+                await admin.query("update product_variants set stock=0 where id=$1", [
+                  item.variantId,
+                ]);
+                await requestPrice(15);
+                assert.equal(
+                  await page
+                    .getByRole("button", { name: /Checkout fixture size/ })
+                    .getAttribute("aria-disabled"),
+                  "true",
+                );
+              } finally {
+                await admin.query("update product_variants set stock=2 where id=$1", [
+                  item.variantId,
+                ]);
+              }
+              await requestPrice(10);
+              assert.equal(reads, 1);
+            },
+          );
+          await t.test("switching sizes cancels an outstanding add", async () => {
+            const validation = "**/api/cart/validate";
+            const intercepted = Promise.withResolvers();
+            const release = Promise.withResolvers();
+            const interceptedResponseSent = Promise.withResolvers();
+            await page.route(validation, async (route) => {
+              try {
+                const response = await route.fetch();
+                intercepted.resolve();
+                await release.promise;
+                await route.fulfill({ response });
+              } finally {
+                interceptedResponseSent.resolve();
+              }
+            });
             try {
-              await admin.query("update product_variants set stock=0 where id=$1", [item.variantId]);
-              await requestPrice(15);
-              assert.equal(await page.getByRole("button",{name:/Checkout fixture size/}).getAttribute("aria-disabled"),"true");
+              await page
+                .getByRole("button", { name: "Add to Cart", exact: true })
+                .click();
+              await intercepted.promise;
+              const cancelled = page.waitForEvent(
+                "requestfailed",
+                (request) => new URL(request.url()).pathname === "/api/cart/validate",
+              );
+              await page.getByRole("button", { name: "Alternate fixture size" }).click();
+              release.resolve();
+              await cancelled;
+              await interceptedResponseSent.promise;
+              await page.getByRole("button", { name: /Checkout fixture size/ }).click();
+              await page
+                .getByRole("button", { name: "Add to Cart", exact: true })
+                .waitFor();
             } finally {
-              await admin.query("update product_variants set stock=2 where id=$1", [item.variantId]);
+              release.resolve();
+              await page.unroute(validation);
             }
-            await requestPrice(10);
-            assert.equal(reads,1);
           });
+          await t.test(
+            "changed discount terms at the same unit price require a fresh add",
+            async () => {
+              const validation = "**/api/cart/validate";
+              await page.route(validation, async (route) => {
+                const response = await route.fetch();
+                const body = await response.json();
+                const price = body.items[0].pricing;
+                const updated = {
+                  ...price,
+                  regularUnitCents: price.unitPriceCents * 2,
+                  savingsUnitCents: price.unitPriceCents,
+                  appliedSale: {
+                    id: randomUUID(),
+                    revision: 1,
+                    name: "Changed offer",
+                    percentage: 50,
+                  },
+                };
+                body.items[0].pricing = updated;
+                body.lineState[0].facts.pricing = updated;
+                await route.fulfill({ json: body });
+              });
+              try {
+                await page
+                  .getByRole("button", { name: "Add to Cart", exact: true })
+                  .click();
+                await page
+                  .getByText("Could not add this item. Please try again.")
+                  .waitFor();
+                await page
+                  .getByRole("button", { name: "Add to Cart", exact: true })
+                  .waitFor();
+              } finally {
+                await page.unroute(validation);
+              }
+            },
+          );
+          await t.test(
+            "detail validates the intended quantity and caps repeat adds",
+            async () => {
+              const quantities = [];
+              const record = (request) => {
+                if (new URL(request.url()).pathname === "/api/cart/validate")
+                  quantities.push(request.postDataJSON().items[0].quantity);
+              };
+              page.on("request", record);
+              try {
+                await page
+                  .getByRole("button", { name: "Add to Cart", exact: true })
+                  .click();
+                await page
+                  .getByRole("button", { name: "Add Another (1 in cart)", exact: true })
+                  .click();
+                const capped = page.getByRole("button", {
+                  name: "In Cart (Max)",
+                  exact: true,
+                });
+                await capped.waitFor();
+                assert.equal(await capped.isDisabled(), true);
+                assert.deepEqual(quantities, [1, 2]);
+              } finally {
+                page.off("request", record);
+              }
+            },
+          );
           const rule = randomUUID();
           await admin.query(
             "insert into pricing_private.sale_rules(owner_id,id,name,product_id,percentage,starts_at,ends_at,created_by,updated_by) values(public._single_store_compat_owner(),$1,'Browser fixture',$2,40,now()+interval '2 seconds',now()+interval '15 seconds',$3,$3)",
@@ -352,64 +491,123 @@ test(
           await card.filter({ hasText: "Control sneaker" }).waitFor({ timeout: 16000 });
           assert.ok((await card.innerText()).includes("$7.50"));
           await gridPage.close();
-          await t.test("a delayed pre-boundary result cannot re-enable add at the expired amount", async () => {
-            await admin.query("update pricing_private.sale_rules set starts_at=now()-interval '1 hour',ends_at=now()+interval '5 seconds' where id=$1",[rule]);
-            let notifyDelivered, releaseCurrent;
-            const delivered = new Promise(resolve => {notifyDelivered=resolve;});
-            const holdCurrent = new Promise(resolve => {releaseCurrent=resolve;});
-            let requests=0;
-            await page.route("**/api/store/prices",async route=>{
-              if (++requests === 1) {
-                const response=await route.fetch();
-                await delay(5600);
-                await route.fulfill({response});
-                notifyDelivered();
-              } else {
-                await holdCurrent;
-                await route.continue();
+          await t.test(
+            "a delayed pre-boundary result cannot re-enable add at the expired amount",
+            async () => {
+              await admin.query(
+                "update pricing_private.sale_rules set starts_at=now()-interval '1 hour',ends_at=now()+interval '5 seconds' where id=$1",
+                [rule],
+              );
+              let notifyDelivered, releaseCurrent;
+              const delivered = new Promise((resolve) => {
+                notifyDelivered = resolve;
+              });
+              const holdCurrent = new Promise((resolve) => {
+                releaseCurrent = resolve;
+              });
+              let requests = 0;
+              await page.route("**/api/store/prices", async (route) => {
+                if (++requests === 1) {
+                  const response = await route.fetch();
+                  await delay(5600);
+                  await route.fulfill({ response });
+                  notifyDelivered();
+                } else {
+                  await holdCurrent;
+                  await route.continue();
+                }
+              });
+              try {
+                await page.evaluate(() =>
+                  document.dispatchEvent(new Event("visibilitychange")),
+                );
+                await delivered;
+                await delay(250);
+                assert.equal(
+                  await add.isDisabled(),
+                  true,
+                  "expired in-flight price must never become purchasable",
+                );
+              } finally {
+                releaseCurrent();
+                await page.unroute("**/api/store/prices");
               }
-            });
-            try {
-              await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
-              await delivered;
-              await delay(250);
-              assert.equal(await add.isDisabled(),true,"expired in-flight price must never become purchasable");
-            } finally {
-              releaseCurrent();
-              await page.unroute("**/api/store/prices");
-            }
-            await page.getByText("$12.00",{exact:true}).last().waitFor({timeout:5000});
-          });
-          await t.test("homepage and open search recover on visibility after failed and empty observations", async () => {
-            const recovery=await browser.newPage();
-            let fail=true, empty=true;
-            await recovery.route("**/api/featured-items", route=> fail ? route.fulfill({status:503,json:{error:"fixture outage"}}) : empty ? route.fulfill({json:{featured:[],priceClock:null}}) : route.continue());
-            await recovery.route("**/api/store/products?*",route=>fail ? route.fulfill({status:503,json:{error:"fixture outage"}}) : route.continue());
-            try {
-              await recovery.goto(base+"/recovery");
-              await recovery.getByPlaceholder("SEARCH FOR...").fill("Boundary");
-              await recovery.getByText("Featured items are temporarily unavailable.").waitFor({state:"attached"});
-              await recovery.getByText(/Search is temporarily unavailable/).waitFor();
-              fail=false;
-              await recovery.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
-              await recovery.getByRole("dialog").getByText("Boundary sneaker",{exact:true}).waitFor({timeout:4000});
-              empty=false;
-              await recovery.evaluate(()=>window.dispatchEvent(new Event("focus")));
-              await recovery.locator("section").filter({hasText:"Featured Items"}).getByText("Boundary sneaker",{exact:true}).waitFor({state:"attached",timeout:4000});
-            } finally { await recovery.close(); }
-          });
-          await t.test("marked products return no price through either public selection", async () => {
-            await admin.query("update products set is_out_of_stock=true where id=$1",[item.productId]);
-            try {
-              for(const selection of [{productIds:[item.productId]},{variantIds:[item.variantId]}]) {
-                const response=await page.request.post(base+"/api/store/prices",{data:selection});
-                assert.equal(response.status(),503);
-                assert.equal((await response.json()).prices,undefined);
+              await page
+                .getByText("$12.00", { exact: true })
+                .last()
+                .waitFor({ timeout: 5000 });
+            },
+          );
+          await t.test(
+            "homepage and open search recover on visibility after failed and empty observations",
+            async () => {
+              const recovery = await browser.newPage();
+              let fail = true,
+                empty = true;
+              await recovery.route("**/api/featured-items", (route) =>
+                fail
+                  ? route.fulfill({ status: 503, json: { error: "fixture outage" } })
+                  : empty
+                    ? route.fulfill({ json: { featured: [], priceClock: null } })
+                    : route.continue(),
+              );
+              await recovery.route("**/api/store/products?*", (route) =>
+                fail
+                  ? route.fulfill({ status: 503, json: { error: "fixture outage" } })
+                  : route.continue(),
+              );
+              try {
+                await recovery.goto(base + "/recovery");
+                await recovery.getByPlaceholder("SEARCH FOR...").fill("Boundary");
+                await recovery
+                  .getByText("Featured items are temporarily unavailable.")
+                  .waitFor({ state: "attached" });
+                await recovery.getByText(/Search is temporarily unavailable/).waitFor();
+                fail = false;
+                await recovery.evaluate(() =>
+                  document.dispatchEvent(new Event("visibilitychange")),
+                );
+                await recovery
+                  .getByRole("dialog")
+                  .getByText("Boundary sneaker", { exact: true })
+                  .waitFor({ timeout: 4000 });
+                empty = false;
+                await recovery.evaluate(() => window.dispatchEvent(new Event("focus")));
+                await recovery
+                  .locator("section")
+                  .filter({ hasText: "Featured Items" })
+                  .getByText("Boundary sneaker", { exact: true })
+                  .waitFor({ state: "attached", timeout: 4000 });
+              } finally {
+                await recovery.close();
               }
-            } finally {
-              await admin.query("update products set is_out_of_stock=false where id=$1",[item.productId]);
-            }
-          });
+            },
+          );
+          await t.test(
+            "marked products return no price through either public selection",
+            async () => {
+              await admin.query("update products set is_out_of_stock=true where id=$1", [
+                item.productId,
+              ]);
+              try {
+                for (const selection of [
+                  { productIds: [item.productId] },
+                  { variantIds: [item.variantId] },
+                ]) {
+                  const response = await page.request.post(base + "/api/store/prices", {
+                    data: selection,
+                  });
+                  assert.equal(response.status(), 503);
+                  assert.equal((await response.json()).prices, undefined);
+                }
+              } finally {
+                await admin.query(
+                  "update products set is_out_of_stock=false where id=$1",
+                  [item.productId],
+                );
+              }
+            },
+          );
           denyPrices = true;
           const outage = await page.goto(url);
           assert.equal(outage.status(), 200);

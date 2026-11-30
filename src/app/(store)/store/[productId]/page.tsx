@@ -28,12 +28,21 @@ const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
         async () => {
           const product = await readPublicProduct(productId);
           if (!product) return null;
-          const { pricing: _price, priceVaries: _varies, is_out_of_stock: _hidden, ...description } = product;
+          const {
+            pricing: _price,
+            priceVaries: _varies,
+            is_out_of_stock: _hidden,
+            ...description
+          } = product;
           return {
             ...description,
             variants: product.variants.map(
-              ({ sale_price_cents: _regular, pricing: _effective, stock: _stock, ...variant }) =>
-                variant,
+              ({
+                sale_price_cents: _regular,
+                pricing: _effective,
+                stock: _stock,
+                ...variant
+              }) => variant,
             ),
           };
         },
@@ -155,7 +164,9 @@ export async function generateMetadata({
           }
         : {}),
       "product:condition": product.condition,
-      ...(offer ? {"product:availability": availableIds.size > 0 ? "in stock" : "out of stock"} : {}),
+      ...(offer
+        ? { "product:availability": availableIds.size > 0 ? "in stock" : "out of stock" }
+        : {}),
     },
   };
 }
@@ -182,5 +193,11 @@ export default async function ProductDetailPage({
     notFound();
   }
 
-  return <ProductDetail product={product} priceBatch={offer?.batch ?? null} availableVariantIds={offer?.availableVariantIds} />;
+  return (
+    <ProductDetail
+      product={product}
+      priceBatch={offer?.batch ?? null}
+      availableVariantIds={offer?.availableVariantIds}
+    />
+  );
 }
