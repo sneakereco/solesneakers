@@ -24,6 +24,10 @@ const suites = [
   ["fixture", "tests/database/checkout-hardening-fixture.test.mjs"],
   ["stock", stock],
   [
+    "sales-activation",
+    "src/Modules/Pricing/Tests/Features/ManageSales/activation.postgres.test.mjs",
+  ],
+  [
     "pricing",
     "src/Modules/Pricing/Tests/Features/ResolvePrices/pricing.postgres.test.mjs",
   ],

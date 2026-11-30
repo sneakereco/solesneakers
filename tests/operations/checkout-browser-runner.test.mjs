@@ -73,6 +73,13 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       ],
     ],
     [
+      "discount-flow",
+      [
+        "--test",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-flow.browser.test.mjs",
+      ],
+    ],
+    [
       "price-freshness",
       [
         "--test",
@@ -116,6 +123,7 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       "identity-and-validation",
       "original-units",
       "availability",
+      "discount-flow",
       "price-freshness",
       "guest-context",
       "observations",

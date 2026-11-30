@@ -1,6 +1,8 @@
 # Product/category discounts: developer handoff
 
-Status: incomplete, WIP, not deployment-ready. Implementation was paused for usage limits; this branch preserves the reviewed commits and the unverified Task 5 fixes. No production deployment, hosted database mutation or sale activation was performed. All owned test services were cleaned up.
+This handoff records the earlier checkpoint at `9726aa0`. Work resumed in [issue #79](https://github.com/sneakereco/solesneakers/issues/79). For manual review of the implementation and outstanding qualification, use the [staging walkthrough](../../operations/product-category-discounts-verification.md).
+
+At handoff, implementation was paused for usage limits. The branch preserved the reviewed commits and unverified Task 5 fixes. All owned test services had been cleaned up.
 
 ## Start here
 

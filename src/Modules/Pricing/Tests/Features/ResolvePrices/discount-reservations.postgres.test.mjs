@@ -1,3 +1,4 @@
+import { fixtureReservation } from "../../../../../../tests/database/fixtures/discount-reservation.mjs";
 import { reserve as reserveHistorical } from "../../../../../../tests/database/fixtures/single-store-expansion.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -29,47 +30,7 @@ test("discounted checkout allocation", async (t) => {
       const tenantId = (
         await admin.query("select public._single_store_compat_owner() id")
       ).rows[0].id;
-      const req = (items) => ({
-        version: 2,
-        action: "reserve",
-        tenantId,
-        userId: null,
-        guestEmail: "guest@fixture.invalid",
-        ownerBinding: "guest:" + "a".repeat(64),
-        fulfillment: "pickup",
-        currency: "USD",
-        paymentMethod: "card",
-        idempotencyKey: randomUUID(),
-        cartHash: "b".repeat(64),
-        subtotalCents: items.reduce((sum, i) => sum + i.lineTotalCents, 0),
-        shippingCents: 0,
-        taxCents: 80,
-        totalCents: items.reduce((sum, i) => sum + i.lineTotalCents, 0) + 80,
-        taxCalculationId: "square:calculated",
-        customerState: "SC",
-        shippingAddress: null,
-        billingAddress: {
-          givenName: "Fixture",
-          familyName: "Buyer",
-          line1: "123 Main St",
-          city: "Charleston",
-          state: "SC",
-          postalCode: "29401",
-          country: "US",
-        },
-        pickupContact: { name: "Fixture Buyer", phone: "5555555555" },
-        protectionEvidence: {
-          version: 2,
-          bot_verdict: "passed",
-          client_ip_masked: "127.0.0.0/24",
-          normalized_email_hmac: "0".repeat(64),
-          created_at: new Date().toISOString(),
-          shipping_address_override_confirmed: false,
-          device_session_id: randomUUID(),
-          payment_method: "card",
-        },
-        items,
-      });
+      const req = (items) => fixtureReservation(tenantId, items);
       const enable = (on) =>
         admin.query(
           "update pricing_private.pricing_state set sales_enabled=$1 where singleton",

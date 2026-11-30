@@ -272,6 +272,12 @@ export async function runCheckoutDatabaseChecks(gate, flags = []) {
       [1, 1, "fixture", "tests/database/checkout-hardening-fixture.test.mjs"],
       [1, 2, "stock", stock],
       [
+        4,
+        1,
+        "sales-activation",
+        "src/Modules/Pricing/Tests/Features/ManageSales/activation.postgres.test.mjs",
+      ],
+      [
         1,
         1,
         "pricing",

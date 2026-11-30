@@ -24,6 +24,11 @@ export async function runCheckoutBrowserChecks(gate, flags = []) {
         [4, "original-units", cart + "ManageBasket/purchase-capture.browser.mjs"],
         [4, "availability", cart + "ValidateBasket/availability.browser.mjs"],
         [
+          3,
+          "discount-flow",
+          "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-flow.browser.test.mjs",
+        ],
+        [
           1,
           "price-freshness",
           "src/Modules/Pricing/Tests/Features/ResolvePrices/price-freshness.browser.test.mjs",

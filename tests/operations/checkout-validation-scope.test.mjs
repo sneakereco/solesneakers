@@ -27,6 +27,12 @@ const cases = [
   ["src/Modules/Analytics/Source/Features/EventDelivery/delivery-runtime.ts", true, true],
   ["src/Modules/Checkout/Source/Features/Payments/dispatch-payment.ts", true, true],
   ["src/app/api/cart/validate/route.ts", true, true],
+  ["src/Modules/Pricing/Source/Features/ManageSales/SaleEditor.tsx", true, true],
+  [
+    "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-flow.browser.test.mjs",
+    true,
+    true,
+  ],
   ["src/app/checkout/page.tsx", true, true],
   ["src/components/checkout/CheckoutPaymentPanel.tsx", false, true],
   ["src/components/checkout/checkout.css", false, true],
