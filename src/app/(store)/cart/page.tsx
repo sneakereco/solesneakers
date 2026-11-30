@@ -11,6 +11,7 @@ import { FeedbackLink, DocumentFeedbackLink } from "@/components/ui/FeedbackLink
 import { Minus, Plus, ShoppingBag, Trash2 } from "lucide-react";
 
 import { useCart } from "@/components/cart/CartProvider";
+import { BasketLinePrice } from "@/components/cart/BasketLinePrice";
 import { CartFeedback } from "@/components/cart/CartFeedback";
 import { CartSkeleton } from "@/components/cart/CartSkeleton";
 import { ShippingEstimate } from "@/components/cart/ShippingEstimate";
@@ -39,6 +40,7 @@ function CartContent() {
     removeItem,
     updateQuantity,
     total,
+    merchandise,
     access,
     hasUnreadableItems,
     isReady,
@@ -113,11 +115,10 @@ function CartContent() {
                         </p>
                       )}
                     </FeedbackLink>
-                    <p className="shrink-0 text-sm font-medium sm:text-base">
-                      {item.availability
-                        ? "Unavailable"
-                        : formatPrice(item.priceCents * item.quantity)}
-                    </p>
+                    <BasketLinePrice
+                      item={item}
+                      className="shrink-0 text-sm font-medium sm:text-base"
+                    />
                   </div>
 
                   <p className="mt-4 text-xs text-zinc-500 sm:text-sm">
@@ -179,10 +180,26 @@ function CartContent() {
           <h2 className="text-lg font-medium uppercase tracking-[0.02em]">
             Order Summary
           </h2>
-          <div className="mt-7 flex items-center justify-between border-b border-zinc-200 pb-5 text-base">
-            <span>Subtotal</span>
-            <span className="font-medium">{formatPrice(total)}</span>
-          </div>
+          <dl className="mt-7 space-y-2 border-b border-zinc-200 pb-5">
+            {merchandise.savingsCents > 0 && (
+              <>
+                <div className="flex justify-between gap-4 text-sm">
+                  <dt>Regular subtotal</dt>
+                  <dd>{formatPrice(merchandise.regularSubtotalCents)}</dd>
+                </div>
+                <div className="flex justify-between gap-4 text-sm">
+                  <dt>Savings</dt>
+                  <dd>−{formatPrice(merchandise.savingsCents)}</dd>
+                </div>
+              </>
+            )}
+            <div className="flex justify-between gap-4 text-base">
+              <dt>
+                {merchandise.savingsCents > 0 ? "Merchandise subtotal" : "Subtotal"}
+              </dt>
+              <dd className="font-medium">{formatPrice(total)}</dd>
+            </div>
+          </dl>
           <p className="mt-4 text-xs leading-5 text-zinc-500">
             Shipping and taxes are calculated at checkout.
           </p>

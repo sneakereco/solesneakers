@@ -5,6 +5,7 @@ import { reconcileValidation } from "./reconcile-validation";
 export async function requestValidation(
   items: BasketLine[],
   order?: ValidationOrder,
+  parentSignal?: AbortSignal,
 ): Promise<BasketLine[] | undefined> {
   try {
     return await withRequestDeadline(async (signal) => {
@@ -24,7 +25,7 @@ export async function requestValidation(
       if (!response.ok) return;
       const result = reconcileValidation(items, await response.json());
       if (result.kind === "apply") return result.items;
-    });
+    }, parentSignal);
   } catch {
     /* Retry leaves the captured snapshot intact. */
   }

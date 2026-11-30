@@ -2,6 +2,7 @@
 "use client";
 
 import type { OrderStatusResponse } from "@/types/domain/checkout";
+import { ReceiptSavings } from "@/components/orders/ReceiptSavings";
 
 const formatEventType = (type: string) =>
   type.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
@@ -106,6 +107,7 @@ export function OrderStatusView({ status }: { status: OrderStatusResponse }) {
         <div className="h-fit rounded border border-zinc-800/70 bg-zinc-900 p-6">
           <h2 className="mb-4 text-lg font-semibold text-white">Order summary</h2>
           <div className="space-y-2 text-sm text-zinc-400">
+            <ReceiptSavings pricing={status.pricing} />
             <div className="flex justify-between">
               <span>Subtotal</span>
               <span>${status.subtotal.toFixed(2)}</span>

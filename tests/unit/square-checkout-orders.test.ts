@@ -1,6 +1,7 @@
 import { SquareCheckoutOrdersGateway } from "@/lib/square/checkout-orders";
 
 const item = {
+  pricing: null,
   productId: "product-1",
   variantId: "variant-1",
   quantity: 1,

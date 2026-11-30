@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { gunzipSync } from "node:zlib";
 
@@ -127,12 +128,13 @@ async function exercise(browser, bundle, scenario) {
       if (url.pathname === "/api/checkout/quote")
         return route.fulfill({
           json: {
-            completeness: "estimate",
-            quoteFingerprint: "a".repeat(64),
+            completeness: "preliminary",
+            quoteFingerprint: null,
+            ...fixtureQuotePricing(route.request().postDataJSON().items, [cartItem]),
             totals: {
               subtotalCents: 10000,
               shippingCents: 0,
-              taxCents: 0,
+              taxCents: null,
               totalCents: 10000,
             },
           },

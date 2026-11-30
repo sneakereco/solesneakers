@@ -50,9 +50,8 @@ it("recovers a range rejection using the same resolved filters and redacts priva
   expect(response).toMatchObject({ page: 3, total: 41 });
   expect(JSON.stringify(response)).not.toContain("unit_cost");
   expect(list.mock.calls.map(([f]) => f.page)).toEqual([9, 1, 3]);
-  for (const [f] of list.mock.calls)
-    expect(f).toEqual({ ...filters, page: f.page, matchingProductIds: ["public"] });
-  expect(search).toHaveBeenCalledTimes(1);
+  for (const [f] of list.mock.calls) expect(f).toEqual({ ...filters, page: f.page });
+  expect(search).not.toHaveBeenCalled();
 });
 
 it("normalizes an empty collection to page one", async () => {

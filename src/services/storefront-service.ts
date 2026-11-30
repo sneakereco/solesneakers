@@ -14,6 +14,7 @@ function publicProduct(product: StorefrontProduct): StorefrontProduct {
     "sku",
     "stock",
     "sale_price_cents",
+    "pricing",
     "sort_order",
     "created_at",
     "updated_at",
@@ -49,25 +50,24 @@ export class StorefrontService {
   }
 
   async listProducts(filters: ProductFilters) {
-    const resolved = await this.resolveCanonicalSearch(filters);
     let result: Awaited<ReturnType<ProductRepository["list"]>>;
     try {
-      result = await this.productRepo.list(resolved);
+      result = await this.productRepo.list(filters);
       if ((result.page ?? 1) <= Math.max(1, Math.ceil(result.total / result.limit))) {
         return { ...result, products: result.products.map(publicProduct) };
       }
     } catch (error) {
-      if (!isRangeError(error) || (resolved.page ?? 1) <= 1) throw error;
+      if (!isRangeError(error) || (filters.page ?? 1) <= 1) throw error;
     }
 
     // Refresh the count only after an excessive page. A concurrent sale can
     // shrink the collection again, so recovery is capped at three reads.
-    const first = await this.productRepo.list({ ...resolved, page: 1 });
+    const first = await this.productRepo.list({ ...filters, page: 1 });
     const lastPage = Math.max(1, Math.ceil(first.total / first.limit));
     result = first;
     if (lastPage > 1) {
       try {
-        const last = await this.productRepo.list({ ...resolved, page: lastPage });
+        const last = await this.productRepo.list({ ...filters, page: lastPage });
         if (last.products.length > 0) result = last;
       } catch (error) {
         if (!isRangeError(error)) throw error;

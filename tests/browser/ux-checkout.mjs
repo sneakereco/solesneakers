@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, expect } from "@playwright/test";
@@ -248,6 +249,8 @@ async function fixture(browser) {
       f.quoteCalls++;
       if (f.quoteHold) await f.quoteHold.promise;
       const unavailable = f.quoteError || f.lastUnit?.reservation;
+      const pricing = fixtureQuotePricing(route.request().postDataJSON().items, [item]);
+      const subtotalCents = pricing.merchandise.subtotalCents;
       return route.fulfill({
         status: unavailable ? 503 : 200,
         json: unavailable
@@ -255,7 +258,13 @@ async function fixture(browser) {
           : {
               completeness: "exact",
               quoteFingerprint: (f.fingerprint ?? "a").repeat(64),
-              totals: f.invalidTotals ? { ...totals, taxCents: null } : totals,
+              totals: {
+                ...totals,
+                subtotalCents,
+                totalCents: subtotalCents + totals.shippingCents + totals.taxCents,
+                taxCents: f.invalidTotals ? null : totals.taxCents,
+              },
+              ...pricing,
             },
       });
     }

@@ -1,6 +1,7 @@
 // src/types/domain/checkout.ts
 
 import type { FinancialSnapshot } from "@/Modules/Checkout/Source/Features/Payments/payment-facts";
+import type { ReceiptPricing } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 export type ReceiptFinancialEvidence =
   | { source: "legacy" }
   | { source: "ledger"; snapshot: FinancialSnapshot }
@@ -12,6 +13,7 @@ export interface OrderStatusResponse {
   id: string;
   status: string;
   subtotal: number;
+  pricing?: ReceiptPricing;
   shipping: number;
   tax: number;
   total: number;

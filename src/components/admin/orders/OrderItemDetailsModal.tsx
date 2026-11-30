@@ -6,6 +6,10 @@ import { X, Package, Layers, Hash } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ModalPortal } from "@/components/ui/ModalPortal";
+import {
+  readStoredLinePrice,
+  saleDescription,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 
 // --- Types (Same as before) ---
 export type AdminOrderItemImage = {
@@ -15,6 +19,7 @@ export type AdminOrderItemImage = {
 };
 
 export type AdminOrderItem = {
+  pricing_snapshot?: unknown;
   id: string;
   product_name?: string | null;
   brand?: string | null;
@@ -88,10 +93,7 @@ export const getOrderItemFinancials = (
   const unitPrice =
     item.unit_price !== null && item.unit_price !== undefined
       ? Number(item.unit_price)
-      : item.variant?.sale_price_cents !== null &&
-          item.variant?.sale_price_cents !== undefined
-        ? Number(item.variant.sale_price_cents) / 100
-        : fallbackUnitPrice;
+      : fallbackUnitPrice;
 
   const unitCost =
     item.unit_cost !== null && item.unit_cost !== undefined
@@ -197,6 +199,7 @@ export function AdminOrderItemDetailsModal({
   }
 
   const productTitle = getTitle(item);
+  const historicalSale = saleDescription(readStoredLinePrice(item));
   const financials = getOrderItemFinancials(item);
   const formattedUnitProfit = formatMoney(Math.abs(financials.unitProfit));
   const profitColor = financials.unitProfit >= 0 ? "green" : "red";
@@ -291,7 +294,13 @@ export function AdminOrderItemDetailsModal({
               {/* Stats Grid */}
               <div className="grid grid-cols-2 gap-2">
                 <StatCard label="Bought" value={formatMoney(financials.unitCost)} />
-                <StatCard label="Sold" value={formatMoney(financials.unitPrice)} />
+                <StatCard
+                  label="Net unit price"
+                  value={formatMoney(financials.unitPrice)}
+                />
+                {historicalSale && (
+                  <p className="col-span-full text-sm text-zinc-400">{historicalSale}</p>
+                )}
                 <StatCard label="Quantity" value={financials.quantity.toString()} />
                 {showProfit && (
                   <StatCard

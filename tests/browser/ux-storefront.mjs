@@ -28,11 +28,15 @@ const bundle = await compileUxHarness(
   import { SessionProvider } from "./src/contexts/SessionContext";
 
   const product = {
-    id: "case-1", name: "Held Product", description: null,
+    id: "20000000-0000-4000-8000-000000000001", name: "Held Product", description: null,
     category: "sneakers", condition: "new", brand: {id: "sample", label: "Sample"},
     images: [],
-    variants: [{id: "case-size", size: {id: "nine", label: "9"}, stock: 5, sale_price_cents: 12500}],
+    variants: [{id: "20000000-0000-4000-8000-000000000002", size: {id: "nine", label: "9"}, stock: 5, sale_price_cents: 12500}],
   };
+
+  const price={productId:product.id,variantId:product.variants[0].id,regularUnitCents:12500,unitPriceCents:12500,savingsUnitCents:0,appliedSale:null};
+  product.pricing=price;
+  const priceBatch={evaluatedAt:"2030-01-01T00:00:00Z",nextChangeAt:null,pricingRevision:"1",prices:[price]};
 
   function CatalogFixture() {
     const [remote, setRemote] = useState({name: "Initial product", path: "/store" + location.search});
@@ -120,9 +124,9 @@ const bundle = await compileUxHarness(
         return ["admin","checkout"].includes(view) ? <main>{content}</main> : <ClientShell>{content}</ClientShell>;
       }
       case "/gallery":
-        return <ProductDetail product={{...product,images:[{id:"a",url:"/local-photo-a.png",is_primary:true},{id:"b",url:"/local-photo-b.png"}]}}/>;
+        return <ProductDetail priceBatch={priceBatch} product={{...product,images:[{id:"a",url:"/local-photo-a.png",is_primary:true},{id:"b",url:"/local-photo-b.png"}]}}/>;
       case "/product":
-        return <><ProductDetail product={product} />
+        return <><ProductDetail priceBatch={priceBatch} product={product} />
           <button onClick={() => setCartOpen(true)}>Open cart</button>
           <CartDrawer isOpen={cartOpen} onClose={() => setCartOpen(false)} /></>;
       case "/catalog":
@@ -134,7 +138,7 @@ const bundle = await compileUxHarness(
     }
   }
 
-  const app = <SessionProvider initialUser={null} initialRole={null}>
+  const app = <SessionProvider initialUser={null} initialRole={null} serverReadId="fixture-guest">
     <CartProvider><Fixture /></CartProvider>
   </SessionProvider>;
   const root = document.getElementById("root");
@@ -218,6 +222,23 @@ async function check(width, name, run) {
     hasTouch: width === 320,
   });
   page.setDefaultTimeout(3500);
+  await page.route("**/api/auth/session", (route) =>
+    route.fulfill({ json: { user: null, role: null } }),
+  );
+  await page.route("**/api/cart/validate", (route) => {
+    const { items } = route.request().postDataJSON();
+    const rows = items.map((line) => ({
+      ...line,
+      sizeLabel: "9",
+      brand: "Sample",
+      name: "Held Product",
+      titleDisplay: "Held Product",
+      priceCents: 12500,
+      imageUrl: "/images/logo.png",
+      maxStock: 5,
+    }));
+    return route.fulfill({ json: { items: rows, removed: [] } });
+  });
   page.on("pageerror", (error) => {
     failures.push(error);
     console.error(error);
@@ -298,7 +319,14 @@ async function checkHome(page) {
             id: "ready",
             titleDisplay: "Recovered Item",
             primaryImage: null,
-            minPrice: 1000,
+            pricing: {
+              productId: "ready",
+              variantId: "ready-size",
+              regularUnitCents: 1000,
+              unitPriceCents: 1000,
+              savingsUnitCents: 0,
+              appliedSale: null,
+            },
           },
         ],
       },
@@ -400,7 +428,7 @@ async function checkCart(page) {
     };
     await page.route("**/placeholder.png", (route) => route.fulfill({ status: 204 }));
     await page.route("**/api/cart/validate", (route) =>
-      route.fulfill({ json: { items: [item] } }),
+      route.fulfill({ json: { items: [item], removed: [] } }),
     );
     await page.evaluate(
       (saved) => sessionStorage.setItem("rdk_cart_session", JSON.stringify([saved])),
@@ -426,8 +454,8 @@ async function checkCart(page) {
 
 async function checkRetainedCart(page, drawer) {
   const item = {
-    productId: "case-1",
-    variantId: "case-size",
+    productId: "20000000-0000-4000-8000-000000000001",
+    variantId: "20000000-0000-4000-8000-000000000002",
     sizeLabel: "9",
     brand: "Sample",
     name: "Held Product",
@@ -439,7 +467,7 @@ async function checkRetainedCart(page, drawer) {
   };
   await page.route("**/placeholder.png", (route) => route.fulfill({ status: 204 }));
   await page.route("**/api/cart/validate", (route) =>
-    route.fulfill({ json: { items: [item] } }),
+    route.fulfill({ json: { items: [item], removed: [] } }),
   );
   await page.addInitScript(
     (item) => sessionStorage.setItem("rdk_cart_session", JSON.stringify([item])),
@@ -1049,7 +1077,14 @@ try {
               id: "one",
               titleDisplay: "Fixture shoe",
               primaryImage: "/photo-one.png",
-              minPrice: 500,
+              pricing: {
+                productId: "one",
+                variantId: "one-size",
+                regularUnitCents: 500,
+                unitPriceCents: 500,
+                savingsUnitCents: 0,
+                appliedSale: null,
+              },
             },
           ],
         },
@@ -1063,6 +1098,14 @@ try {
               id: "two",
               name: "Fixture shirt",
               images: [{ url: "/photo-two.png" }],
+              pricing: {
+                productId: "two",
+                variantId: "two-size",
+                regularUnitCents: 500,
+                unitPriceCents: 500,
+                savingsUnitCents: 0,
+                appliedSale: null,
+              },
               variants: [{ stock: 1, sale_price_cents: 500 }],
             },
           ],

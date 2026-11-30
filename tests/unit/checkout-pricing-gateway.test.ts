@@ -5,6 +5,7 @@ import {
 } from "@/lib/checkout/checkout-pricing-gateway";
 
 const item = (category: string, quantity = 1): ResolvedCheckoutItem => ({
+  pricing: null,
   productId: `product-${category}`,
   variantId: `variant-${category}`,
   quantity,

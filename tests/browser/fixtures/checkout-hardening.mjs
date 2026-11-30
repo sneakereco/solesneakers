@@ -26,6 +26,8 @@ const viewPaths = {
   fullCart: "/cart",
   checkout: "/checkout",
   receipt: "/checkout/success",
+  sales: "/admin/inventory",
+  discovery: "/store",
 };
 const framework = {
   "next/navigation": `
@@ -84,6 +86,10 @@ function browserBundle() {
         import ReceiptPage from "./src/app/checkout/success/page";
 
         import {ProductDetail} from "./src/components/store/ProductDetail";
+        import {ProductCard} from "./src/components/store/ProductCard";
+        import {SearchOverlay} from "./src/components/search/SearchOverlay";
+        import {SalesPanel} from "./src/Modules/Pricing/Source/Features/ManageSales/SalesPanel";
+        import {SaleEditor} from "./src/Modules/Pricing/Source/Features/ManageSales/SaleEditor";
         import {PasswordLoginForm} from "./src/components/auth/login/PasswordLoginForm";
         import {OtpLoginForm} from "./src/components/auth/login/OtpLoginForm";
         import {AccountProfile} from "./src/components/account/AccountProfile";
@@ -128,13 +134,26 @@ function browserBundle() {
         }
 
         function View() {
-          const [open, setOpen] = useState(true);
+          const [open, setOpen] = useState(view !== "discovery");
+          if(view==="discovery") return <>
+            {window.fixtureCatalog.map(product=><ProductCard key={product.id} product={product}/>)}
+            <button onClick={()=>setOpen(true)}>Search catalog</button>
+            <SearchOverlay isOpen={open} onClose={()=>setOpen(false)}/>
+          </>;
+          if(view==="sales") {
+            const {actorId, productId} = window.fixtureSale;
+            if(productId && open) return <SaleEditor actorId={actorId} scope={{kind:"product",productId}} label="Selected fixture product" invoker={null}
+              onClose={()=>setOpen(false)} onSaved={()=>setOpen(false)}/>;
+            return <SalesPanel actorId={actorId} onChanged={()=>{}}/>;
+          }
           if(location.pathname==="/password")return <PasswordLoginForm onRequiresEmailVerification={()=>{}} onSwitchToOtp={()=>{}} onForgotPassword={()=>{}}/>;
           if(location.pathname==="/otp")return <OtpLoginForm onRequiresEmailVerification={()=>{}}/>;
+          if(view==="product" && window.fixtureProduct) return <ProductDetail {...window.fixtureProduct}/>;
           if(view==="profile")return <AccountProfile userId={initialUser?.id??""} userEmail={initialUser?.email??""}/>;
           if(view==="navbar" || location.pathname==="/navbar")return <Navbar/>;
-          if(view==="product")return <ProductDetail product={{id:"shoe",name:"Missing photo",condition:"new",brand:{label:"Sole"},images:[],variants:[{id:"shoe-v",size:{id:"size",label:"10"},stock:7,sale_price_cents:1100}]}}/>;
-          if(view==="fullCart")return <CartPage/>;
+          if(view==="product")return <ProductDetail priceBatch={{evaluatedAt:"2030-01-01T00:00:00Z",nextChangeAt:null,pricingRevision:"1",prices:[{productId:"30000000-0000-4000-8000-000000000001",variantId:"30000000-0000-4000-8000-000000000002",regularUnitCents:1100,unitPriceCents:1100,savingsUnitCents:0,appliedSale:null}]}} product={{id:"30000000-0000-4000-8000-000000000001",name:"Missing photo",condition:"new",brand:{label:"Sole"},images:[],variants:[{id:"30000000-0000-4000-8000-000000000002",size:{id:"size",label:"10"},stock:7,sale_price_cents:1100}]}}/>;
+          if(view==="fullCart")return location.pathname==="/checkout"
+            ? <CheckoutLayout><CheckoutView /></CheckoutLayout> : <CartPage/>;
           return view === "cart"
             ? <CartDrawer isOpen={open} onClose={() => setOpen(false)} />
             : <CheckoutLayout><CheckoutView /></CheckoutLayout>;

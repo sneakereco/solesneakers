@@ -1,3 +1,4 @@
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import type { SourceContext } from "@/Modules/Analytics/Source/Features/CommerceFacts/source-context";
 import { z } from "zod";
 
@@ -26,7 +27,9 @@ type ReserveCheckoutRpcArgs = Omit<
   p_user_id: string | null;
 };
 
+const storedPriceSchema = variantPriceSchema.safeExtend({ version: z.literal(1) });
 export type CheckoutReservationItem = {
+  pricing: z.infer<typeof storedPriceSchema> | null;
   productId: string;
   variantId: string;
   quantity: number;
@@ -153,21 +156,44 @@ const existingCheckoutSchema = z.object({
   square_order_id: z.string().min(1).nullable(),
   square_order_version: z.number().int().nonnegative().nullable().optional(),
   order_items: z.array(
-    z.object({
-      product_id: z.string().min(1),
-      variant_id: z.string().min(1),
-      quantity: z.number().int().positive(),
-      unit_price: z.number().nonnegative(),
-      unit_cost: z.number().nonnegative(),
-      line_total: z.number().nonnegative(),
-      variant_sku: z.string(),
-      product_name: z.string(),
-      brand: z.string(),
-      model: z.string().nullable(),
-      category: z.string(),
-      condition: z.string(),
-      size_label: z.string(),
-    }),
+    z
+      .object({
+        product_id: z.string().min(1).nullable(),
+        variant_id: z.string().min(1).nullable(),
+        quantity: z.number().int().positive(),
+        pricing_snapshot: storedPriceSchema.nullable(),
+        unit_price: z.number().nonnegative(),
+        unit_cost: z.number().nonnegative(),
+        line_total: z.number().nonnegative(),
+        variant_sku: z.string(),
+        product_name: z.string(),
+        brand: z.string(),
+        model: z.string().nullable(),
+        category: z.string(),
+        condition: z.string(),
+        size_label: z.string(),
+      })
+      .transform((line, ctx) => {
+        const productId = line.product_id ?? line.pricing_snapshot?.productId;
+        const variantId = line.variant_id ?? line.pricing_snapshot?.variantId;
+        if (!productId || !variantId) {
+          ctx.addIssue({
+            code: "custom",
+            message: "Missing accepted checkout line identity",
+          });
+          return z.NEVER;
+        }
+        return { ...line, product_id: productId, variant_id: variantId };
+      })
+      .refine(
+        (line) =>
+          !line.pricing_snapshot ||
+          (line.pricing_snapshot.productId === line.product_id &&
+            line.pricing_snapshot.variantId === line.variant_id &&
+            line.pricing_snapshot.unitPriceCents === dollarsToCents(line.unit_price) &&
+            line.quantity * line.pricing_snapshot.unitPriceCents ===
+              dollarsToCents(line.line_total)),
+      ),
   ),
 });
 
@@ -273,7 +299,7 @@ export class CheckoutReservationRepository {
     const { data, error } = await this.supabase
       .from("orders")
       .select(
-        "id, user_id, checkout_guest_context_hash, checkout_attempt_guarded, checkout_protection_evidence, cart_hash, status, expires_at, subtotal, shipping, tax_amount, total, fulfillment, guest_email, square_order_id, square_order_version, order_items(product_id, variant_id, quantity, unit_price, unit_cost, line_total, variant_sku, product_name, brand, model, category, condition, size_label)",
+        "id, user_id, checkout_guest_context_hash, checkout_attempt_guarded, checkout_protection_evidence, cart_hash, status, expires_at, subtotal, shipping, tax_amount, total, fulfillment, guest_email, square_order_id, square_order_version, order_items(product_id, variant_id, quantity, pricing_snapshot, unit_price, unit_cost, line_total, variant_sku, product_name, brand, model, category, condition, size_label)",
       )
       .eq("tenant_id", tenantId)
       .eq("idempotency_key", idempotencyKey)
@@ -313,6 +339,7 @@ export class CheckoutReservationRepository {
       squareOrderId: parsed.data.square_order_id,
       squareOrderVersion: parsed.data.square_order_version ?? null,
       items: parsed.data.order_items.map((item) => ({
+        pricing: item.pricing_snapshot,
         productId: item.product_id,
         variantId: item.variant_id,
         quantity: item.quantity,

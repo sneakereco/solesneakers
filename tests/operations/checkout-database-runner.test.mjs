@@ -23,6 +23,26 @@ const stock = "tests/database/checkout-hardening-acceptance.test.mjs";
 const suites = [
   ["fixture", "tests/database/checkout-hardening-fixture.test.mjs"],
   ["stock", stock],
+  [
+    "sales-activation",
+    "src/Modules/Pricing/Tests/Features/ManageSales/activation.postgres.test.mjs",
+  ],
+  [
+    "pricing",
+    "src/Modules/Pricing/Tests/Features/ResolvePrices/pricing.postgres.test.mjs",
+  ],
+  [
+    "sale-commands",
+    "src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs",
+  ],
+  [
+    "discount-reservations",
+    "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs",
+  ],
+  [
+    "catalog-prices",
+    "src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs",
+  ],
   ["reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
   [
     "authority",
@@ -121,7 +141,7 @@ test("database shards collectively execute exactly the full commands and retain 
   }
   const ordered = (calls) => [...calls].sort(([a], [b]) => a.localeCompare(b));
   assert.deepEqual(ordered(combined), ordered(full.slice(1)));
-  assert.equal(new Set(combined.map(([name]) => name)).size, 30);
+  assert.equal(new Set(combined.map(([name]) => name)).size, suites.length * 2 + 2);
 });
 
 test("stock failure injection is preserved on its owning shard and cannot report success when explicitly broken", async () => {

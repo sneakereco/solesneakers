@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 // Run: node tests/browser/measurement-sdk-boundary.mjs
 // Uses the installed PostHog SDK and intercepts its real browser transport.
 import assert from "node:assert/strict";
@@ -428,6 +429,13 @@ try {
       body: JSON.stringify({
         completeness: "preliminary",
         quoteFingerprint: null,
+        ...fixtureQuotePricing(
+          route.request().postDataJSON().items,
+          route
+            .request()
+            .postDataJSON()
+            .items.map((item) => ({ ...item, priceCents: 10000 })),
+        ),
         totals: {
           subtotalCents: 10000,
           shippingCents: 0,

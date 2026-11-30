@@ -96,6 +96,80 @@ test("a refused lower-cap addition preserves requested units for the shopper to 
   );
   expect(cart.view.items[0].quantity).toBe(1);
 });
+
+test("repeat adds reconcile changed terms and preserve the first pending review without increasing quantity", async () => {
+  const cart = await connect();
+  const regular = {
+    productId: row.productId,
+    variantId: row.variantId,
+    regularUnitCents: 20,
+    unitPriceCents: 20,
+    savingsUnitCents: 0,
+    appliedSale: null,
+  };
+  const sale = {
+    id: crypto.randomUUID(),
+    name: "First offer",
+    revision: 1,
+    percentage: 20,
+  };
+  const first = {
+    ...row,
+    priceCents: 16,
+    pricing: { ...regular, unitPriceCents: 16, savingsUnitCents: 4, appliedSale: sale },
+  };
+  const renamed = {
+    ...first,
+    pricing: {
+      ...first.pricing,
+      appliedSale: { ...sale, name: "Renamed offer", revision: 2 },
+    },
+  };
+  expect(await cart.basket.addItem({ ...row, pricing: regular })).toEqual({
+    status: "saved",
+  });
+  expect(await cart.basket.addItem(first)).toEqual({ status: "stale" });
+  expect(cart.view.items[0]).toMatchObject({
+    quantity: 1,
+    priceCents: 16,
+    previousPriceCents: 20,
+    pricing: first.pricing,
+  });
+  expect(await cart.basket.addItem(renamed)).toEqual({ status: "stale" });
+  expect(await cart.basket.addItem(renamed)).toEqual({ status: "stale" });
+  expect(cart.view.items[0]).toMatchObject({
+    quantity: 1,
+    previousPriceCents: 20,
+    pricing: renamed.pricing,
+  });
+  await cart.view.review.acceptPrice(cart.view.items[0]);
+  expect(await cart.basket.addItem(renamed)).toEqual({ status: "saved" });
+  expect(cart.view.items[0].quantity).toBe(2);
+  expect(await cart.basket.addItem(first)).toEqual({ status: "stale" });
+  expect(cart.view.items[0]).toMatchObject({
+    quantity: 2,
+    priceCents: 16,
+    previousPriceCents: 16,
+    pricing: first.pricing,
+  });
+});
+
+test("an add superseded while waiting for the account lock cannot write", async () => {
+  const cart = await connect("buyer");
+  let eligible = true;
+  let unlock!: () => void;
+  jest.spyOn(locks, "request").mockImplementationOnce(
+    (_name, _options, fn) =>
+      new Promise((resolve) => {
+        unlock = () => resolve(fn());
+      }),
+  );
+  const adding = cart.basket.addItem(row, () => eligible);
+  eligible = false;
+  unlock();
+  await expect(adding).resolves.toEqual({ status: "stale" });
+  expect(cart.view.items).toEqual([]);
+});
 test("declined writes preserve saved bytes and report no success", async () => {
   const cart = await bindTwo();
   const original = session.getItem(key);

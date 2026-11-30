@@ -11,9 +11,7 @@ import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { logError } from "@/lib/utils/log";
 import { isAdminRole, isProfileRole } from "@/config/constants/roles";
 
-// OPTIMIZATION: Cache public catalog queries (5 minutes)
-// Note: Admin queries (out_of_stock, all) remain uncached
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const requestId = getRequestIdFromHeaders(request.headers);
@@ -65,19 +63,7 @@ export async function GET(request: NextRequest) {
 
     const result = await service.listProducts(parsed.data);
 
-    // OPTIMIZATION: Only cache public catalog queries (not admin out-of-stock queries)
-    const isAdminQuery = stockStatus !== "in_stock";
-
-    return NextResponse.json(result, {
-      headers: isAdminQuery
-        ? { "Cache-Control": "no-store" } // Admin queries stay uncached
-        : {
-            // Public catalog: cache for 5 minutes
-            "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
-            "CDN-Cache-Control": "public, s-maxage=300",
-            "Vercel-CDN-Cache-Control": "public, s-maxage=300",
-          },
-    });
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     logError(error, {
       layer: "api",

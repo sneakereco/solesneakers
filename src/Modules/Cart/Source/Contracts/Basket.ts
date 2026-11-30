@@ -1,3 +1,8 @@
+import type {
+  MerchandiseSummary,
+  VariantPrice,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+
 export const stockShortages = ["reserved_by_other", "sold_out", "unavailable"] as const;
 export type Shortage = (typeof stockShortages)[number];
 export type ValidationOrder = { orderId: string; guestAccessToken?: string };
@@ -10,6 +15,7 @@ export interface CartItem {
   name: string;
   titleDisplay: string;
   priceCents: number;
+  pricing?: VariantPrice;
   imageUrl: string;
   quantity: number;
   maxStock?: number;
@@ -101,7 +107,10 @@ export interface BasketReviewActions {
 }
 export interface CartContextType extends CartPurchaseActions, BasketReviewActions {
   items: CartItem[];
-  addItem: (item: Omit<CartItem, "quantity">) => Promise<BasketMutationResult>;
+  addItem: (
+    item: Omit<CartItem, "quantity">,
+    eligible?: () => boolean,
+  ) => Promise<BasketMutationResult>;
   removeItem: (productId: string, variantId: string) => Promise<BasketMutationResult>;
   updateQuantity: (
     productId: string,
@@ -112,6 +121,7 @@ export interface CartContextType extends CartPurchaseActions, BasketReviewAction
   clearCart: () => Promise<BasketMutationResult>;
   itemCount: number;
   total: number;
+  merchandise: MerchandiseSummary;
   isReady: boolean;
   hasCartView: boolean;
   writePending: boolean;

@@ -1,4 +1,3 @@
-import type { SourceContext } from "@/Modules/Analytics/Source/Features/CommerceFacts/source-context";
 import { z } from "zod";
 import type { TypedSupabaseClient } from "@/lib/supabase/server";
 import type { Json } from "@/types/db/database.types";
@@ -21,12 +20,15 @@ export class CheckoutPreparationRepository {
     const { expiresAt: _requestedExpiry, analyticsContext, ...snapshot } = input;
     const request = {
       ...snapshot,
-      version: 2,
+      version: 3,
       action: "reserve",
       currency: "USD",
       pickupContact: input.pickupContact ?? null,
     };
-    return this.decide(request, input.items, analyticsContext ?? null);
+    return this.decide(
+      { ...request, analyticsContext: analyticsContext ?? null },
+      input.items,
+    );
   }
   async rejectBeforeAttach(orderId: string, ownerBinding: string): Promise<boolean> {
     const { data, error } = await this.db.rpc("reject_checkout_quote_before_attach", {
@@ -45,7 +47,7 @@ export class CheckoutPreparationRepository {
   ) {
     const decision = await this.decide(
       {
-        version: 2,
+        version: 3,
         action: "inspect",
         tenantId,
         idempotencyKey,
@@ -61,15 +63,10 @@ export class CheckoutPreparationRepository {
   private async decide(
     request: Json,
     items: PrepareCheckoutRequestItem[],
-    analyticsContext?: SourceContext | null,
   ): Promise<ReservationDecision> {
-    const { data, error } =
-      analyticsContext === undefined
-        ? await this.db.rpc("reserve_checkout_inventory_v2", { p_request: request })
-        : await this.db.rpc("reserve_checkout_inventory_v2_with_analytics", {
-            p_request: request,
-            p_analytics: analyticsContext,
-          });
+    const { data, error } = await this.db.rpc("reserve_checkout_inventory_v3", {
+      r: request,
+    });
     if (!error) return reserved.parse(data);
     if (error.code === "PC410" && error.message === "checkout_recovery_required")
       throw new PreparationRecoveryRequired();

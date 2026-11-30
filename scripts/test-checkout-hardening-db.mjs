@@ -271,6 +271,36 @@ export async function runCheckoutDatabaseChecks(gate, flags = []) {
     for (const [freshShard, populatedShard, name, file] of [
       [1, 1, "fixture", "tests/database/checkout-hardening-fixture.test.mjs"],
       [1, 2, "stock", stock],
+      [
+        4,
+        1,
+        "sales-activation",
+        "src/Modules/Pricing/Tests/Features/ManageSales/activation.postgres.test.mjs",
+      ],
+      [
+        1,
+        1,
+        "pricing",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/pricing.postgres.test.mjs",
+      ],
+      [
+        2,
+        2,
+        "sale-commands",
+        "src/Modules/Pricing/Tests/Features/ManageSales/commands.postgres.test.mjs",
+      ],
+      [
+        3,
+        4,
+        "discount-reservations",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-reservations.postgres.test.mjs",
+      ],
+      [
+        3,
+        2,
+        "catalog-prices",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs",
+      ],
       [2, 3, "reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
       [
         3,
@@ -324,7 +354,9 @@ if (import.meta.main) {
       let result;
       await withCheckoutProject(args.mode, async (fixture) => {
         report(fixture);
-        result = await nodeTest(file, fixture);
+        result = await nodeTest(file, fixture, {
+          CHECKOUT_HARDENING_SELF_TEST_MODE: args.mode,
+        });
       });
       console.log("Verified owned checkout project cleanup");
       checkTestResult(result);

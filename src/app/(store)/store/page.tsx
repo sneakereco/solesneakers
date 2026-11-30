@@ -23,7 +23,7 @@ const collectionHeadingFont = localFont({
   display: "swap",
 });
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 type StoreSearchParams = Record<string, string | string[] | undefined>;
 
@@ -314,10 +314,12 @@ export default async function StorePage({
           }
         >
           <ProductGrid
+            key={storeHref}
             allowSpecialty={isSpecialtyDiscoveryAllowed({
               ...rawFilters,
               sort: undefined,
             })}
+            priceBatch={productsResult.priceBatch}
             products={productsResult.products}
             storeHref={storeHref}
             view={view}

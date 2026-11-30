@@ -2,6 +2,7 @@
 "use client";
 import { useAsyncAction } from "@/components/ui/useAsyncAction";
 import { ActionButton } from "@/components/ui/ActionButton";
+import { useInventoryDiscountPrices } from "@/Modules/Pricing/Source/Features/ManageSales/useInventoryDiscountPrices";
 import { adminCommand } from "@/components/admin/admin-command";
 import { fetchJsonWithDeadline } from "@/lib/http/request-deadline";
 import { useId } from "react";
@@ -337,6 +338,12 @@ function OrdinaryProductForm({
   const uploading = work.pending && workKind === "upload";
 
   const initialTitle = initialData?.name ?? "";
+  const currentPrices = useInventoryDiscountPrices(
+    initialData?.id ? [initialData.id] : [],
+  );
+  const currentSizes = new Map(
+    currentPrices?.products[0]?.sizes.map((size) => [size.price.variantId, size]),
+  );
   const [titleRaw, setTitleRaw] = useState(initialTitle);
 
   const [parsedTitle, setParseResult] = useState<TitleParseResult | null>(null);
@@ -1629,7 +1636,7 @@ function OrdinaryProductForm({
                             htmlFor={`${id}-${variant.draft_id}-salePrice`}
                             className="mb-1 block text-xs text-gray-400"
                           >
-                            Sale Price ($) <RequiredMark />
+                            Regular price ($) <RequiredMark />
                           </label>
                           <input
                             id={`${id}-${variant.draft_id}-salePrice`}
@@ -1650,6 +1657,16 @@ function OrdinaryProductForm({
                             required
                             className="w-full rounded border border-zinc-800/70 bg-zinc-900 px-2 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-red-600 md:px-3 md:text-sm"
                           />
+                          {variant.id &&
+                            currentSizes.get(variant.id)?.price.appliedSale && (
+                              <p className="mt-1 text-xs text-zinc-300">
+                                Current $
+                                {(
+                                  currentSizes.get(variant.id)!.price.unitPriceCents / 100
+                                ).toFixed(2)}{" "}
+                                · {currentSizes.get(variant.id)!.winningScope} discount
+                              </p>
+                            )}
                         </div>
 
                         <div className="w-full md:w-32">

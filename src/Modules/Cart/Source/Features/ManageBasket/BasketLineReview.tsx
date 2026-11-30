@@ -14,6 +14,7 @@ const price = (cents: number) =>
 function ReviewActions({ item }: { item: CartItem }) {
   const { acceptPrice, recheckAvailability } = useCart();
   const [notice, setNotice] = useState("");
+  const sale = item.pricing?.appliedSale;
 
   return (
     <div className="mt-2 text-sm">
@@ -30,7 +31,7 @@ function ReviewActions({ item }: { item: CartItem }) {
             : null}
         {item.previousPriceCents !== undefined &&
           (item.previousPriceCents === item.priceCents
-            ? ` Review the current price of ${price(item.priceCents)}.`
+            ? ` The offer changed. The unit price is still ${price(item.priceCents)}.${sale ? ` ${sale.name} (${sale.percentage}% off) applies.` : ""}`
             : ` The price changed from ${price(item.previousPriceCents)} to ${price(item.priceCents)}.`)}
         {notice}
       </p>
@@ -61,7 +62,9 @@ function ReviewActions({ item }: { item: CartItem }) {
             )
           }
         >
-          Accept updated price
+          {item.previousPriceCents === item.priceCents
+            ? "Accept updated offer"
+            : "Accept updated price"}
         </button>
       )}
     </div>

@@ -1,3 +1,5 @@
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { z } from "zod";
 import { prepareCheckoutRequestSchema } from "@/lib/checkout/checkout-request";
 import {
@@ -65,12 +67,21 @@ const originalRetryReply = z.object({
     expiresAt: z.iso.datetime(),
     lines: z
       .array(
-        z.object({
-          productId: z.uuid(),
-          variantId: z.uuid(),
-          quantity: z.number().int().positive(),
-          unitPriceCents: cents,
-        }),
+        z
+          .object({
+            productId: z.uuid(),
+            variantId: z.uuid(),
+            quantity: z.number().int().positive(),
+            unitPriceCents: cents,
+            price: variantPriceSchema.optional(),
+          })
+          .refine(
+            ({ price, productId, variantId, unitPriceCents }) =>
+              !price ||
+              (price.productId === productId &&
+                price.variantId === variantId &&
+                price.unitPriceCents === unitPriceCents),
+          ),
       )
       .min(1)
       .max(10),
@@ -94,14 +105,32 @@ export async function lookupOriginalPaymentRetry(
   if (!parsed.success || parsed.data.orderId !== original.scope.orderId) return null;
   const expiresAt = Date.parse(parsed.data.originalRetry.expiresAt);
   if (signal.aborted || !original.current() || expiresAt <= Date.now()) return null;
+  const lines = parsed.data.originalRetry.lines;
+  const prices = lines.map(
+    ({ price, productId, variantId, unitPriceCents }) =>
+      price ?? {
+        productId,
+        variantId,
+        unitPriceCents,
+        regularUnitCents: unitPriceCents,
+        savingsUnitCents: 0,
+        appliedSale: null,
+      },
+  );
+  const merchandise = summarizeMerchandise(
+    lines.map(({ quantity }, index) => ({ price: prices[index], quantity })),
+  );
+  if (merchandise.subtotalCents !== parsed.data.totals.subtotalCents) return null;
   return {
     ...original,
     expiresAt,
-    lines: parsed.data.originalRetry.lines,
+    lines,
     quote: {
       completeness: "exact" as const,
       quoteFingerprint: original.payload.quoteFingerprint,
       totals: parsed.data.totals,
+      merchandise,
+      prices,
     },
   };
 }

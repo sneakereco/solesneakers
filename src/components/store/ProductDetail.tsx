@@ -1,7 +1,11 @@
 "use client";
 
+import { requestValidation } from "@/Modules/Cart/Source/Features/ValidateBasket/request-validation";
+import { samePricing } from "@/Modules/Cart/Source/Features/ValidateBasket/reconcile-validation";
+import { needsBasketReview } from "@/Modules/Cart/Source/Contracts/Basket";
+import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { ActionButton } from "@/components/ui/ActionButton";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ProductImage } from "./ProductImage";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 import { ChevronDown } from "lucide-react";
@@ -14,23 +18,20 @@ import {
   captureStockoutView,
   captureVariantSelection,
 } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/triggers";
-import type { StorefrontProduct } from "@/types/domain/product";
+import { ProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/ProductPrice";
+import { useLivePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/use-live-prices";
+import type { PriceBatch } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import type { StorefrontProductDescription } from "@/types/domain/product";
 
 import { SpecialtyProductCard } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/SpecialtyProductCard";
 
 interface ProductDetailProps {
-  product: StorefrontProduct;
+  product: StorefrontProductDescription;
+  priceBatch?: PriceBatch | null;
+  availableVariantIds?: string[];
 }
 
-type AddFeedback = { status: "checking" | "success" | "error" };
-
-const formatPrice = (priceCents: number) =>
-  new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(priceCents / 100);
+type AddStatus = "checking" | "success" | "error";
 
 const getConditionLabel = (condition: string) => {
   if (condition === "used") {
@@ -40,7 +41,11 @@ const getConditionLabel = (condition: string) => {
   return condition.charAt(0).toUpperCase() + condition.slice(1);
 };
 
-export function ProductDetail({ product }: ProductDetailProps) {
+export function ProductDetail({
+  product,
+  priceBatch,
+  availableVariantIds,
+}: ProductDetailProps) {
   if (product.category === "specialty")
     return (
       <SpecialtyProductCard
@@ -51,35 +56,66 @@ export function ProductDetail({ product }: ProductDetailProps) {
           imageUrl:
             (product.images.find((image) => image.is_primary) ?? product.images[0])
               ?.url ?? null,
-          claimable: product.variants.some((variant) => variant.stock > 0),
+          claimable: product.variants.some((variant) => (variant.stock ?? 0) > 0),
         }}
       />
     );
-  return <OrdinaryProductDetail product={product} />;
+  return (
+    <OrdinaryProductDetail
+      key={product.id}
+      product={product}
+      priceBatch={priceBatch}
+      availableVariantIds={availableVariantIds}
+    />
+  );
 }
 
-function OrdinaryProductDetail({ product }: ProductDetailProps) {
+function OrdinaryProductDetail({
+  product,
+  priceBatch,
+  availableVariantIds,
+}: ProductDetailProps) {
   const { addItem, items, isReady, validationStatus, retryValidation } = useCart();
+  const live = useLivePrices(
+    { productIds: [product.id] },
+    priceBatch ?? null,
+    product.id,
+  );
   const cartUnavailable = !isReady && validationStatus === "error";
-  const addInFlight = useRef(false);
-  const [addFeedback, setAddFeedback] = useState<AddFeedback | null>(null);
   const grant = useViewGrant();
   const viewedProductId = useRef<string | null>(null);
+  const availableIds = new Set(
+    live.availableVariantIds ??
+      availableVariantIds ??
+      product.variants.filter((v) => (v.stock ?? 0) > 0).map((v) => v.id),
+  );
+  const { pricing: minimum } = minimumProductPrice(
+    live.batch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
+  );
   const initialVariant =
-    product.variants.find((variant) => variant.stock > 0) ?? product.variants[0];
+    product.variants.find((v) => v.id === minimum?.variantId) ??
+    product.variants.find((v) => availableIds.has(v.id)) ??
+    product.variants[0];
   const initialImageIndex = Math.max(
     0,
     product.images.findIndex((image) => image.is_primary),
   );
 
-  const [selectedVariantId, setSelectedVariantId] = useState(initialVariant?.id ?? "");
+  const [selectedVariantId, setSelectedVariantId] = useState("");
   const selectedSizeIdRef = useRef<string | null>(initialVariant?.size.id ?? null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(initialImageIndex);
   const [showShipping, setShowShipping] = useState(false);
 
   const selectedVariant =
-    product.variants.find((variant) => variant.id === selectedVariantId) ??
-    initialVariant;
+    product.variants.find(
+      (variant) => variant.id === selectedVariantId && availableIds.has(variant.id),
+    ) ?? initialVariant;
+  const price =
+    live.state === "ready"
+      ? live.batch?.prices.find(
+          (row) => row.productId === product.id && row.variantId === selectedVariant?.id,
+        )
+      : undefined;
   const selectedImage =
     product.images[selectedImageIndex] ?? product.images[initialImageIndex];
   const primaryImage = product.images[initialImageIndex];
@@ -89,7 +125,37 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
       )
     : undefined;
   const inCartQuantity = inCartItem?.quantity ?? 0;
-  const canAddMore = selectedVariant ? selectedVariant.stock > inCartQuantity : false;
+  const reviewRequired = Boolean(inCartItem && needsBasketReview(inCartItem));
+  const knownMax = selectedVariant?.stock ?? inCartItem?.maxStock;
+  const canAddMore = Boolean(
+    selectedVariant &&
+      availableIds.has(selectedVariant.id) &&
+      !reviewRequired &&
+      (knownMax === undefined || knownMax > inCartQuantity),
+  );
+  const addOwner = useRef<AbortController | null>(null);
+  const selection = useMemo(
+    () => ({ variantId: selectedVariant?.id, addItem }),
+    [selectedVariant?.id, addItem],
+  );
+  const [feedback, setFeedback] = useState<{
+    selection: typeof selection;
+    batch: PriceBatch | null;
+    status: AddStatus;
+  } | null>(null);
+  const addFeedback =
+    feedback?.selection === selection &&
+    (feedback.status !== "checking" ||
+      (live.state === "ready" && feedback.batch === live.batch))
+      ? feedback
+      : null;
+  useLayoutEffect(
+    () => () => {
+      addOwner.current?.abort();
+      addOwner.current = null;
+    },
+    [selection, live.batch, live.state],
+  );
   const conditionLabel = getConditionLabel(product.condition);
 
   useEffect(() => {
@@ -98,11 +164,17 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
     }
     viewedProductId.current = grant + product.id;
     captureProductViewed(product.id);
-    if (product.variants.length && product.variants.every((v) => v.stock === 0))
+    if (
+      product.variants.length &&
+      (availableVariantIds
+        ? !availableVariantIds.length
+        : product.variants.every((v) => v.stock === 0))
+    )
       captureStockoutView(product.id);
-  }, [grant, product.id, product.variants]);
+  }, [grant, product.id, product.variants, availableVariantIds]);
 
   useEffect(() => {
+    if (!selectedVariantId) return;
     const current = product.variants.find((variant) => variant.id === selectedVariantId);
     if (current) {
       selectedSizeIdRef.current = current.size.id;
@@ -113,39 +185,71 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
     const variantWithSameSize = fallbackSizeId
       ? product.variants.find((variant) => variant.size.id === fallbackSizeId)
       : undefined;
-    const nextVariant =
-      variantWithSameSize ??
-      product.variants.find((variant) => variant.stock > 0) ??
-      product.variants[0];
+    const nextVariant = variantWithSameSize ?? initialVariant ?? product.variants[0];
 
     if (nextVariant && nextVariant.id !== selectedVariantId) {
       selectedSizeIdRef.current = nextVariant.size.id;
       setSelectedVariantId(nextVariant.id);
     }
-  }, [product.variants, selectedVariantId]);
+  }, [product.variants, selectedVariantId, initialVariant]);
 
   const handleAddToCart = async () => {
-    if (addInFlight.current || !isReady || !selectedVariant || !canAddMore) return;
+    if (addOwner.current || !isReady || !selectedVariant || !price || !canAddMore) return;
 
-    addInFlight.current = true;
-    setAddFeedback({ status: "checking" });
+    if (!live.isFresh()) {
+      live.retry();
+      return;
+    }
+    const owner = new AbortController();
+    addOwner.current = owner;
+    const report = (status: AddStatus) =>
+      setFeedback({ status, selection, batch: live.batch });
+    report("checking");
     try {
-      const saved = await addItem({
+      const item = {
         productId: product.id,
         variantId: selectedVariant.id,
         sizeLabel: selectedVariant.size.label,
         brand: product.brand.label,
         name: product.name,
         titleDisplay: product.name,
-        priceCents: selectedVariant.sale_price_cents,
+        priceCents: price.unitPriceCents,
+        pricing: price,
         imageUrl: primaryImage?.url || "/images/logo.png",
-        maxStock: selectedVariant.stock,
-      });
-      setAddFeedback({ status: saved.status === "saved" ? "success" : "error" });
+      };
+      // Quantity is an existing basket validation fact. The public offer
+      // carries only availability, so validate the shopper's intended count.
+      let maxStock = selectedVariant.stock;
+      if (maxStock === undefined) {
+        const checked = await requestValidation(
+          [{ ...item, quantity: inCartQuantity + 1 }],
+          undefined,
+          owner.signal,
+        );
+        const line = checked?.[0];
+        if (owner.signal.aborted) return;
+        if (
+          !line ||
+          line.availability ||
+          !samePricing(line.pricing, price) ||
+          !line.maxStock ||
+          !live.isFresh()
+        ) {
+          report("error");
+          live.retry();
+          return;
+        }
+        maxStock = line.maxStock;
+      }
+      const saved = await addItem(
+        { ...item, maxStock },
+        () => !owner.signal.aborted && live.isFresh(),
+      );
+      if (!owner.signal.aborted) report(saved.status === "saved" ? "success" : "error");
     } catch {
-      setAddFeedback({ status: "error" });
+      if (!owner.signal.aborted) report("error");
     } finally {
-      addInFlight.current = false;
+      if (addOwner.current === owner) addOwner.current = null;
     }
   };
 
@@ -212,7 +316,18 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
           </h1>
 
           <p className="mt-4 text-[1.35rem] font-normal text-zinc-950">
-            {formatPrice(selectedVariant?.sale_price_cents ?? 0)}
+            {price ? (
+              <ProductPrice price={price} />
+            ) : live.state === "refreshing" ? (
+              <span role="status">Updating price…</span>
+            ) : (
+              <span role="alert">
+                Price unavailable.{" "}
+                <button className="underline" type="button" onClick={live.retry}>
+                  Retry price
+                </button>
+              </span>
+            )}
           </p>
 
           <fieldset className="mt-10">
@@ -220,7 +335,7 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
             <div className="mt-3 flex flex-wrap gap-2.5">
               {product.variants.map((variant) => {
                 const isSelected = variant.id === selectedVariant?.id;
-                const isUnavailable = variant.stock <= 0;
+                const isUnavailable = !availableIds.has(variant.id);
                 const sizeLabel =
                   variant.size.label === "N/A" ? "One size" : variant.size.label;
 
@@ -264,22 +379,29 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
             pending={addFeedback?.status === "checking"}
             pendingLabel="Adding…"
             onClick={() => void handleAddToCart()}
-            disabled={!isReady || !selectedVariant || !canAddMore}
+            disabled={!isReady || !selectedVariant || !price || !canAddMore}
             className="mt-7 w-full cursor-pointer bg-zinc-900 px-6 py-4 text-sm font-medium uppercase text-white transition-colors hover:bg-black disabled:cursor-not-allowed disabled:bg-zinc-400"
           >
             {!isReady
               ? cartUnavailable
                 ? "Cart unavailable"
                 : "Loading cart…"
-              : !selectedVariant || selectedVariant.stock <= 0
+              : !selectedVariant || !availableIds.has(selectedVariant.id)
                 ? "Out of Stock"
-                : inCartQuantity > 0
-                  ? canAddMore
-                    ? `Add Another (${inCartQuantity} in cart)`
-                    : "In Cart (Max)"
-                  : "Add to Cart"}
+                : reviewRequired
+                  ? "Review cart"
+                  : inCartQuantity > 0
+                    ? canAddMore
+                      ? `Add Another (${inCartQuantity} in cart)`
+                      : "In Cart (Max)"
+                    : "Add to Cart"}
           </ActionButton>
 
+          {reviewRequired && (
+            <FeedbackLink href="/cart" className="mt-3 inline-block underline">
+              Review this item in your cart
+            </FeedbackLink>
+          )}
           {cartUnavailable && (
             <div className="mt-3 text-sm">
               <p role="alert">We could not load your cart.</p>
@@ -339,7 +461,7 @@ function OrdinaryProductDetail({ product }: ProductDetailProps) {
         open={added || addFeedback?.status === "error"}
         message={added ? "Added to cart." : "Could not add this item. Please try again."}
         tone={added ? "success" : "error"}
-        onClose={() => setAddFeedback(null)}
+        onClose={() => setFeedback(null)}
       />
     </section>
   );

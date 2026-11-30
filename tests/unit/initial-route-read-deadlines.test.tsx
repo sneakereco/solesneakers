@@ -69,7 +69,12 @@ jest.mock("@/lib/supabase/server", () => ({
 }));
 jest.mock("@/lib/auth/session", () => ({
   getServerSession: () => Promise.resolve(null),
-  requireAdmin: jest.fn(() => Promise.resolve({ role: "admin" })),
+  requireAdmin: jest.fn(() =>
+    Promise.resolve({
+      role: "admin",
+      user: { id: "00000000-0000-4000-8000-000000000002" },
+    }),
+  ),
 }));
 jest.mock("@/lib/auth/tenant", () => ({
   ensureTenantId: () => Promise.resolve("tenant"),
@@ -146,7 +151,10 @@ it("cold product detail exits on expiry and distinguishes recovery from confirme
     unit_cost_recorded: true,
   };
   mockProduct.mockResolvedValueOnce({ ...item, variants: [privateVariant] });
-  expect((await ProductPage({ params })).props.product).toStrictEqual(item);
+  expect((await ProductPage({ params })).props.product).toStrictEqual({
+    ...item,
+    variants: [{ size: { id: "s" } }],
+  });
   expect(privateVariant).toMatchObject({
     unit_cost_cents: 3200,
     unit_cost_recorded: true,

@@ -50,7 +50,7 @@ export async function startPublicProductFixture() {
   const unexpected = [];
   const sockets = new Set();
   const timers = new Set();
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://fixture.invalid");
     const send = (rows, status = 200) => {
       const object = request.headers.accept?.includes("vnd.pgrst.object");
@@ -61,6 +61,46 @@ export async function startPublicProductFixture() {
       });
       response.end(JSON.stringify(object ? (rows[0] ?? null) : rows));
     };
+    if (
+      request.method === "POST" &&
+      url.pathname === "/rest/v1/rpc/resolve_store_product_offer"
+    ) {
+      let input;
+      try {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        input = JSON.parse(Buffer.concat(chunks).toString());
+      } catch {
+        return send({ code: "INVALID_SELECTION" }, 400);
+      }
+      const row = products.get(input?.p_product_id);
+      if (
+        !row ||
+        row.category === "specialty" ||
+        !row.is_active ||
+        row.is_out_of_stock ||
+        row.archived_at
+      )
+        return send({ code: "PRODUCT_UNAVAILABLE" }, 404);
+      return send({
+        batch: {
+          evaluatedAt: new Date().toISOString(),
+          nextChangeAt: null,
+          pricingRevision: "1",
+          prices: row.variants.map((variant) => ({
+            productId: row.id,
+            variantId: variant.id,
+            regularUnitCents: variant.sale_price_cents,
+            unitPriceCents: variant.sale_price_cents,
+            savingsUnitCents: 0,
+            appliedSale: null,
+          })),
+        },
+        availableVariantIds: row.variants
+          .filter((variant) => variant.stock > 0)
+          .map((variant) => variant.id),
+      });
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       unexpected.push({ method: request.method, path: url.pathname });
       return send({ code: "FIXTURE_UNEXPECTED" }, 500);

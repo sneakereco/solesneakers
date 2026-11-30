@@ -73,6 +73,20 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       ],
     ],
     [
+      "discount-flow",
+      [
+        "--test",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/discount-flow.browser.test.mjs",
+      ],
+    ],
+    [
+      "price-freshness",
+      [
+        "--test",
+        "src/Modules/Pricing/Tests/Features/ResolvePrices/price-freshness.browser.test.mjs",
+      ],
+    ],
+    [
       "guest-context",
       [
         "--test",
@@ -109,6 +123,8 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       "identity-and-validation",
       "original-units",
       "availability",
+      "discount-flow",
+      "price-freshness",
       "guest-context",
       "observations",
       "final-payment",
@@ -202,7 +218,7 @@ test("four browser shards retain the exact complete commands and fault options",
   }
   const ordered = (calls) => [...calls].sort(([a], [b]) => a.localeCompare(b));
   assert.deepEqual(ordered(combined), ordered(full.slice(1)));
-  assert.equal(new Set(combined.map(([name]) => name)).size, 18);
+  assert.equal(new Set(combined.map(([name]) => name)).size, 20);
 });
 
 test("browser fault injection remains a failing gate on its owning shard", async () => {

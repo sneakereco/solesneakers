@@ -139,7 +139,8 @@ async function observe(options: Options = {}) {
               count:
                 exact &&
                 filters.order_id === orderId &&
-                columns === "id, order_id, product_id, variant_id, quantity"
+                columns ===
+                  "id, order_id, product_id, variant_id, product_name, quantity, unit_price, line_total, pricing_snapshot"
                   ? (options.count ?? 1)
                   : null,
               error: options.readError ? Error("read failed") : null,

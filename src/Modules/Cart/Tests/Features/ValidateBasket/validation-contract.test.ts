@@ -84,3 +84,81 @@ test.each([
     ).toBeUndefined();
   },
 );
+
+const regularPrice = {
+  ...pair,
+  regularUnitCents: row.priceCents,
+  unitPriceCents: row.priceCents,
+  savingsUnitCents: 0,
+  appliedSale: null,
+};
+const current = { ...row, pricing: regularPrice };
+test("same-net sale terms need review only when a previous snapshot exists", async () => {
+  const sale = {
+    ...regularPrice,
+    regularUnitCents: 2000,
+    savingsUnitCents: 200,
+    appliedSale: {
+      id: "33333333-3333-4333-8333-333333333333",
+      revision: 2,
+      name: "New terms",
+      percentage: 10,
+    },
+  };
+  jest
+    .spyOn(global, "fetch")
+    .mockImplementation(() =>
+      Promise.resolve(Response.json({ items: [{ ...row, pricing: sale }], removed: [] })),
+    );
+  const upgraded = (await requestValidation([row]))?.[0];
+  expect(upgraded?.pricing).toEqual(sale);
+  expect(upgraded?.previousPriceCents).toBeUndefined();
+  const changed = (await requestValidation([current]))?.[0];
+  expect(changed).toMatchObject({ pricing: sale, previousPriceCents: row.priceCents });
+  const previousSale = {
+    ...sale,
+    appliedSale: { ...sale.appliedSale, revision: 1, name: "Earlier terms" },
+  };
+  expect(
+    (await requestValidation([{ ...row, pricing: previousSale }]))?.[0]
+      .previousPriceCents,
+  ).toBe(row.priceCents);
+});
+test.each([
+  { ...regularPrice, productId: pair.variantId },
+  { ...regularPrice, unitPriceCents: row.priceCents - 1 },
+  { ...regularPrice, version: 1 },
+])("ignores invalid nested pricing in a response %#", async (pricing) => {
+  expect(await run({ items: [{ ...row, pricing }], removed: [] })).toBeUndefined();
+});
+test("ignores disagreement between facts and the legacy projection", async () => {
+  expect(
+    await run({
+      items: [current],
+      removed: [],
+      contractVersion: 2,
+      lineState: [
+        {
+          ...state,
+          availability: "available",
+          reason: "available",
+          availableQuantity: 3,
+          facts: {
+            ...row,
+            pricing: {
+              ...regularPrice,
+              regularUnitCents: 2000,
+              savingsUnitCents: 200,
+              appliedSale: {
+                id: "33333333-3333-4333-8333-333333333333",
+                revision: 1,
+                name: "Sale",
+                percentage: 10,
+              },
+            },
+          },
+        },
+      ],
+    }),
+  ).toBeUndefined();
+});

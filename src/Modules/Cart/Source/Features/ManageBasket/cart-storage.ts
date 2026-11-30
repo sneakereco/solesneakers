@@ -21,6 +21,7 @@ import type {
   PurchaseLine,
 } from "../../Contracts/Basket";
 import type { ValidationOrder } from "../ValidateBasket/validation-contract";
+import { priceTermsChanged, samePricing } from "../ValidateBasket/reconcile-validation";
 import { requestValidation } from "../ValidateBasket/request-validation";
 
 import {
@@ -369,7 +370,8 @@ export class BasketStorage {
             rows.map((row) => {
               if (
                 pairKey(row.item) !== pairKey(line) ||
-                row.item.priceCents !== line.priceCents
+                row.item.priceCents !== line.priceCents ||
+                !samePricing(row.item.pricing, line.pricing)
               )
                 return row;
               const item = { ...row.item };
@@ -651,12 +653,12 @@ export class BasketStorage {
     this.sync(observed);
     return !expected || sameSnapshot(committed, observed);
   }
-  private mutation(snapshot: Snapshot, rows: SavedLine[]) {
+  private mutation(snapshot: Snapshot, rows: SavedLine[], eligible = this.observed) {
     const hasProof = this.area.getItem(this.proofKey) !== null;
     const hasLineage = snapshot.rows.some((r) => r.units !== undefined);
     // Legacy baskets initialize lazily. This also permits a reducing edit near the
     // ordinary storage limit before checkout has ever allocated unit identities.
-    if (!hasProof && !hasLineage) return this.save(rows);
+    if (!hasProof && !hasLineage) return this.save(rows, false, eligible);
     const invalidate =
       !snapshot.complete ||
       snapshot.raw === null ||
@@ -665,6 +667,7 @@ export class BasketStorage {
     return this.save(
       rows.map((row) => initialize(snapshot.complete ? row : { item: row.item })),
       hasProof && invalidate,
+      eligible,
     );
   }
   private async mutate(
@@ -690,41 +693,58 @@ export class BasketStorage {
       );
     });
   }
-  async addItem(item: Omit<CartItem, "quantity">) {
+  async addItem(item: Omit<CartItem, "quantity">, eligible?: () => boolean) {
+    const currentOffer = () => this.observed() && (eligible?.() ?? true);
     return this.mutate(() => {
+      if (!currentOffer()) return false;
       const current = this.read();
       const row = current.rows.find((r) => pairKey(r.item) === pairKey(item));
+      const raw = JSON.stringify([{ ...item, quantity: 1 }]);
+      if (raw.length > maxSavedLength) return "unavailable";
+      const clean = decodeSavedBasket(raw);
+      if (!clean.complete) return false;
       if (!row) {
         if (item.maxStock !== undefined && item.maxStock <= 0) return false;
-        const raw = JSON.stringify([{ ...item, quantity: 1 }]);
-        if (raw.length > maxSavedLength) return "unavailable";
-        const clean = decodeSavedBasket(raw);
-        return (
-          clean.complete &&
-          this.mutation(current, [...current.rows, { item: clean.items[0] }])
+        return this.mutation(
+          current,
+          [...current.rows, { item: clean.items[0] }],
+          currentOffer,
         );
       }
       if (row.item.availability || row.item.orderScoped) return false;
+      if (row.item.pricing && !item.pricing && row.item.priceCents !== item.priceCents)
+        return false;
       const maxStock = item.maxStock ?? row.item.maxStock;
-      if (maxStock !== undefined && row.item.quantity > maxStock) {
+      const shortage = maxStock !== undefined && row.item.quantity > maxStock;
+      const priceChanged = priceTermsChanged(row.item, item);
+      const updated = {
+        ...row.item,
+        maxStock,
+        priceCents: item.priceCents,
+        pricing: item.pricing ?? row.item.pricing,
+      };
+      if (shortage || priceChanged) {
+        if (shortage) updated.availability = "unavailable";
+        if (priceChanged) updated.previousPriceCents ??= row.item.priceCents;
         const recorded = this.mutation(
           current,
           current.rows.map((entry) =>
-            entry === row
-              ? { ...row, item: { ...row.item, maxStock, availability: "unavailable" } }
-              : entry,
+            entry === row ? { ...row, item: updated } : entry,
           ),
+          currentOffer,
         );
         return recorded === "unavailable" ? "unavailable" : false;
       }
+      if (row.item.previousPriceCents !== undefined) return false;
       const quantity = row.item.quantity + 1;
       if (maxStock !== undefined && quantity > maxStock) return false;
       if (!Number.isSafeInteger(quantity)) return false;
-      const resized = resize(row, { ...row.item, quantity, maxStock });
+      const resized = resize(row, { ...updated, quantity });
       if (row.units && !resized.units) return "unavailable";
       return this.mutation(
         current,
         current.rows.map((r) => (r === row ? resized : r)),
+        currentOffer,
       );
     });
   }

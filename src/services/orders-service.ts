@@ -8,9 +8,16 @@ import { OrdersRepository } from "@/repositories/orders-repo";
 import { OrderEventsRepository } from "@/repositories/order-events-repo";
 import { OrderAccessTokenService } from "@/services/order-access-token-service";
 import type { OrderStatusResponse } from "@/types/domain/checkout";
-import { readOrderFinancialEvidence } from "@/Modules/Orders/Source/Features/OrderStatus/financial-evidence";
-import { classifyObservedOrder } from "@/Modules/Checkout/Source/Features/Outcomes/outcome-contract";
-import { readPurchasedLines } from "@/Modules/Orders/Source/Features/OrderStatus/purchased-lines";
+import {
+  confirmedAccountReceipts,
+  hasConfirmedReceipt,
+  readOrderFinancialEvidence,
+} from "@/Modules/Orders/Source/Features/OrderStatus/financial-evidence";
+import { readPurchaseReceipt } from "@/Modules/Orders/Source/Features/OrderStatus/purchased-lines";
+import {
+  hasStoredOrderPrice,
+  readReceiptPricing,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import type { Tables } from "@/types/db/database.types";
 import { SUPPORT_EMAIL } from "@/config/constants/mail";
 import { PICKUP_INSTRUCTIONS } from "@/config/pickup";
@@ -113,14 +120,7 @@ export class OrdersService {
       order.checkout_financial_review ||
         (financial.source === "ledger" && financial.snapshot.reviewReason),
     );
-    const confirmed =
-      classifyObservedOrder({
-        id: order.id,
-        status,
-        total,
-        financial,
-        financialReview,
-      }) === "confirmed";
+    const confirmed = hasConfirmedReceipt(order, financial);
     if (
       order.fulfillment !== null &&
       order.fulfillment !== "ship" &&
@@ -132,31 +132,34 @@ export class OrdersService {
         ? (order.pickup_instructions ?? PICKUP_INSTRUCTIONS.join("\n"))
         : null;
 
-    const purchasedLines = await readPurchasedLines(
+    const subtotal = monetaryAmount(order.subtotal);
+    const { purchasedLines, pricing } = await readPurchaseReceipt(
       {
         orderId: order.id,
         authorizedAccess: confirmed
           ? {
               orderId: order.id,
-              status: order.status ?? "pending",
+              status,
               financialReview,
             }
           : null,
       },
       client,
+      subtotal,
     );
     return {
       id: order.id,
       financialReview,
       financial,
-      subtotal: monetaryAmount(order.subtotal),
+      subtotal,
+      ...(pricing ? { pricing } : {}),
       shipping: monetaryAmount(order.shipping),
       tax: monetaryAmount(order.tax_amount),
       total,
       purchasedLines,
       ...(purchasedLines ? { purchasedItems: purchasedLines } : {}),
       customerId: authorized.user_id,
-      status: order.status ?? "pending",
+      status,
       fulfillment: order.fulfillment,
       updatedAt: order.updated_at?.toString() ?? order.created_at?.toString() ?? "",
       events: events.map((event) => ({
@@ -170,7 +173,26 @@ export class OrdersService {
   }
 
   async listOrdersForUser(userId: string) {
-    return this.ordersRepo.listOrdersForUser(userId);
+    const orders = await this.ordersRepo.listOrdersForUser(userId);
+    const candidates = orders.filter(
+      (order) =>
+        order.user_id === userId &&
+        (order.status === "paid" || order.status === "shipped") &&
+        !order.checkout_financial_review &&
+        order.items.some(hasStoredOrderPrice),
+    );
+    const confirmed = await confirmedAccountReceipts(
+      userId,
+      candidates,
+      this.adminSupabase,
+    );
+    return orders.map((order) => ({
+      ...order,
+      items: order.items.map(({ pricing_snapshot: _snapshot, ...item }) => item),
+      ...(confirmed.has(order.id)
+        ? { pricing: readReceiptPricing(order.items, monetaryAmount(order.subtotal)) }
+        : {}),
+    }));
   }
 
   async getOrderById(orderId: string) {

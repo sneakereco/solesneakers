@@ -1,7 +1,14 @@
 "use client";
 import { BasketAccessNotice, type ValidationOrder } from "@/Modules/Cart/Source/Client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/contexts/SessionContext";
 import { useCheckoutOwnerAccess } from "@/Modules/Checkout/Source/Features/Preparation/use-checkout-owner-access";
@@ -17,6 +24,9 @@ import { withRequestDeadline } from "@/lib/http/request-deadline";
 import { inventoryConflict } from "@/Modules/Checkout/Source/Features/Preparation/reservation-contract";
 import { provenConflictMessage, needsBasketReview } from "@/Modules/Cart/Source/Client";
 import { useCart } from "@/components/cart/CartProvider";
+import type { CartItem } from "@/types/domain/cart";
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { CheckoutContactSection } from "@/components/checkout/CheckoutContactSection";
 import { CheckoutDeliverySection } from "@/components/checkout/CheckoutDeliverySection";
 import { CheckoutHeader } from "@/components/checkout/CheckoutHeader";
@@ -98,12 +108,67 @@ function normalizedAddress(address: CheckoutAddressForm): CheckoutPaymentAddress
   return parsed.success ? { ...parsed.data, line2: parsed.data.line2 ?? null } : null;
 }
 
+const quoteCents = z.number().int().nonnegative();
 function isCents(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return quoteCents.safeParse(value).success;
+}
+const quoteTotals = z.strictObject({
+  subtotalCents: quoteCents,
+  shippingCents: quoteCents,
+  totalCents: quoteCents,
+});
+const quotePricing = {
+  merchandise: z.strictObject({
+    regularSubtotalCents: quoteCents,
+    savingsCents: quoteCents,
+    subtotalCents: quoteCents,
+  }),
+  prices: z.array(variantPriceSchema),
+};
+const checkoutQuoteReply = z.discriminatedUnion("completeness", [
+  z.strictObject({
+    completeness: z.literal("exact"),
+    totals: quoteTotals.extend({ taxCents: quoteCents }),
+    quoteFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    ...quotePricing,
+  }),
+  z.strictObject({
+    completeness: z.literal("preliminary"),
+    totals: quoteTotals.extend({ taxCents: z.null() }),
+    quoteFingerprint: z.null(),
+    ...quotePricing,
+  }),
+]);
+
+type ObservedCheckoutLine = Pick<CartItem, "productId" | "variantId" | "priceCents">;
+
+class CheckoutCartPriceChanged extends CheckoutCartUnavailable {
+  constructor() {
+    super("Cart prices changed. Review your cart before paying.");
+  }
 }
 
-async function requestCheckoutQuote(
+function assertQuoteMatchesObservedCart(
+  quote: CheckoutQuoteResponse,
+  observedItems: readonly ObservedCheckoutLine[],
+) {
+  if (
+    quote.prices.length !== observedItems.length ||
+    !quote.prices.every(({ productId, variantId, unitPriceCents }, index) => {
+      const observed = observedItems[index];
+      return (
+        observed.productId === productId &&
+        observed.variantId === variantId &&
+        observed.priceCents === unitPriceCents
+      );
+    })
+  )
+    throw new CheckoutCartPriceChanged();
+}
+
+export async function requestCheckoutQuote(
   input: CheckoutQuoteRequest,
+  observedItems: readonly ObservedCheckoutLine[],
   signal?: AbortSignal,
 ): Promise<CheckoutQuoteResponse> {
   return withRequestDeadline(async (requestSignal) => {
@@ -117,23 +182,56 @@ async function requestCheckoutQuote(
     if (!response.ok) {
       throw new Error(data?.error || "Unable to calculate checkout totals");
     }
-    const totals = data?.totals;
-    const exact =
-      data?.completeness === "exact" &&
-      isCents(totals?.taxCents) &&
-      typeof data.quoteFingerprint === "string" &&
-      data.quoteFingerprint.length > 0;
-    const preliminary =
-      data?.completeness === "preliminary" &&
-      totals?.taxCents === null &&
-      data.quoteFingerprint === null;
+    const invalid = () => new Error("Unable to verify checkout totals.");
+    const parsed = checkoutQuoteReply.safeParse(data);
+    if (!parsed.success) throw invalid();
+    const { prices, merchandise, totals } = parsed.data;
     if (
-      (!exact && !preliminary) ||
-      ![totals?.subtotalCents, totals?.shippingCents, totals?.totalCents].every(isCents)
+      prices.length !== input.items.length ||
+      !prices.every(
+        (price, i) =>
+          price.productId === input.items[i].productId &&
+          price.variantId === input.items[i].variantId,
+      )
     )
-      throw Error("Unable to verify checkout totals.");
-    return data as CheckoutQuoteResponse;
+      throw invalid();
+    const expected = summarizeMerchandise(
+      prices.map((price, i) => ({
+        quantity: input.items[i].quantity,
+        price,
+      })),
+    );
+    if (
+      merchandise.regularSubtotalCents !== expected.regularSubtotalCents ||
+      merchandise.savingsCents !== expected.savingsCents ||
+      merchandise.subtotalCents !== expected.subtotalCents ||
+      totals.subtotalCents !== expected.subtotalCents ||
+      totals.totalCents !==
+        totals.subtotalCents + totals.shippingCents + (totals.taxCents ?? 0)
+    )
+      throw invalid();
+    assertQuoteMatchesObservedCart(parsed.data, observedItems);
+    return parsed.data;
   }, signal);
+}
+
+export function checkoutBasketKey(items: readonly CartItem[]) {
+  return JSON.stringify(
+    items.map((item) => [
+      item.productId,
+      item.variantId,
+      item.quantity,
+      item.priceCents,
+      item.availability,
+      item.previousPriceCents,
+      item.pricing?.regularUnitCents,
+      item.pricing?.savingsUnitCents,
+      item.pricing?.appliedSale?.id,
+      item.pricing?.appliedSale?.revision,
+      item.pricing?.appliedSale?.name,
+      item.pricing?.appliedSale?.percentage,
+    ]),
+  );
 }
 
 type CheckoutPreparePayload = {
@@ -264,16 +362,7 @@ function OwnerCheckout({
   const lookupFlight = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => lookupFlight.current?.abort(), []);
   const stockBlocked = items.some(needsBasketReview);
-  const basketKey = JSON.stringify(
-    items.map((i) => [
-      i.productId,
-      i.variantId,
-      i.quantity,
-      i.priceCents,
-      i.availability,
-      i.previousPriceCents,
-    ]),
-  );
+  const basketKey = checkoutBasketKey(items);
   const currentBasket = useRef(basketKey);
   const latestCart = useRef(cart);
   const captureView = useRef(cart.captureForCheckout);
@@ -472,15 +561,54 @@ function OwnerCheckout({
     needsRecovery,
   });
 
+  const quoteObservation = useMemo(
+    () => ({ key: quoteKey, observation: isCurrent }),
+    [quoteKey, isCurrent],
+  );
+  const activeQuoteObservation = useRef<typeof quoteObservation | null>(null);
+  useLayoutEffect(() => {
+    activeQuoteObservation.current = quoteObservation;
+    return () => {
+      activeQuoteObservation.current = null;
+    };
+  }, [quoteObservation]);
+
+  const priceRefresh = useRef<typeof quoteObservation | null>(null);
+  const reconcileChangedQuote = useCallback(
+    (error: CheckoutCartPriceChanged, requestId: number) => {
+      if (
+        activeQuoteObservation.current !== quoteObservation ||
+        requestSequence.current !== requestId ||
+        !isCurrent() ||
+        currentBasket.current !== basketKey
+      )
+        return;
+      const shouldRefresh = priceRefresh.current !== quoteObservation;
+      requestSequence.current += 1;
+      setResolvedQuote(quoteObservation);
+      setQuoteState({ status: "error", message: error.message });
+      // A validation returning the same values can restart the quote effect.
+      // Keep the retry control visible if its new quote still disagrees.
+      if (!shouldRefresh) return;
+      priceRefresh.current = quoteObservation;
+      void latestCart.current.recheckAvailability().catch(() => false);
+    },
+    [basketKey, isCurrent, quoteObservation],
+  );
+
   useEffect(() => {
     if (!isReady || checkoutItems.length === 0 || stockBlocked || needsRecovery) {
       return;
     }
     const requestId = ++requestSequence.current;
     const controller = new AbortController();
+    const currentRequest = () =>
+      !controller.signal.aborted &&
+      requestSequence.current === requestId &&
+      activeQuoteObservation.current === quoteObservation;
     const delay = fulfillment === "ship" && shippingAddress ? 300 : 0;
     const timer = window.setTimeout(() => {
-      if (!isCurrent()) return;
+      if (!currentRequest() || !isCurrent()) return;
       setQuoteState((current) => ({
         status: "loading",
         quote: current.quote,
@@ -491,19 +619,22 @@ function OwnerCheckout({
           fulfillment,
           shippingAddress,
         },
+        items,
         controller.signal,
       )
         .then((quote) => {
-          if (!controller.signal.aborted && requestSequence.current === requestId) {
-            setResolvedQuote({ key: quoteKey, observation: isCurrent });
+          if (currentRequest()) {
+            setResolvedQuote(quoteObservation);
             setQuoteState({ status: "ready", quote });
           }
         })
         .catch((error: unknown) => {
-          if (controller.signal.aborted || requestSequence.current !== requestId) {
+          if (!currentRequest()) return;
+          if (error instanceof CheckoutCartPriceChanged) {
+            reconcileChangedQuote(error, requestId);
             return;
           }
-          setResolvedQuote({ key: quoteKey, observation: isCurrent });
+          setResolvedQuote(quoteObservation);
           setQuoteState({
             status: "error",
             message:
@@ -518,12 +649,14 @@ function OwnerCheckout({
       window.clearTimeout(timer);
       controller.abort();
     };
-    // quoteKey is the canonical trigger and prevents stale address responses.
+    // The quote observation changes with the canonical request and verified owner.
   }, [
     isReady,
     isCurrent,
-    quoteKey,
+    quoteObservation,
     checkoutItems,
+    items,
+    reconcileChangedQuote,
     fulfillment,
     shippingAddress,
     stockBlocked,
@@ -532,10 +665,7 @@ function OwnerCheckout({
 
   // A matching basket can return before the quote from its new observation does.
   const quotePending =
-    !isReady ||
-    resolvedQuote?.key !== quoteKey ||
-    resolvedQuote.observation !== isCurrent ||
-    quoteState.status === "loading";
+    !isReady || resolvedQuote !== quoteObservation || quoteState.status === "loading";
   const requireOwner = useCheckoutOwnerAccess(
     initialData.ownerId,
     quotePending && !stockBlocked && !needsRecovery,
@@ -565,6 +695,40 @@ function OwnerCheckout({
     setAddress((current) => ({ ...current, [field]: value }));
   }
 
+  function requireObservedQuote(quote: CheckoutQuoteResponse) {
+    try {
+      assertQuoteMatchesObservedCart(quote, items);
+    } catch (error) {
+      if (error instanceof CheckoutCartPriceChanged)
+        reconcileChangedQuote(error, requestSequence.current);
+      throw error;
+    }
+  }
+
+  async function requestWalletQuote(
+    nextAddress: WalletShippingDestination | CheckoutPaymentAddress,
+  ) {
+    const requestId = requestSequence.current;
+    const quote = await requestCheckoutQuote(
+      {
+        items: checkoutItems,
+        fulfillment: "ship",
+        shippingAddress: nextAddress,
+      },
+      items,
+    ).catch((error: unknown) => {
+      if (error instanceof CheckoutCartPriceChanged)
+        reconcileChangedQuote(error, requestId);
+      throw error;
+    });
+    await requireOwner();
+    if (basketKey !== currentBasket.current)
+      throw new CheckoutCartUnavailable(
+        "Your cart changed. Review your items before paying.",
+      );
+    return quote;
+  }
+
   async function quoteWalletShippingDestination(nextAddress: WalletShippingDestination) {
     await requireOwner();
     if (originalRetry) {
@@ -580,12 +744,7 @@ function OwnerCheckout({
         throw Error("Use the original shipping address for this payment.");
       return { quote: originalRetry.quote };
     }
-    const nextQuote = await requestCheckoutQuote({
-      items: checkoutItems,
-      fulfillment: "ship",
-      shippingAddress: nextAddress,
-    });
-    await requireOwner();
+    const nextQuote = await requestWalletQuote(nextAddress);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate shipping for this destination.");
     }
@@ -611,12 +770,7 @@ function OwnerCheckout({
         buyerEmail: walletEmail,
       };
     }
-    const nextQuote = await requestCheckoutQuote({
-      items: checkoutItems,
-      fulfillment: "ship",
-      shippingAddress: nextAddress,
-    });
-    await requireOwner();
+    const nextQuote = await requestWalletQuote(nextAddress);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate an exact total for this address.");
     }
@@ -641,6 +795,7 @@ function OwnerCheckout({
     assertCurrentBasket();
     const selectedQuote = context.quote ?? exactQuote;
     if (!selectedQuote) throw Error("Complete your address to calculate your total.");
+    requireObservedQuote(selectedQuote);
     const selectedAddress = context.shippingAddress ?? shippingAddress;
     const { response, data } = await postCheckoutJson(
       "/api/checkout/review",
@@ -750,6 +905,7 @@ function OwnerCheckout({
     if (!buyerEmail || !selectedQuote) {
       throw new Error("Complete your contact and delivery details before paying.");
     }
+    if (!originalRetry) requireObservedQuote(selectedQuote);
     if (fulfillment === "ship" && !selectedShippingAddress) {
       throw new Error("Enter a complete US shipping address before paying.");
     }

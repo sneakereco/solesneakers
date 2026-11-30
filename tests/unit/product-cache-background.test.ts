@@ -1,6 +1,7 @@
 import { generateMetadata } from "@/app/(store)/store/[productId]/page";
 let mockRefresh: () => Promise<unknown>;
 let mockSignal: AbortSignal;
+jest.mock("next/server", () => ({ connection: async () => {} }));
 jest.mock("next/cache", () => ({
   unstable_cache: (read: () => Promise<unknown>) => () => {
     mockRefresh = read;

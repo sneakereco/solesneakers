@@ -1,12 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
-jest.mock("next/image", () => ({
-  __esModule: true,
-  default: (props: { alt: string; src: string }) => (
-    <img alt={props.alt} src={props.src} />
-  ),
-}));
 jest.mock("@/components/cart/CartProvider", () => ({
   useCart: () => ({
     access: "ready",
@@ -26,6 +20,7 @@ jest.mock("@/components/cart/CartProvider", () => ({
     removeItem: jest.fn(),
     updateQuantity: jest.fn(),
     total: 10000,
+    merchandise: { regularSubtotalCents: 10000, savingsCents: 0, subtotalCents: 10000 },
     isReady: true,
   }),
 }));
@@ -45,6 +40,8 @@ describe("CartPage checkout", () => {
     expect(html).toContain("air-runner.jpg");
     expect(html).toContain('href="/checkout"');
     expect(html).toContain("Checkout");
+    expect(html).toContain("$100.00");
+    expect(html).not.toContain("Regular subtotal");
     expect(html).not.toContain("Local pickup");
     expect(html).not.toContain("Continue to secure payment");
   });

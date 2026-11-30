@@ -4,6 +4,7 @@ import {
 } from "@/lib/square/checkout-order-payload";
 
 const item = {
+  pricing: null,
   productId: "product-1",
   variantId: "variant-1",
   quantity: 1,
@@ -167,4 +168,36 @@ describe("Square checkout order payload", () => {
       totalCents: 28_563,
     });
   });
+});
+
+it("uses the 51-cent net unit twice and preserves Square tax calculation", () => {
+  const order = buildSquareCheckoutOrder("LOCATION", {
+    fulfillment: "pickup",
+    subtotalCents: 102,
+    shippingCents: 0,
+    shippingAddress: null,
+    items: [{ ...item, quantity: 2, unitPriceCents: 51, lineTotalCents: 102 }],
+  });
+  expect(order.lineItems?.[0]).toMatchObject({
+    quantity: "2",
+    basePriceMoney: { amount: 51n, currency: "USD" },
+  });
+  expect(order).not.toHaveProperty("discounts");
+  expect(order.lineItems?.[0]).not.toHaveProperty("appliedDiscounts");
+  expect(order.pricingOptions).toEqual({
+    autoApplyTaxes: true,
+    autoApplyDiscounts: false,
+  });
+});
+
+it("refuses to calculate or create with a line total inconsistent with the accepted net units", () => {
+  expect(() =>
+    buildSquareCheckoutOrder("LOCATION", {
+      fulfillment: "pickup",
+      subtotalCents: 101,
+      shippingCents: 0,
+      shippingAddress: null,
+      items: [{ ...item, quantity: 2, unitPriceCents: 51, lineTotalCents: 101 }],
+    }),
+  ).toThrow("square_checkout_order_subtotal_mismatch");
 });

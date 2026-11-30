@@ -1,6 +1,8 @@
 // src/lib/validation/storefront.ts
 import { z } from "zod";
 
+export { priceSelectionSchema as storePriceSelectionSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+
 const stringList = z.array(z.string().trim().min(1)).default([]);
 
 export const storeProductsQuerySchema = z

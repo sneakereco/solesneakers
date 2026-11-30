@@ -30,7 +30,8 @@ export function createCheckoutQuoteDependencies(
     findTenantId: () => tenants.getFirstTenantId(),
     getAccess: assertCheckoutOpen,
     verifyBrowser: verifyCheckoutBrowser,
-    resolveCart: (tenantId, items) => resolveCheckoutCart(products, tenantId, items),
+    resolveCart: (tenantId, items) =>
+      resolveCheckoutCart(products, tenantId, items, "catalog", request.signal),
     quote: (input) => pricing.quote(input),
     calculateSquareOrder: async (input) => {
       const ip = getTrustedClientIp(request);

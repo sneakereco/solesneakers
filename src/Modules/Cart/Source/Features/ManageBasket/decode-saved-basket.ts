@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { basketImage, shortage } from "../ValidateBasket/validation-contract";
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import {
+  basketImage,
+  priceMatchesLine,
+  shortage,
+} from "../ValidateBasket/validation-contract";
 import { decodeUnits, uniqueLines, type SavedLine } from "./purchase-capture";
 
 import type { BasketRepairReason, CartItem } from "../../Contracts/Basket";
@@ -20,21 +25,24 @@ export function checkSavedCount(count: number) {
 }
 
 // Older saved lines can lack the optional stock cap or a usable image.
-const storedLine = z.object({
-  productId: z.string().min(1),
-  variantId: z.string().min(1),
-  sizeLabel: z.string(),
-  brand: z.string(),
-  name: z.string(),
-  titleDisplay: z.string(),
-  priceCents: z.number().int().nonnegative(),
-  quantity: z.number().int().positive(),
-  imageUrl: z.string().nullish(),
-  orderScoped: z.literal(true).optional(),
-  availability: shortage.optional(),
-  previousPriceCents: z.number().int().nonnegative().optional(),
-  maxStock: z.number().int().nonnegative().optional(),
-});
+const storedLine = z
+  .object({
+    productId: z.string().min(1),
+    variantId: z.string().min(1),
+    sizeLabel: z.string(),
+    brand: z.string(),
+    name: z.string(),
+    titleDisplay: z.string(),
+    priceCents: z.number().int().nonnegative(),
+    pricing: variantPriceSchema.optional(),
+    quantity: z.number().int().positive(),
+    imageUrl: z.string().nullish(),
+    orderScoped: z.literal(true).optional(),
+    availability: shortage.optional(),
+    previousPriceCents: z.number().int().nonnegative().optional(),
+    maxStock: z.number().int().nonnegative().optional(),
+  })
+  .refine((line) => priceMatchesLine(line.pricing, line));
 
 export function decodeSavedBasket(raw: string | null): {
   items: CartItem[];

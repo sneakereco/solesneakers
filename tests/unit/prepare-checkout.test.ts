@@ -1,3 +1,4 @@
+import { lookupOriginalPaymentRetry } from "@/Modules/Checkout/Source/Features/Outcomes/original-order-recovery";
 import { prepareCheckoutHandler } from "@/lib/checkout/prepare-checkout";
 import { CheckoutPreparationRepository } from "@/Modules/Checkout/Source/Features/Preparation/reservation-repository";
 import { createClient } from "@supabase/supabase-js";
@@ -260,6 +261,39 @@ describe("prepareCheckoutHandler", () => {
     });
     return { deps, body, existing };
   }
+
+  it("resumes the stored discount after a sale stops without re-reading live pricing", async () => {
+    const { deps, body, existing } = await existingCheckout(3);
+    const pricing = {
+      version: 1 as const,
+      productId: PRODUCT_ID,
+      variantId: VARIANT_ID,
+      regularUnitCents: 12500,
+      savingsUnitCents: 2500,
+      unitPriceCents: 10000,
+      appliedSale: { id: IDEMPOTENCY_KEY, revision: 1, name: "Winter", percentage: 20 },
+    };
+    existing.items = [{ ...existing.items[0], pricing }];
+    deps.resolveCart.mockRejectedValue(Error("sale ended"));
+    const totals = {
+      subtotalCents: 10000,
+      shippingCents: 1000,
+      taxCents: 800,
+      totalCents: 11800,
+    };
+    const fingerprint = createCheckoutQuoteFingerprint({
+      items: existing.items,
+      fulfillment: "ship",
+      shippingAddress: body.shippingAddress,
+      totals,
+    });
+    const response = await prepareCheckoutHandler(request(fingerprint), deps);
+    expect(response.status).toBe(200);
+    expect(deps.resolveCart).not.toHaveBeenCalled();
+    expect(deps.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ items: existing.items, ...totals }),
+    );
+  });
 
   it("requires merchant access for an unattached ordinary resume while allocation pause still permits completion", async () => {
     for (const locked of [true, false]) {
@@ -1230,4 +1264,79 @@ it("preserves inventory reason from a structured reservation RPC error", async (
   });
   expect(result.status).toBe(503);
   expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ reason: "inventory" }));
+});
+
+describe("qualified original retry pricing", () => {
+  const price = {
+    productId: PRODUCT_ID,
+    variantId: VARIANT_ID,
+    unitPriceCents: 10000,
+    savingsUnitCents: 2500,
+    regularUnitCents: 12500,
+    appliedSale: { id: IDEMPOTENCY_KEY, revision: 1, name: "Winter", percentage: 20 },
+  };
+  async function lookup(lineEvidence: Record<string, unknown>) {
+    const orderId = IDEMPOTENCY_KEY;
+    const fetchReply = jest.spyOn(global, "fetch").mockResolvedValue(
+      Response.json({
+        code: "CHECKOUT_RECOVERY_REQUIRED",
+        orderId,
+        totals: {
+          subtotalCents: 10000,
+          shippingCents: 0,
+          taxCents: 0,
+          totalCents: 10000,
+        },
+        originalRetry: {
+          expiresAt: new Date(Date.now() + 60000).toISOString(),
+          lines: [
+            {
+              productId: PRODUCT_ID,
+              variantId: VARIANT_ID,
+              quantity: 1,
+              unitPriceCents: 10000,
+              ...lineEvidence,
+            },
+          ],
+        },
+      }),
+    );
+    try {
+      return await lookupOriginalPaymentRetry(
+        {
+          payload: { quoteFingerprint: QUOTE_FINGERPRINT },
+          scope: { orderId },
+          current: () => true,
+        } as never,
+        new AbortController().signal,
+      );
+    } finally {
+      fetchReply.mockRestore();
+    }
+  }
+  it("reconstructs an exact discount quote exclusively from stored retry evidence", async () => {
+    expect((await lookup({ price }))?.quote).toMatchObject({
+      prices: [price],
+      merchandise: {
+        regularSubtotalCents: 12500,
+        savingsCents: 2500,
+        subtotalCents: 10000,
+      },
+    });
+  });
+  it("projects the charged cents of an old reply and rejects malformed present evidence", async () => {
+    expect((await lookup({}))?.quote).toMatchObject({
+      prices: [
+        {
+          unitPriceCents: 10000,
+          regularUnitCents: 10000,
+          savingsUnitCents: 0,
+          appliedSale: null,
+        },
+      ],
+      merchandise: { regularSubtotalCents: 10000, savingsCents: 0, subtotalCents: 10000 },
+    });
+    expect(await lookup({ price: { ...price, version: 3 } })).toBeNull();
+    expect(await lookup({ price: { ...price, variantId: PRODUCT_ID } })).toBeNull();
+  });
 });

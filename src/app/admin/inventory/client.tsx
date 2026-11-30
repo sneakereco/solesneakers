@@ -15,10 +15,16 @@ import { Archive, Download, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { AdminPage, AdminPageHeader } from "@/components/admin/AdminPage";
 import { AdminSearchField } from "@/components/admin/AdminSearchField";
 import type { Category, Condition, ProductWithDetails } from "@/types/domain/product";
+import {
+  SalesPanel,
+  type InventoryDiscountTarget,
+} from "@/Modules/Pricing/Source/Features/ManageSales/SalesPanel";
+import { useInventoryDiscountPrices } from "@/Modules/Pricing/Source/Features/ManageSales/useInventoryDiscountPrices";
 
 type StockStatus = "in_stock" | "archived";
 
 type InventoryClientProps = {
+  actorId: string;
   initialProducts: ProductWithDetails[];
   initialTotal: number;
   initialSkuTotal: number;
@@ -50,6 +56,7 @@ function titleCase(value: string) {
 }
 
 export function InventoryClient({
+  actorId,
   initialProducts,
   initialTotal,
   initialSkuTotal,
@@ -72,6 +79,17 @@ export function InventoryClient({
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [discountProduct, setDiscountProduct] = useState<InventoryDiscountTarget | null>(
+    null,
+  );
+  const [priceRefresh, refreshPrices] = useState(0);
+  const priceSnapshot = useInventoryDiscountPrices(
+    initialProducts.filter((p) => p.category !== "specialty").map((p) => p.id),
+    priceRefresh,
+  );
+  const pricesByProduct = new Map(
+    priceSnapshot?.products.map((product) => [product.id, product]),
+  );
 
   const page = initialFilters.page ?? 1;
   const totalPages = Math.max(1, Math.ceil(initialTotal / PAGE_SIZE));
@@ -273,6 +291,24 @@ export function InventoryClient({
           Apply
         </button>
       </form>
+      <SalesPanel
+        actorId={actorId}
+        initialCategory={category}
+        productTarget={discountProduct}
+        onCloseProduct={() => setDiscountProduct(null)}
+        onChanged={() => {
+          refreshPrices((n) => n + 1);
+          startTransition(() => router.refresh());
+        }}
+      />
+      {priceSnapshot?.error && (
+        <p role="status">
+          {priceSnapshot.error}{" "}
+          <button type="button" onClick={() => refreshPrices((n) => n + 1)}>
+            Retry prices
+          </button>
+        </p>
+      )}
 
       {navigating && <p role="status">Updating inventory…</p>}
       {unconfirmedDelete && (
@@ -320,6 +356,12 @@ export function InventoryClient({
                   (variant) => variant.sale_price_cents,
                 );
                 const minimumPrice = prices.length ? Math.min(...prices) : 0;
+                const sizePrices = pricesByProduct.get(product.id)?.sizes;
+                const lowest = sizePrices?.reduce(
+                  (best, size) =>
+                    size.price.unitPriceCents < best.price.unitPriceCents ? size : best,
+                  sizePrices[0],
+                );
                 const busy = busyId === product.id;
                 return (
                   <tr key={product.id} className="text-zinc-200">
@@ -354,9 +396,47 @@ export function InventoryClient({
                     </td>
                     <td className="px-4 py-3">{product.variants.length}</td>
                     <td className="px-4 py-3">{stock}</td>
-                    <td className="px-4 py-3">${(minimumPrice / 100).toFixed(2)}</td>
+                    <td className="px-4 py-3">
+                      {lowest && sizePrices ? (
+                        <details>
+                          <summary>
+                            From ${(lowest.price.unitPriceCents / 100).toFixed(2)}
+                            {lowest.winningScope &&
+                              " · " + lowest.winningScope + " discount"}
+                          </summary>
+                          {sizePrices.map(({ size, price, winningScope }) => (
+                            <p className="whitespace-nowrap" key={price.variantId}>
+                              {size} · ${(price.unitPriceCents / 100).toFixed(2)}{" "}
+                              {price.appliedSale && (
+                                <>
+                                  · Regular ${(price.regularUnitCents / 100).toFixed(2)} ·{" "}
+                                  {winningScope} discount · {price.appliedSale.name}
+                                </>
+                              )}
+                            </p>
+                          ))}
+                        </details>
+                      ) : (
+                        <>Regular ${(minimumPrice / 100).toFixed(2)}</>
+                      )}
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex justify-end gap-2">
+                        {!product.archived_at && product.category !== "specialty" && (
+                          <button
+                            type="button"
+                            className="border border-zinc-700 px-3 py-2 text-xs hover:bg-zinc-800"
+                            onClick={(e) =>
+                              setDiscountProduct({
+                                id: product.id,
+                                label: product.name,
+                                invoker: e.currentTarget,
+                              })
+                            }
+                          >
+                            Discount
+                          </button>
+                        )}
                         <Link
                           href={`/admin/inventory/${product.id}/edit`}
                           className="border border-zinc-700 px-3 py-2 text-xs hover:bg-zinc-800"

@@ -8,6 +8,11 @@ import { env } from "@/config/env";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { requireAdminApi } from "@/lib/auth/session";
 import { OrderEmailService } from "@/services/order-email-service";
+import { hasStoredOrderPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
+import {
+  hasConfirmedReceipt,
+  readOrderFinancialEvidence,
+} from "@/Modules/Orders/Source/Features/OrderStatus/financial-evidence";
 import { OrderAccessTokenService } from "@/services/order-access-token-service";
 import { RefundNotificationService } from "@/services/refund-notification-service";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
@@ -67,7 +72,7 @@ export async function POST(
         profiles!user_id(email),
         items:order_items(
           product_name, brand, model, category, variant_sku, size_label,
-          quantity, unit_price, line_total,
+          quantity, unit_price, line_total, product_id, variant_id, pricing_snapshot,
           product:products(name, category, images:product_images(url, is_primary, sort_order)),
           variant:product_variants(sku)
         ),
@@ -97,6 +102,21 @@ export async function POST(
     }
 
     const tenantId = order.tenant_id ?? null;
+    if (emailType === "order_confirmation" && order.items?.some(hasStoredOrderPrice)) {
+      const evidence = await readOrderFinancialEvidence(order, admin);
+      if (!hasConfirmedReceipt(evidence.order, evidence.financial)) {
+        return NextResponse.json(
+          {
+            error: "Payment confirmation is required to resend this receipt.",
+            requestId,
+          },
+          {
+            status: evidence.financial.source === "unavailable" ? 503 : 409,
+            headers: { "Cache-Control": "no-store" },
+          },
+        );
+      }
+    }
     const emailService = new OrderEmailService(admin, tenantId);
     const refundNotifications = new RefundNotificationService(admin);
 
@@ -115,6 +135,7 @@ export async function POST(
           to: recipientEmail,
           order: {
             orderId: order.id,
+            orderUrl: guestOrderUrl,
             createdAt: order.created_at ?? new Date().toISOString(),
             fulfillment: (order.fulfillment as "ship" | "pickup") ?? "ship",
             currency: "USD",

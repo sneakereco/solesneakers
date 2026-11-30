@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 // Run: node tests/browser/shipping-validation.mjs
 // Real checkout UI; replace provider responses and cart/session data only.
 import assert from "node:assert/strict";
@@ -110,11 +111,19 @@ try {
   await page.route("https://checkout.test/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/checkout/quote") {
-      quotes.push(route.request().postDataJSON());
+      const input = route.request().postDataJSON();
+      quotes.push(input);
       return route.fulfill({
         json: {
           completeness: "exact",
           quoteFingerprint: "a".repeat(64),
+          ...fixtureQuotePricing(input.items, [
+            {
+              productId: "11111111-1111-4111-8111-111111111111",
+              variantId: "22222222-2222-4222-8222-222222222222",
+              priceCents: 10000,
+            },
+          ]),
           totals: {
             ...totals,
             taxCents:

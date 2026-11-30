@@ -7,7 +7,7 @@ type OrderRow = Tables<"orders">;
 type OrderUpdate = TablesUpdate<"orders">;
 
 const safeLineFields =
-  "id, order_id, variant_id, product_id, product_name, variant_sku, size_label, brand, model, category, condition, quantity, unit_price, line_total, refund_amount, refunded_at, created_at";
+  "id, order_id, variant_id, product_id, product_name, variant_sku, size_label, brand, model, category, condition, quantity, unit_price, line_total, pricing_snapshot, refund_amount, refunded_at, created_at";
 
 export class OrdersRepository {
   constructor(private readonly supabase: TypedSupabaseClient) {}

@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 // Run: node tests/browser/measurement-trigger-sites.mjs
 // Mounts the real Phase A trigger components in a browser; hosted services are replaced.
 import assert from "node:assert/strict";
@@ -82,6 +83,7 @@ const bundle = await build({
           size: { id: "size-1", label: "10" },
         }],
       };
+      const priceBatch={evaluatedAt:"2030-01-01T00:00:00Z",pricingRevision:"1",nextChangeAt:null,prices:[{productId:product.id,variantId:product.variants[0].id,regularUnitCents:10000,unitPriceCents:10000,savingsUnitCents:0,appliedSale:null}]};
       const initialData = {
         ownerId: null,
         isGuest: true,
@@ -116,12 +118,12 @@ const bundle = await build({
       await resetRoot();
       test.events = [];
       sessionStorage.clear();
-      await render(<CartProvider><ProductDetail product={product} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={product} /></CartProvider>);
       assert.deepEqual(test.events, ["product_viewed"], "product mount must emit once");
-      await render(<CartProvider><ProductDetail product={{ ...product }} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{ ...product }} /></CartProvider>);
       assert.deepEqual(test.events, ["product_viewed"], "product rerender must not duplicate");
       await resetRoot();
-      await render(<CartProvider><ProductDetail product={product} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={product} /></CartProvider>);
       assert.deepEqual(
         test.events,
         ["product_viewed", "product_viewed"],
@@ -130,7 +132,7 @@ const bundle = await build({
       await resetRoot();
       test.events=[];
       const soldOut={...product.variants[0],stock:0,id:"123e4567-e89b-42d3-a456-426614174002",size:{id:"size-2",label:"11"}};
-      await render(<CartProvider><ProductDetail product={{...product,variants:[product.variants[0],soldOut]}} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{...product,variants:[product.variants[0],soldOut]}} /></CartProvider>);
       const sizes=rootElement.querySelectorAll("fieldset button");
       sizes[1].click();
       sizes[1].focus();
@@ -141,12 +143,13 @@ const bundle = await build({
       assert.deepEqual(test.events,["product_viewed","unavailable_size_requested","unavailable_size_requested","variant_selected"],"size intent differs from successful available selection");
       await resetRoot();
       test.events=[];
-      await render(<CartProvider><ProductDetail product={{...product,variants:[soldOut]}} /></CartProvider>);
+      await render(<CartProvider><ProductDetail priceBatch={priceBatch} product={{...product,variants:[soldOut]}} /></CartProvider>);
       assert.deepEqual(test.events,["product_viewed","out_of_stock_viewed"],"all known variants unavailable at view");
       await resetRoot();test.events=[];test.payloads=[];
       const realFetch = window.fetch;
       let finishStale, finishHeld;
       let heldRequests = 0;
+      let successfulBrandRequests = 0;
       window.fetch=async (url,...args)=>{
         if(typeof url!=="string" || !url.startsWith("/api/store/products"))return realFetch(url,...args);
         if(url.includes("stale"))return new Promise(resolve=>{finishStale=()=>resolve(Response.json({products:[product],total:99}));});
@@ -157,6 +160,7 @@ const bundle = await build({
           });
         }
         if(url.includes("failed"))return new Response(null,{status:503});
+        if (url.includes("Sole")) successfulBrandRequests++;
         return Response.json(url.includes("Sole")?{products:[{...product,brand:{id:product.id,label:"Sole"}}],total:1}:{products:[],total:0});
       };
       const renderSearch = () => render(<SearchOverlay isOpen={true} onClose={() => {}} />);
@@ -172,6 +176,11 @@ const bundle = await build({
         field.dispatchEvent(new Event("input",{bubbles:true}));await new Promise(r=>setTimeout(r,360));
       };
       await search("stale");await search("Sole");finishStale();await pause();
+      const brandReadsBeforeFocus = successfulBrandRequests;
+      window.dispatchEvent(new Event("focus"));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      assert.deepEqual(successfulBrandRequests, brandReadsBeforeFocus + 1, "focus refreshes the current catalog result");
+      assert.deepEqual(test.payloads.length, 1, "a background price refresh is not a second shopper search");
       await search("failed");await search("private@example.com");
       assert.deepEqual(test.payloads,[{event:"catalog_search_results",result_count:1,concept_kind:"brand",concept_id:product.id},{event:"catalog_search_results",result_count:0}],"only current successful safe search evidence");
       test.payloads = [];
@@ -502,6 +511,13 @@ try {
       body: JSON.stringify({
         completeness: "preliminary",
         quoteFingerprint: null,
+        ...fixtureQuotePricing(
+          route.request().postDataJSON().items,
+          route
+            .request()
+            .postDataJSON()
+            .items.map((item) => ({ ...item, priceCents: 10000 })),
+        ),
         totals: {
           subtotalCents: 10000,
           shippingCents: 0,

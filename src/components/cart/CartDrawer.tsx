@@ -14,6 +14,7 @@ import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { ModalPortal, useOverlayTransition } from "@/components/ui/ModalPortal";
 
 import { useCart } from "./CartProvider";
+import { BasketLinePrice } from "./BasketLinePrice";
 import { CartFeedback } from "./CartFeedback";
 import { CartSkeleton } from "./CartSkeleton";
 import { ShippingEstimate } from "./ShippingEstimate";
@@ -39,6 +40,7 @@ export function CartDrawer({ isOpen, onClose, invoker }: CartDrawerProps) {
     removeItem,
     updateQuantity,
     total,
+    merchandise,
     access,
     hasUnreadableItems,
     isReady,
@@ -153,11 +155,10 @@ export function CartDrawer({ isOpen, onClose, invoker }: CartDrawerProps) {
                             </p>
                           )}
                         </FeedbackLink>
-                        <p className="shrink-0 text-sm font-medium">
-                          {item.availability
-                            ? "Unavailable"
-                            : formatPrice(item.priceCents * item.quantity)}
-                        </p>
+                        <BasketLinePrice
+                          item={item}
+                          className="shrink-0 text-sm font-medium"
+                        />
                       </div>
 
                       <p className="mt-3 text-xs text-zinc-500">
@@ -215,10 +216,26 @@ export function CartDrawer({ isOpen, onClose, invoker }: CartDrawerProps) {
             </div>
 
             <footer className="shrink-0 border-t border-zinc-200 bg-white px-5 pb-6 pt-5 sm:px-6">
-              <div className="flex items-center justify-between text-base font-medium">
-                <span>Subtotal</span>
-                <span>{formatPrice(total)}</span>
-              </div>
+              <dl className="space-y-2">
+                {merchandise.savingsCents > 0 && (
+                  <>
+                    <div className="flex items-center justify-between text-sm">
+                      <dt>Regular subtotal</dt>
+                      <dd>{formatPrice(merchandise.regularSubtotalCents)}</dd>
+                    </div>
+                    <div className="flex items-center justify-between text-sm">
+                      <dt>Savings</dt>
+                      <dd>−{formatPrice(merchandise.savingsCents)}</dd>
+                    </div>
+                  </>
+                )}
+                <div className="flex items-center justify-between text-base font-medium">
+                  <dt>
+                    {merchandise.savingsCents > 0 ? "Merchandise subtotal" : "Subtotal"}
+                  </dt>
+                  <dd>{formatPrice(total)}</dd>
+                </div>
+              </dl>
               <DocumentFeedbackLink
                 href={!isReady || writePending ? undefined : "/checkout"}
                 aria-disabled={!isReady || writePending || undefined}

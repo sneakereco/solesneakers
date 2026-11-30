@@ -19,7 +19,7 @@ jest.mock("@/repositories/product-repo", () => ({
 }));
 
 describe("storefront taxonomy filters", () => {
-  it("coalesces the identical canonical search shared by concurrent catalog and facets reads", async () => {
+  it("performs a legacy canonical candidate lookup only for facets", async () => {
     const service = new StorefrontService({} as never);
     await Promise.all([
       service.listProducts({ q: "Nike" }),
@@ -86,14 +86,12 @@ describe("storefront taxonomy filters", () => {
     );
   });
 
-  it("resolves storefront searches through canonical taxonomy labels", async () => {
+  it("lets the effective catalog match taxonomy across every product before pagination", async () => {
     const service = new StorefrontService({} as never);
 
     await service.listProducts({ q: "Nike" });
 
-    expect(mockListCanonicalSearchProductIds).toHaveBeenCalledWith("Nike", undefined);
-    expect(mockList).toHaveBeenCalledWith(
-      expect.objectContaining({ q: "Nike", matchingProductIds: ["product-1"] }),
-    );
+    expect(mockListCanonicalSearchProductIds).not.toHaveBeenCalled();
+    expect(mockList).toHaveBeenCalledWith({ q: "Nike" });
   });
 });

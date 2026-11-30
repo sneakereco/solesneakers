@@ -11,6 +11,7 @@ export async function readInventoryData<T>(
     supabase: TypedSupabaseClient,
     tenantId: string,
     signal: AbortSignal,
+    actorId: string,
   ) => Promise<T>,
 ): Promise<T> {
   const session = await requireAdmin();
@@ -19,6 +20,6 @@ export async function readInventoryData<T>(
     signal.throwIfAborted();
     const tenantId = await ensureTenantId(session, supabase);
     signal.throwIfAborted();
-    return load(supabase, tenantId, signal);
+    return load(supabase, tenantId, signal, session.user.id);
   });
 }

@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "../../../../../../tests/browser/fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "@playwright/test";
@@ -696,7 +697,7 @@ for (const initial of ["a", null]) {
       await expect(page.getByText("Added to cart.", { exact: true })).toBeVisible();
       const storedLines = await stored(page, key);
       assert.deepEqual(storedLines.slice(0, -1), projected);
-      assert.equal(storedLines.at(-1).productId, "shoe");
+      assert.equal(storedLines.at(-1).productId, "30000000-0000-4000-8000-000000000001");
       assert.equal(storedLines.at(-1).quantity, 1);
       await visible(page, storedLines);
     });
@@ -1340,15 +1341,21 @@ async function checkoutOwnershipFixture(
         });
       }
       if (url.pathname === "/api/checkout/quote") {
-        requests.quotes.push(route.request().postDataJSON());
+        const input = route.request().postDataJSON();
+        requests.quotes.push(input);
         if (holdQuote) await holdQuote;
         return route.fulfill({
           json: {
             completeness: "exact",
             quoteFingerprint: fingerprint,
+            ...fixtureQuotePricing(input.items, [
+              checkoutLine("a"),
+              checkoutLine("b"),
+              checkoutLine("guest"),
+            ]),
             totals: fingerprint.startsWith("a")
               ? totals
-              : { ...totals, totalCents: 1200 },
+              : { ...totals, taxCents: 100, totalCents: 1200 },
           },
         });
       }
@@ -1381,7 +1388,7 @@ async function checkoutOwnershipFixture(
             json: {
               code: "CHECKOUT_TOTALS_CHANGED",
               error: "Fixture totals changed",
-              totals: { ...totals, totalCents: 1200 },
+              totals: { ...totals, taxCents: 100, totalCents: 1200 },
               quoteFingerprint: fingerprint,
               paymentState: "not_submitted",
             },

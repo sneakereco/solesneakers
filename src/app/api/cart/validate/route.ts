@@ -8,6 +8,8 @@ import { cartValidateSchema } from "@/lib/validation/cart";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { logError } from "@/lib/utils/log";
 import type { CartItem } from "@/types/domain/cart";
+import type { VariantPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+import { resolvePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
 
 import {
   basketImage,
@@ -54,11 +56,70 @@ async function validate(request: NextRequest, requestId: string) {
     const removed: LegacyRemoval[] = [];
 
     const holds = parsed.data.order ? await readOwnHolds(parsed.data.order) : undefined;
+    // Catalog membership is checked before the public resolver, which requires every ID.
+    const priceIds = [
+      ...new Set(
+        items.flatMap(({ productId, variantId }) => {
+          const variant = variantMap.get(variantId);
+          return variant?.isActive &&
+            !variant.isOutOfStock &&
+            variant.productId === productId &&
+            !holds?.get(variantId)?.pricing
+            ? [variantId]
+            : [];
+        }),
+      ),
+    ];
+    const prices = new Map<string, VariantPrice>();
+    let firstRevision: string | undefined;
+    let earliestBoundary = Infinity;
+    // The saved basket supports more rows than an individual price request.
+    for (let start = 0; start < priceIds.length; start += 200) {
+      const batch = await resolvePrices(supabase, {
+        variantIds: priceIds.slice(start, start + 200),
+      });
+      // A saved cart may span requests. Never join observations separated by a
+      // rule edit or by an already-observed scheduled pricing boundary.
+      if (
+        (firstRevision !== undefined && batch.pricingRevision !== firstRevision) ||
+        Date.parse(batch.evaluatedAt) >= earliestBoundary
+      )
+        throw new Error("Cart pricing changed during validation");
+      firstRevision = batch.pricingRevision;
+      if (batch.nextChangeAt)
+        earliestBoundary = Math.min(earliestBoundary, Date.parse(batch.nextChangeAt));
+      for (const price of batch.prices) {
+        if (price.productId !== variantMap.get(price.variantId)?.productId)
+          throw new Error("Mismatched current cart pricing");
+        prices.set(price.variantId, price);
+      }
+    }
     const lineState: LineState[] = [];
     for (const item of items) {
       const variant = variantMap.get(item.variantId);
       const match = variant?.productId === item.productId ? variant : null;
-      const hold = holds?.get(item.variantId);
+      const hold = match ? holds?.get(item.variantId) : undefined;
+      const pricing = match?.isActive
+        ? (hold?.pricing ?? prices.get(item.variantId))
+        : undefined;
+      if (
+        (match?.isActive && !match.isOutOfStock && !pricing) ||
+        (pricing && pricing.productId !== item.productId)
+      )
+        throw new Error("Missing current cart pricing");
+      const facts =
+        match && pricing
+          ? {
+              sizeLabel: match.sizeLabel,
+              brand: match.brand,
+              name: match.name,
+              titleDisplay:
+                match.titleDisplay || [match.brand, match.name].join(" ").trim(),
+              priceCents: pricing.unitPriceCents,
+              pricing,
+              imageUrl: basketImage(match.imageUrl),
+            }
+          : undefined;
       const eligible = match?.isActive && (!match.isOutOfStock || match.stock === 0);
       const availableQuantity =
         eligible && !hold?.recovery
@@ -76,21 +137,9 @@ async function validate(request: NextRequest, requestId: string) {
         availability,
         reason: availability,
         ...(hold && (hold.recovery || hold.quantity > 0) ? { orderScoped: true } : {}),
-        ...(match
-          ? {
-              facts: {
-                sizeLabel: match.sizeLabel,
-                brand: match.brand,
-                name: match.name,
-                titleDisplay:
-                  match.titleDisplay || [match.brand, match.name].join(" ").trim(),
-                priceCents: match.priceCents,
-                imageUrl: basketImage(match.imageUrl),
-              },
-            }
-          : {}),
+        ...(facts ? { facts } : {}),
       });
-      if (!variant || variant.productId !== item.productId) {
+      if (!match) {
         removed.push({
           productId: item.productId,
           variantId: item.variantId,
@@ -99,7 +148,7 @@ async function validate(request: NextRequest, requestId: string) {
         continue;
       }
 
-      if (!variant.isActive || variant.isOutOfStock || variant.stock <= 0) {
+      if (!facts || match.isOutOfStock || match.stock <= 0) {
         removed.push({
           productId: item.productId,
           variantId: item.variantId,
@@ -108,7 +157,7 @@ async function validate(request: NextRequest, requestId: string) {
         continue;
       }
 
-      const maxStock = Math.max(0, variant.stock);
+      const maxStock = Math.max(0, match.stock);
       const quantity = Math.min(item.quantity, maxStock);
 
       if (quantity <= 0) {
@@ -121,14 +170,9 @@ async function validate(request: NextRequest, requestId: string) {
       }
 
       nextItems.push({
-        productId: variant.productId,
-        variantId: variant.variantId,
-        sizeLabel: variant.sizeLabel,
-        brand: variant.brand,
-        name: variant.name,
-        titleDisplay: variant.titleDisplay || `${variant.brand} ${variant.name}`.trim(),
-        priceCents: variant.priceCents,
-        imageUrl: basketImage(variant.imageUrl),
+        productId: match.productId,
+        variantId: match.variantId,
+        ...facts,
         quantity,
         maxStock,
       });

@@ -1,3 +1,4 @@
+import { fixtureQuotePricing } from "./fixtures/checkout-quote-pricing.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "@playwright/test";
@@ -20,7 +21,9 @@ async function finalFixture(
       const p = create(...args);
       p.paymentRequest = (input) => ({
         input,
-        addEventListener() {},
+        addEventListener(event, callback) {
+          if (event === "shippingcontactchanged") window.fixtureWalletShipping = callback;
+        },
         update(value) {
           Object.assign(this.input, value);
           return true;
@@ -52,6 +55,7 @@ async function finalFixture(
           : "a"
         ).repeat(64),
         totals,
+        ...fixtureQuotePricing(body.items, [shoe]),
       },
     });
   });
@@ -453,6 +457,7 @@ test("a changed review quote refreshes the visible total before another approval
         completeness: "exact",
         quoteFingerprint: (changed ? "b" : "a").repeat(64),
         totals: changed ? { ...totals, totalCents: 2100, taxCents: 100 } : totals,
+        ...fixtureQuotePricing(route.request().postDataJSON().items, [shoe]),
       },
     }),
   );
@@ -898,3 +903,280 @@ for (const [method, factory] of [
     assert.equal(calls.submissions.length, 0);
   });
 }
+
+test("repricing the same items requires review and a fresh exact quote before payment", async (t) => {
+  const { ctx, open, calls } = await finalFixture(t);
+  const sale = {
+    ...shoe,
+    pricing: {
+      productId: shoe.productId,
+      variantId: shoe.variantId,
+      regularUnitCents: 1250,
+      unitPriceCents: 1000,
+      savingsUnitCents: 250,
+      appliedSale: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Holiday sale",
+        revision: 1,
+        percentage: 20,
+      },
+    },
+  };
+  const regular = { ...shoe, priceCents: 1250 };
+  let stopped = false;
+  const quoteRequests = [];
+  let releaseUpdatedQuote;
+  const updatedQuote = new Promise((resolve) => (releaseUpdatedQuote = resolve));
+  t.after(releaseUpdatedQuote);
+  await ctx.route(origin + "/api/cart/validate", (route) =>
+    route.fulfill({
+      json: {
+        items: route
+          .request()
+          .postDataJSON()
+          .items.map((line) => ({
+            ...(stopped ? regular : sale),
+            ...line,
+            maxStock: 10,
+          })),
+        removed: [],
+      },
+    }),
+  );
+  await ctx.route(origin + "/api/checkout/quote", async (route) => {
+    const { items } = route.request().postDataJSON();
+    const afterSale = stopped;
+    quoteRequests.push({ items, afterSale });
+    if (afterSale) await updatedQuote;
+    const quotePricing = fixtureQuotePricing(items, [afterSale ? regular : sale]);
+    const subtotalCents = quotePricing.merchandise.subtotalCents;
+    return route.fulfill({
+      json: {
+        completeness: "exact",
+        quoteFingerprint: (afterSale ? "b" : "a").repeat(64),
+        totals: {
+          subtotalCents,
+          shippingCents: 0,
+          taxCents: 0,
+          totalCents: subtotalCents,
+        },
+        ...quotePricing,
+      },
+    });
+  });
+
+  const page = await open();
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+  await expect(page.getByText("−$5.00", { exact: true })).toBeVisible();
+  stopped = true;
+  await page.evaluate(() => window.cart.recheckAvailability());
+  const accept = page.getByRole("button", { name: "Accept updated price" });
+  await expect(accept).toBeVisible();
+  assert.equal(
+    quoteRequests.some((request) => request.afterSale),
+    false,
+  );
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).not.toBeVisible();
+
+  await accept.click();
+  await expect.poll(() => quoteRequests.some((request) => request.afterSale)).toBe(true);
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).not.toBeVisible();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  assert.deepEqual(
+    quoteRequests.find((request) => request.afterSale).items,
+    quoteRequests[0].items,
+  );
+  assert.equal(calls.submissions.length, 0);
+  releaseUpdatedQuote();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).toBeEnabled();
+  await expect(page.getByText("−$5.00", { exact: true })).toHaveCount(0);
+});
+
+test("an exact quote arriving before cart repricing requires deliberate acceptance", async (t) => {
+  const { ctx, open, calls } = await finalFixture(t);
+  const sale = {
+    ...shoe,
+    pricing: {
+      productId: shoe.productId,
+      variantId: shoe.variantId,
+      regularUnitCents: 1250,
+      unitPriceCents: 1000,
+      savingsUnitCents: 250,
+      appliedSale: {
+        id: "11111111-1111-4111-8111-111111111111",
+        name: "Holiday sale",
+        revision: 1,
+        percentage: 20,
+      },
+    },
+  };
+  const regular = { ...shoe, priceCents: 1250 };
+  const picked = [];
+  const quoteRequests = [];
+  const acceptedQuote = Promise.withResolvers();
+  t.after(acceptedQuote.resolve);
+  let stopped = false;
+  await ctx.route(origin + "/api/cart/validate", (route) => {
+    const catalog = stopped ? regular : sale;
+    picked.push(catalog.priceCents);
+    return route.fulfill({
+      json: {
+        items: route
+          .request()
+          .postDataJSON()
+          .items.map((line) => ({
+            ...catalog,
+            ...line,
+            maxStock: 10,
+          })),
+        removed: [],
+      },
+    });
+  });
+  await ctx.route(origin + "/api/checkout/quote", async (route) => {
+    const { items } = route.request().postDataJSON();
+    stopped = true;
+    quoteRequests.push(items);
+    if (quoteRequests.length > 1) await acceptedQuote.promise;
+    const pricing = fixtureQuotePricing(items, [regular]);
+    const subtotalCents = pricing.merchandise.subtotalCents;
+    return route.fulfill({
+      json: {
+        completeness: "exact",
+        quoteFingerprint: "b".repeat(64),
+        totals: {
+          subtotalCents,
+          shippingCents: 0,
+          taxCents: 0,
+          totalCents: subtotalCents,
+        },
+        ...pricing,
+      },
+    });
+  });
+
+  const page = await open();
+  await expect.poll(() => quoteRequests.length).toBe(1);
+  assert.equal(picked[0], sale.priceCents);
+  const accept = page.getByRole("button", { name: "Accept updated price" });
+  await expect(accept).toBeVisible();
+  assert.ok(picked.includes(regular.priceCents));
+  await expect(page.getByText(/price changed from.*10.00.*12.50/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  assert.equal(calls.reviews.length, 0);
+  assert.equal(calls.submissions.length, 0);
+
+  await accept.click();
+  await expect.poll(() => quoteRequests.length).toBe(2);
+  assert.deepEqual(quoteRequests[0], quoteRequests[1]);
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).not.toBeVisible();
+  acceptedQuote.resolve();
+  await expect(page.getByRole("button", { name: "Pay $25.00 now" })).toBeEnabled();
+});
+
+test("delayed wallet price mismatches leave the newer address quote payable", async (t) => {
+  const { ctx, open, calls } = await finalFixture(t);
+  const walletDestinations = ["20002", "20003"];
+  const pendingWallet = new Map(
+    walletDestinations.map((zip) => [zip, Promise.withResolvers()]),
+  );
+  const walletRequests = [];
+  let validations = 0;
+  let catalogUnitCents = shoe.priceCents;
+  t.after(() => {
+    for (const request of pendingWallet.values()) request.resolve();
+  });
+  await ctx.route(origin + "/api/cart/validate", (route) => {
+    validations++;
+    if (catalogUnitCents === shoe.priceCents) return route.fallback();
+    return route.fulfill({
+      json: {
+        items: route
+          .request()
+          .postDataJSON()
+          .items.map((line) => ({
+            ...shoe,
+            ...line,
+            maxStock: 10,
+            priceCents: catalogUnitCents,
+          })),
+        removed: [],
+      },
+    });
+  });
+  await ctx.route(origin + "/api/checkout/quote", async (route) => {
+    const { items, shippingAddress } = route.request().postDataJSON();
+    const zip = shippingAddress?.postalCode;
+    const wallet = pendingWallet.get(zip);
+    if (wallet) {
+      walletRequests.push(zip);
+      await wallet.promise;
+    }
+    const latestAddress = zip === "20004";
+    const pricing = fixtureQuotePricing(items, [
+      wallet ? { ...shoe, priceCents: 1250 } : shoe,
+    ]);
+    const subtotalCents = pricing.merchandise.subtotalCents;
+    const shippingCents = latestAddress ? 300 : 0;
+    return route.fulfill({
+      json: {
+        completeness: "exact",
+        quoteFingerprint: (wallet ? "b" : latestAddress ? "c" : "a").repeat(64),
+        totals: {
+          subtotalCents,
+          shippingCents,
+          taxCents: 0,
+          totalCents: subtotalCents + shippingCents,
+        },
+        ...pricing,
+      },
+    });
+  });
+
+  const page = await open();
+  await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+  await page.waitForFunction(() => typeof window.fixtureWalletShipping === "function");
+  await page.evaluate((zips) => {
+    window.fixtureOldWalletReplies = zips.map((postalCode) =>
+      window.fixtureWalletShipping({
+        countryCode: "US",
+        state: "DC",
+        postalCode,
+      }),
+    );
+  }, walletDestinations);
+  await expect.poll(() => walletRequests.length).toBe(2);
+
+  await page.getByLabel("ZIP code", { exact: true }).fill("20004");
+  const currentPay = page.getByRole("button", { name: "Pay $23.00 now" });
+  await expect(currentPay).toBeEnabled();
+  const currentValidations = validations;
+
+  for (const [index, zip] of walletDestinations.entries()) {
+    pendingWallet.get(zip).resolve();
+    const reply = await page.evaluate(async (position) => {
+      const result = await window.fixtureOldWalletReplies[position];
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      return result;
+    }, index);
+    assert.match(reply.error, /Cart prices changed/);
+    await expect(currentPay).toBeEnabled();
+  }
+  await expect(page.getByText("Updating totals…", { exact: true })).toHaveCount(0);
+  assert.equal(validations, currentValidations);
+
+  catalogUnitCents = 1250;
+  const currentReply = await page.evaluate(
+    (postalCode) =>
+      window.fixtureWalletShipping({ countryCode: "US", state: "DC", postalCode }),
+    walletDestinations[0],
+  );
+  assert.match(currentReply.error, /Cart prices changed/);
+  await expect(page.getByRole("button", { name: "Accept updated price" })).toBeVisible();
+  await expect(currentPay).not.toBeVisible();
+  assert.ok(validations > currentValidations);
+  assert.equal(calls.reviews.length, 0);
+  assert.equal(calls.submissions.length, 0);
+});

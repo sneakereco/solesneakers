@@ -1,6 +1,7 @@
 import { generateMetadata as productMetadata } from "@/app/(store)/store/[productId]/page";
 import { generateMetadata as storeMetadata } from "@/app/(store)/store/page";
 
+jest.mock("next/server", () => ({ connection: async () => {} }));
 jest.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn }));
 jest.mock("@/lib/supabase/public", () => ({ createSupabasePublicClient: () => ({}) }));
 jest.mock("@/components/store/ProductDetail", () => ({ ProductDetail: () => null }));

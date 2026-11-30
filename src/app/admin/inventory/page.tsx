@@ -34,6 +34,7 @@ export default async function InventoryPage({ searchParams }: InventoryPageProps
 
   return (
     <InventoryClient
+      actorId={result.actorId}
       initialProducts={result.products}
       initialTotal={result.total}
       initialSkuTotal={result.skuTotal ?? result.total}

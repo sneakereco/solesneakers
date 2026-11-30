@@ -1,3 +1,4 @@
+import { variantPriceSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
 import {
   checkoutQuoteHandler,
   type CheckoutQuoteDependencies,
@@ -23,7 +24,26 @@ const requestBody = {
   shippingAddress: null,
 };
 
+const linePrice = {
+  productId: requestBody.items[0].productId,
+  variantId: requestBody.items[0].variantId,
+  regularUnitCents: 12500,
+  unitPriceCents: 10000,
+  savingsUnitCents: 2500,
+  appliedSale: {
+    id: "33333333-3333-4333-8333-333333333333",
+    name: "Winter",
+    percentage: 20,
+    revision: 1,
+  },
+};
+const merchandise = {
+  regularSubtotalCents: 12500,
+  savingsCents: 2500,
+  subtotalCents: 10000,
+};
 const resolvedItem = {
+  pricing: { version: 1, ...linePrice },
   productId: requestBody.items[0].productId,
   variantId: requestBody.items[0].variantId,
   quantity: 1,
@@ -48,6 +68,8 @@ function dependencies(
     verifyBrowser: jest.fn().mockResolvedValue({ allowed: true, reason: "verified" }),
     resolveCart: jest.fn().mockResolvedValue({
       items: [resolvedItem],
+      merchandise,
+      prices: [linePrice],
       subtotalCents: 10_000,
     }),
     quote: jest.fn().mockResolvedValue({
@@ -85,8 +107,12 @@ describe("checkoutQuoteHandler", () => {
     expect(response.headers.get("set-cookie")).toEqual(
       expect.stringContaining("; HttpOnly"),
     );
-    await expect(response.json()).resolves.toEqual({
+    const body = await response.json();
+    expect(variantPriceSchema.array().parse(body.prices)).toEqual([linePrice]);
+    expect(body).toEqual({
       completeness: "preliminary",
+      merchandise,
+      prices: [linePrice],
       totals: {
         subtotalCents: 10_000,
         shippingCents: 1_500,
@@ -117,8 +143,11 @@ describe("checkoutQuoteHandler", () => {
 
     expect(response.status).toBe(200);
     const body = await response.json();
+    expect(variantPriceSchema.array().parse(body.prices)).toEqual([linePrice]);
     expect(body).toEqual({
       completeness: "exact",
+      merchandise,
+      prices: [linePrice],
       totals: {
         subtotalCents: 10_000,
         shippingCents: 1_500,

@@ -24,6 +24,7 @@ import {
 } from "@/lib/email/orders";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import type { TypedSupabaseClient } from "@/lib/supabase/server";
+import { readReceiptPricing } from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 
 type EmailContent = { html: string; text: string };
 
@@ -38,6 +39,7 @@ type ProductImageRow = {
 };
 
 type DetailedOrderItemRow = {
+  pricing_snapshot?: unknown;
   quantity: number;
   unit_price?: number | null;
   line_total: number;
@@ -88,8 +90,9 @@ const pickPrimaryImage = (images?: ProductImageRow[] | null) => {
   return safeHttpsUrl(sorted[0]?.url ?? null);
 };
 
-const mapOrderItemsToEmailItems = (rows: DetailedOrderItemRow[]): OrderItemEmail[] =>
-  rows.map((row) => {
+const mapOrderItemsToEmailItems = (rows: DetailedOrderItemRow[], subtotal: number) => {
+  const { lines, merchandise } = readReceiptPricing(rows, subtotal);
+  const items: OrderItemEmail[] = rows.map((row, index) => {
     const product = row.product;
     const title = row.product_name ?? product?.name ?? "Item";
 
@@ -99,6 +102,7 @@ const mapOrderItemsToEmailItems = (rows: DetailedOrderItemRow[]): OrderItemEmail
       quantity: row.quantity,
       unitPrice: row.unit_price ?? 0,
       lineTotal: row.line_total,
+      pricing: lines[index].price,
 
       imageUrl: pickPrimaryImage(product?.images ?? null),
       brand: row.brand ?? product?.brand ?? null,
@@ -107,6 +111,8 @@ const mapOrderItemsToEmailItems = (rows: DetailedOrderItemRow[]): OrderItemEmail
       sku: row.variant_sku ?? row.variant?.sku ?? null,
     };
   });
+  return { items, pricing: merchandise };
+};
 
 export class OrderEmailService {
   constructor(
@@ -232,12 +238,16 @@ export class OrderEmailService {
       return;
     }
 
-    const items = mapOrderItemsToEmailItems(params.itemsDetailed);
+    const { items, pricing } = mapOrderItemsToEmailItems(
+      params.itemsDetailed,
+      params.order.subtotal,
+    );
 
     const input: OrderConfirmationEmailInput = {
       ...params.order,
       to: params.to,
       items,
+      pricing,
     };
 
     const content = buildOrderConfirmationEmail(input);
@@ -255,11 +265,15 @@ export class OrderEmailService {
     order: Omit<AdminOrderPlacedEmailInput, "to" | "items" | "itemCount" | "orderUrl">;
     itemsDetailed: DetailedOrderItemRow[];
   }) {
-    const items = mapOrderItemsToEmailItems(params.itemsDetailed);
+    const { items, pricing } = mapOrderItemsToEmailItems(
+      params.itemsDetailed,
+      params.order.subtotal,
+    );
     const content = buildResellerOrderPlacedEmail({
       ...params.order,
       to: params.to,
       items,
+      pricing,
       itemCount: items.reduce((quantity, item) => quantity + item.quantity, 0),
     });
     await this.send(

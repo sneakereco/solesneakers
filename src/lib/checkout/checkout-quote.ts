@@ -85,6 +85,8 @@ export async function checkoutQuoteHandler(
       return json(
         {
           completeness: "preliminary",
+          merchandise: cart.merchandise,
+          prices: cart.prices,
           totals: {
             subtotalCents: cart.subtotalCents,
             shippingCents: pricing.shippingCents,
@@ -106,18 +108,20 @@ export async function checkoutQuoteHandler(
       items: cart.items,
     });
     const quoteFingerprint = createCheckoutQuoteFingerprint({
-      items: cart.items.map(({ variantId, quantity, unitPriceCents }) => ({
-        variantId,
-        quantity,
-        unitPriceCents,
-      })),
+      items: cart.items,
       fulfillment: parsed.data.fulfillment,
       shippingAddress: parsed.data.shippingAddress,
       totals,
     });
 
     return json(
-      { completeness: "exact", totals, quoteFingerprint },
+      {
+        completeness: "exact",
+        merchandise: cart.merchandise,
+        prices: cart.prices,
+        totals,
+        quoteFingerprint,
+      },
       200,
       readOrIssueGuestContext(request).setCookie,
     );

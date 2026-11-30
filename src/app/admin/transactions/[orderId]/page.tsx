@@ -1,5 +1,10 @@
 "use client";
 import { useAdminRead } from "@/components/admin/useAdminRead";
+import { ReceiptSavings } from "@/components/orders/ReceiptSavings";
+import {
+  readReceiptPricing,
+  saleDescription,
+} from "@/Modules/Pricing/Source/Features/ResolvePrices/order-pricing";
 import { AdminReadStatus } from "@/components/admin/AdminSkeletons";
 import { fetchJsonWithDeadline } from "@/lib/http/request-deadline";
 import { useAsyncAction } from "@/components/ui/useAsyncAction";
@@ -42,6 +47,7 @@ import { checkoutStatusLabel } from "@/lib/orders/checkout-status-label";
 type ProductImage = { url: string; is_primary?: boolean; sort_order?: number };
 
 type OrderItem = {
+  pricing_snapshot?: unknown;
   id: string;
   product_name?: string | null;
   brand?: string | null;
@@ -442,6 +448,7 @@ function TransactionDetail({ orderId }: { orderId: string }) {
     : order.shipping_address;
   const items = order.items ?? [];
   const subtotal = Number(order.subtotal ?? 0);
+  const pricing = readReceiptPricing(items, subtotal);
   const shipping = Number(order.shipping ?? 0);
   const tax = Number(order.tax_amount ?? 0);
   const total = Number(order.total ?? 0);
@@ -532,7 +539,8 @@ function TransactionDetail({ orderId }: { orderId: string }) {
               </p>
             ) : (
               <div className="space-y-0">
-                {items.map((item) => {
+                {items.map((item, index) => {
+                  const historicalSale = saleDescription(pricing.lines[index].price);
                   const title = item.product_name ?? item.product?.name ?? "Item";
                   const imageUrl =
                     item.product?.images?.find((image) => image.is_primary)?.url ??
@@ -563,6 +571,9 @@ function TransactionDetail({ orderId }: { orderId: string }) {
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm text-white">{title}</p>
+                        {historicalSale && (
+                          <p className="text-xs text-zinc-400">{historicalSale}</p>
+                        )}
                         <p className="text-xs text-zinc-500">
                           {item.size_label ? `Size ${item.size_label} · ` : ""}
                           Qty {item.quantity}
@@ -572,7 +583,7 @@ function TransactionDetail({ orderId }: { orderId: string }) {
                           <div className="mt-3 grid gap-3 sm:grid-cols-3">
                             <div className="rounded border border-zinc-800/70 bg-zinc-950/70 p-3">
                               <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
-                                Customer paid
+                                Net line total
                               </p>
                               <p className="mt-1 text-sm font-semibold text-white">
                                 {fmtMoney(item.line_total)}
@@ -623,6 +634,7 @@ function TransactionDetail({ orderId }: { orderId: string }) {
                   <p className="text-[11px] uppercase tracking-[0.18em] text-zinc-500">
                     Customer breakdown
                   </p>
+                  <ReceiptSavings pricing={pricing} showLines={false} />
                   <div className="flex justify-between text-zinc-400">
                     <span>Subtotal</span>
                     <span>{fmtMoney(subtotal)}</span>
