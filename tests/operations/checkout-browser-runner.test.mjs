@@ -218,7 +218,7 @@ test("four browser shards retain the exact complete commands and fault options",
   }
   const ordered = (calls) => [...calls].sort(([a], [b]) => a.localeCompare(b));
   assert.deepEqual(ordered(combined), ordered(full.slice(1)));
-  assert.equal(new Set(combined.map(([name]) => name)).size, 19);
+  assert.equal(new Set(combined.map(([name]) => name)).size, 20);
 });
 
 test("browser fault injection remains a failing gate on its owning shard", async () => {
