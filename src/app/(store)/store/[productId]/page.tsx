@@ -3,7 +3,7 @@
 import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { withRequestDeadline } from "@/lib/http/request-deadline";
 import { createSupabasePublicClient } from "@/lib/supabase/public";
-import { resolvePrices } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
+import { resolveProductOffer } from "@/Modules/Pricing/Source/Features/ResolvePrices/resolve-prices";
 import { logError } from "@/lib/utils/log";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
@@ -28,16 +28,16 @@ const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
         async () => {
           const product = await readPublicProduct(productId);
           if (!product) return null;
-          const { pricing: _price, ...description } = product;
+          const { pricing: _price, priceVaries: _varies, is_out_of_stock: _hidden, ...description } = product;
           return {
             ...description,
             variants: product.variants.map(
-              ({ sale_price_cents: _regular, pricing: _effective, ...variant }) =>
+              ({ sale_price_cents: _regular, pricing: _effective, stock: _stock, ...variant }) =>
                 variant,
             ),
           };
         },
-        ["storefront", "public-product-description-v3", productId],
+        ["storefront", "public-product-description-v4", productId],
         { revalidate: PRODUCT_REVALIDATE_SECONDS, tags: [`product:${productId}`] },
       )(),
     parentSignal,
@@ -51,22 +51,22 @@ const getProductPageData = cache((productId: string) =>
     signal.throwIfAborted();
     if (product && product.category !== "specialty") {
       try {
-        const priceBatch = await resolvePrices(
+        const offer = await resolveProductOffer(
           createSupabasePublicClient(),
-          { productIds: [productId] },
+          productId,
           signal,
         );
         if (
           product.variants.some(
-            (variant) => !priceBatch.prices.some((row) => row.variantId === variant.id),
+            (variant) => !offer.batch.prices.some((row) => row.variantId === variant.id),
           )
         )
           throw Error("Incomplete product prices");
-        return { product, specialty: null, priceBatch };
+        return { product, specialty: null, offer };
       } catch (error) {
         signal.throwIfAborted();
         logError(error, { layer: "frontend", event: "product_current_pricing" });
-        return { product, specialty: null, priceBatch: null };
+        return { product, specialty: null, offer: null };
       }
     }
     // Recheck live inventory for claimed prize links, outside the ordinary cache.
@@ -76,7 +76,7 @@ const getProductPageData = cache((productId: string) =>
       productId,
     );
     signal.throwIfAborted();
-    return { product, specialty, priceBatch: null };
+    return { product, specialty, offer: null };
   }),
 );
 
@@ -105,7 +105,7 @@ export async function generateMetadata({
     };
   }
 
-  const { product, specialty, priceBatch } = await getProductPageData(productId);
+  const { product, specialty, offer } = await getProductPageData(productId);
 
   if (!product || product.category === "specialty") {
     if (specialty)
@@ -130,11 +130,9 @@ export async function generateMetadata({
     };
   }
 
-  const availableIds = new Set(
-    product.variants.filter((v) => v.stock > 0).map((v) => v.id),
-  );
+  const availableIds = new Set(offer?.availableVariantIds);
   const { pricing: minimum } = minimumProductPrice(
-    priceBatch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
+    offer?.batch.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
   );
 
   // Construct title
@@ -157,7 +155,7 @@ export async function generateMetadata({
           }
         : {}),
       "product:condition": product.condition,
-      "product:availability": availableIds.size > 0 ? "in stock" : "out of stock",
+      ...(offer ? {"product:availability": availableIds.size > 0 ? "in stock" : "out of stock"} : {}),
     },
   };
 }
@@ -177,12 +175,12 @@ export default async function ProductDetailPage({
     notFound();
   }
 
-  const { product, specialty, priceBatch } = await getProductPageData(productId);
+  const { product, specialty, offer } = await getProductPageData(productId);
 
   if (!product || product.category === "specialty") {
     if (specialty) return <SpecialtyProductPage {...specialty} />;
     notFound();
   }
 
-  return <ProductDetail product={product} priceBatch={priceBatch} />;
+  return <ProductDetail product={product} priceBatch={offer?.batch ?? null} availableVariantIds={offer?.availableVariantIds} />;
 }

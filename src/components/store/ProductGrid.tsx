@@ -25,13 +25,15 @@ export function ProductGrid(props: ProductGridProps) {
 function LiveGrid(props: ProductGridProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [requestedAt, setRequestedAt] = useState(0);
   const [requested, setRequested] = useState<PriceBatch>();
   const stale = requested === props.priceBatch;
   const refresh = useCallback(() => {
+    setRequestedAt(performance.now());
     setRequested(props.priceBatch);
     startTransition(() => router.refresh());
   }, [router, props.priceBatch]);
-  usePriceRefresh(props.priceBatch, refresh, !pending, !stale);
+  usePriceRefresh(props.priceBatch, refresh, !pending, !stale, requestedAt);
   return (
     <>
       {stale &&

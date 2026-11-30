@@ -121,6 +121,7 @@ export function SearchOverlay({
     currentGrant.current = grant;
   }, [grant]);
   const requestGeneration = useRef(0);
+  const requestedAt = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [query, setQuery] = useState("");
@@ -147,8 +148,8 @@ export function SearchOverlay({
     setAttempt((v) => v + 1);
   }, []);
   usePriceRefresh(
-    isOpen && !isClosing && !isLoading && !searchError ? response?.priceBatch : null,
-    refreshPrices,
+    response?.priceBatch, refreshPrices, isOpen && !isClosing && Boolean(normalizedQuery) && !isLoading,
+    !searchError, requestedAt.current,
   );
   const previous = response !== null && response.query !== normalizedQuery;
   const suggestions = useMemo(
@@ -199,6 +200,7 @@ export function SearchOverlay({
       !controller.signal.aborted && generation === requestGeneration.current;
     const runSearch = async () => {
       try {
+        requestedAt.current = performance.now();
         const data = await fetchJsonWithDeadline<SearchResponse | null>(
           `/api/store/products?q=${encodeURIComponent(normalizedQuery)}&limit=6`,
           SEARCH_ERROR,

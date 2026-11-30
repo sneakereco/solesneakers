@@ -31,7 +31,7 @@ export type StorefrontProduct = Omit<ProductWithDetails, "variants"> & {
 
 export type StorefrontProductDescription = Omit<
   StorefrontProduct,
-  "pricing" | "variants"
+  "pricing" | "variants" | "is_out_of_stock" | "priceVaries"
 > & {
-  variants: Omit<StorefrontProduct["variants"][number], "sale_price_cents" | "pricing">[];
+  variants: (Omit<StorefrontProduct["variants"][number], "sale_price_cents" | "pricing" | "stock"> & {stock?:number})[];
 };

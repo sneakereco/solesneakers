@@ -1,7 +1,9 @@
+import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/db/database.types";
 import {
   priceBatchSchema,
+  priceIdSchema,
   priceSelectionSchema,
   type PriceBatch,
   type PriceSelection,
@@ -39,4 +41,27 @@ export function readSelectedPriceBatch(
   }
   if (found.size !== requested.size) throw new Error("Incomplete price selection");
   return batch;
+}
+export const productOfferMediaType = "application/vnd.solesneakers.product-offer+json";
+const productOfferSchema = z.strictObject({
+  batch: priceBatchSchema,
+  availableVariantIds: z.array(priceIdSchema),
+});
+export type ProductOffer = z.infer<typeof productOfferSchema>;
+
+export function readProductOffer(productId: string, data: unknown): ProductOffer {
+  const offer = productOfferSchema.parse(data);
+  const batch = readSelectedPriceBatch({productIds:[productId]},offer.batch);
+  const priced = new Set(batch.prices.map(row => row.variantId));
+  if (new Set(offer.availableVariantIds).size !== offer.availableVariantIds.length ||
+      offer.availableVariantIds.some(id => !priced.has(id))) throw Error("Unexpected product availability");
+  return offer;
+}
+
+export async function resolveProductOffer(
+  db: Pick<SupabaseClient<Database>,"rpc">, productId: string, signal: AbortSignal,
+): Promise<ProductOffer> {
+  const { data,error } = await db.rpc("resolve_store_product_offer",{p_product_id:productId}).abortSignal(signal);
+  if (error) throw Error("Current product offer unavailable",{cause:error});
+  return readProductOffer(productId,data);
 }

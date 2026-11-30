@@ -1,5 +1,6 @@
 "use client";
 
+import { requestValidation } from "@/Modules/Cart/Source/Features/ValidateBasket/request-validation";
 import { minimumProductPrice } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-summary";
 import { ActionButton } from "@/components/ui/ActionButton";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import { SpecialtyProductCard } from "@/Modules/SpecialtyProducts/Source/Feature
 interface ProductDetailProps {
   product: StorefrontProductDescription;
   priceBatch?: PriceBatch | null;
+  availableVariantIds?: string[];
 }
 
 type AddFeedback = { status: "checking" | "success" | "error" };
@@ -37,7 +39,7 @@ const getConditionLabel = (condition: string) => {
   return condition.charAt(0).toUpperCase() + condition.slice(1);
 };
 
-export function ProductDetail({ product, priceBatch }: ProductDetailProps) {
+export function ProductDetail({ product, priceBatch, availableVariantIds }: ProductDetailProps) {
   if (product.category === "specialty")
     return (
       <SpecialtyProductCard
@@ -48,45 +50,45 @@ export function ProductDetail({ product, priceBatch }: ProductDetailProps) {
           imageUrl:
             (product.images.find((image) => image.is_primary) ?? product.images[0])
               ?.url ?? null,
-          claimable: product.variants.some((variant) => variant.stock > 0),
+          claimable: product.variants.some((variant) => (variant.stock ?? 0) > 0),
         }}
       />
     );
   return (
-    <OrdinaryProductDetail key={product.id} product={product} priceBatch={priceBatch} />
+    <OrdinaryProductDetail key={product.id} product={product} priceBatch={priceBatch} availableVariantIds={availableVariantIds} />
   );
 }
 
-function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
+function OrdinaryProductDetail({ product, priceBatch, availableVariantIds }: ProductDetailProps) {
   const { addItem, items, isReady, validationStatus, retryValidation } = useCart();
-  const live = useLivePrices({ productIds: [product.id] }, priceBatch ?? null);
+  const live = useLivePrices({ productIds: [product.id] }, priceBatch ?? null, product.id);
   const cartUnavailable = !isReady && validationStatus === "error";
   const addInFlight = useRef(false);
   const [addFeedback, setAddFeedback] = useState<AddFeedback | null>(null);
   const grant = useViewGrant();
   const viewedProductId = useRef<string | null>(null);
   const availableIds = new Set(
-    product.variants.filter((v) => v.stock > 0).map((v) => v.id),
+    live.availableVariantIds ?? availableVariantIds ?? product.variants.filter((v) => (v.stock ?? 0) > 0).map((v) => v.id),
   );
   const { pricing: minimum } = minimumProductPrice(
-    priceBatch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
+    live.batch?.prices.filter((row) => availableIds.has(row.variantId)) ?? [],
   );
   const initialVariant =
     product.variants.find((v) => v.id === minimum?.variantId) ??
-    product.variants.find((v) => v.stock > 0) ??
+    product.variants.find((v) => availableIds.has(v.id)) ??
     product.variants[0];
   const initialImageIndex = Math.max(
     0,
     product.images.findIndex((image) => image.is_primary),
   );
 
-  const [selectedVariantId, setSelectedVariantId] = useState(initialVariant?.id ?? "");
+  const [selectedVariantId, setSelectedVariantId] = useState("");
   const selectedSizeIdRef = useRef<string | null>(initialVariant?.size.id ?? null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(initialImageIndex);
   const [showShipping, setShowShipping] = useState(false);
 
   const selectedVariant =
-    product.variants.find((variant) => variant.id === selectedVariantId) ??
+    product.variants.find((variant) => variant.id === selectedVariantId && availableIds.has(variant.id)) ??
     initialVariant;
   const price =
     live.state === "ready"
@@ -103,7 +105,10 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
       )
     : undefined;
   const inCartQuantity = inCartItem?.quantity ?? 0;
-  const canAddMore = selectedVariant ? selectedVariant.stock > inCartQuantity : false;
+  const knownMax = selectedVariant?.stock ?? inCartItem?.maxStock;
+  const canAddMore = Boolean(selectedVariant && availableIds.has(selectedVariant.id) && (knownMax === undefined || knownMax > inCartQuantity));
+  const addOwner = useRef<AbortController|null>(null);
+  useEffect(() => () => {addOwner.current?.abort();}, [selectedVariant?.id, live.batch]);
   const conditionLabel = getConditionLabel(product.condition);
 
   useEffect(() => {
@@ -112,11 +117,12 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
     }
     viewedProductId.current = grant + product.id;
     captureProductViewed(product.id);
-    if (product.variants.length && product.variants.every((v) => v.stock === 0))
+    if (product.variants.length && (availableVariantIds ? !availableVariantIds.length : product.variants.every((v) => v.stock === 0)))
       captureStockoutView(product.id);
-  }, [grant, product.id, product.variants]);
+  }, [grant, product.id, product.variants, availableVariantIds]);
 
   useEffect(() => {
+    if (!selectedVariantId) return;
     const current = product.variants.find((variant) => variant.id === selectedVariantId);
     if (current) {
       selectedSizeIdRef.current = current.size.id;
@@ -129,23 +135,26 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
       : undefined;
     const nextVariant =
       variantWithSameSize ??
-      product.variants.find((variant) => variant.stock > 0) ??
+      initialVariant ??
       product.variants[0];
 
     if (nextVariant && nextVariant.id !== selectedVariantId) {
       selectedSizeIdRef.current = nextVariant.size.id;
       setSelectedVariantId(nextVariant.id);
     }
-  }, [product.variants, selectedVariantId]);
+  }, [product.variants, selectedVariantId, initialVariant]);
 
   const handleAddToCart = async () => {
     if (addInFlight.current || !isReady || !selectedVariant || !price || !canAddMore)
       return;
 
+    if (!live.isFresh()) {live.retry();return;}
+    const owner = new AbortController();
+    addOwner.current = owner;
     addInFlight.current = true;
     setAddFeedback({ status: "checking" });
     try {
-      const saved = await addItem({
+      const item = {
         productId: product.id,
         variantId: selectedVariant.id,
         sizeLabel: selectedVariant.size.label,
@@ -155,8 +164,22 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
         priceCents: price.unitPriceCents,
         pricing: price,
         imageUrl: primaryImage?.url || "/images/logo.png",
-        maxStock: selectedVariant.stock,
-      });
+      };
+      // Quantity is an existing basket validation fact. The public offer
+      // carries only availability, so validate the shopper's intended count.
+      let maxStock = selectedVariant.stock;
+      if (maxStock === undefined) {
+        const checked = await requestValidation([{...item,quantity:inCartQuantity+1}]);
+        const line = checked?.[0];
+        if (owner.signal.aborted) return;
+        if (!line || line.availability || !line.pricing || line.priceCents !== price.unitPriceCents || !line.maxStock || !live.isFresh()) {
+          setAddFeedback({status:"error"});
+          live.retry();
+          return;
+        }
+        maxStock=line.maxStock;
+      }
+      const saved = await addItem({...item,maxStock});
       setAddFeedback({ status: saved.status === "saved" ? "success" : "error" });
     } catch {
       setAddFeedback({ status: "error" });
@@ -247,7 +270,7 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
             <div className="mt-3 flex flex-wrap gap-2.5">
               {product.variants.map((variant) => {
                 const isSelected = variant.id === selectedVariant?.id;
-                const isUnavailable = variant.stock <= 0;
+                const isUnavailable = !availableIds.has(variant.id);
                 const sizeLabel =
                   variant.size.label === "N/A" ? "One size" : variant.size.label;
 
@@ -298,7 +321,7 @@ function OrdinaryProductDetail({ product, priceBatch }: ProductDetailProps) {
               ? cartUnavailable
                 ? "Cart unavailable"
                 : "Loading cart…"
-              : !selectedVariant || selectedVariant.stock <= 0
+              : !selectedVariant || !availableIds.has(selectedVariant.id)
                 ? "Out of Stock"
                 : inCartQuantity > 0
                   ? canAddMore

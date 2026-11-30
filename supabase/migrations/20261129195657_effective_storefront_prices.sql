@@ -99,3 +99,63 @@ end;
 $function$;
 revoke all on function public.list_effectively_priced_products(jsonb) from public,anon,authenticated,service_role;
 grant execute on function public.list_effectively_priced_products(jsonb) to anon,authenticated,service_role;
+
+-- Match the ordinary storefront's product visibility for both public selections.
+create or replace function public.resolve_current_prices(p_selection jsonb)
+returns jsonb language plpgsql stable security definer set search_path = ''
+as $function$
+declare
+  selection_key text;
+  ids uuid[];
+  visible_variants uuid[];
+  owner_id uuid;
+  observed_at timestamptz := statement_timestamp();
+begin
+  if jsonb_typeof(p_selection) is distinct from 'object' then
+    raise exception 'Invalid price selection' using errcode = '22023';
+  end if;
+  selection_key := case when p_selection ? 'productIds' then 'productIds' else 'variantIds' end;
+  if p_selection - selection_key <> '{}'::jsonb
+    or jsonb_typeof(p_selection -> selection_key) is distinct from 'array' then
+    raise exception 'Expected one productIds or variantIds array' using errcode = '22023';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements_text(p_selection -> selection_key) as elem(value)
+    where value is null or value !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+  ) then
+    raise exception 'Invalid price selection ID' using errcode = '22023';
+  end if;
+  select array_agg(distinct value::uuid) into ids
+    from jsonb_array_elements_text(p_selection -> selection_key) as elem(value);
+  if ids is null or cardinality(ids) > (case selection_key when 'productIds' then 100 else 200 end) then
+    raise exception 'Invalid price selection size' using errcode = '22023';
+  end if;
+  owner_id := public._single_store_compat_owner();
+  select coalesce(array_agg(v.id), '{}'::uuid[]) into visible_variants
+    from public.products p join public.product_variants v on v.product_id = p.id
+    where p.tenant_id = owner_id and v.tenant_id = owner_id
+      and not p.is_out_of_stock and p.is_active and p.archived_at is null and p.go_live_at <= observed_at
+      and p.category in ('sneakers','clothing','accessories','electronics')
+      and ((selection_key = 'productIds' and p.id = any(ids))
+        or (selection_key = 'variantIds' and v.id = any(ids)));
+  return pricing_private.resolve_prices(owner_id, visible_variants, observed_at);
+end;
+$function$;
+revoke all on function public.resolve_current_prices(jsonb) from public, anon, authenticated, service_role;
+grant execute on function public.resolve_current_prices(jsonb) to anon, authenticated, service_role;
+
+-- Availability is restricted to variant IDs released in the same public snapshot.
+create function public.resolve_store_product_offer(p_product_id uuid)
+returns jsonb language sql stable security definer set search_path = ''
+as $function$
+  with observed as materialized (
+    select public.resolve_current_prices(jsonb_build_object('productIds',jsonb_build_array(p_product_id))) batch
+  )
+  select jsonb_build_object('batch',batch,'availableVariantIds',coalesce((
+    select jsonb_agg(v.id order by v.id) from jsonb_array_elements(batch->'prices') priced(item)
+    join public.product_variants v on v.id=(item->>'variantId')::uuid and v.product_id=p_product_id
+    where v.stock>0
+  ),'[]'::jsonb)) from observed
+$function$;
+revoke all on function public.resolve_store_product_offer(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.resolve_store_product_offer(uuid) to anon,authenticated,service_role;

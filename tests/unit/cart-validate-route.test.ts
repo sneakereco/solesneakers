@@ -109,6 +109,14 @@ describe("POST /api/cart/validate", () => {
       error: null,
     });
   });
+  it("returns a shortage without requesting public prices for a marked product", async () => {
+    getVariantsForCart.mockResolvedValue([{...liveVariant,isOutOfStock:true}]);
+    currentPrices.mockResolvedValue({data:priceBatch([]),error:null});
+    const response=await validate();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({removed:[{reason:"out_of_stock"}],lineState:[{availableQuantity:0,availability:"unavailable"}]});
+    expect(currentPrices).not.toHaveBeenCalled();
+  });
   it.each([
     ["verified account", "u", "u", false, false, false, 1],
     ["verified guest", null, null, true, false, false, 1],
@@ -178,8 +186,10 @@ describe("POST /api/cart/validate", () => {
         requestedQuantity: 1,
         availableQuantity: expected,
         availability: expected ? "available" : "unavailable",
-        facts: { imageUrl: "/images/logo.png" },
+        ...(expected ? {facts: { imageUrl: "/images/logo.png" }} : {}),
       });
+      if (!expected) expect(body.lineState[0].facts).toBeUndefined();
+      expect(currentPrices).not.toHaveBeenCalled();
     },
   );
   it("reconciles credited and public stock with a second repriced line", async () => {

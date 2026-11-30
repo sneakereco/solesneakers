@@ -43,6 +43,7 @@ export function FeaturedItems({
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const requestedAt = useRef(0);
   const [clock, setClock] = useState<Pick<
     PriceBatch,
     "evaluatedAt" | "nextChangeAt"
@@ -52,7 +53,7 @@ export function FeaturedItems({
     setHasError(false);
     setAttempt((v) => v + 1);
   }, []);
-  usePriceRefresh(isLoading || hasError ? null : clock, refresh);
+  usePriceRefresh(clock, refresh, !isLoading, !hasError, requestedAt.current);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -73,6 +74,7 @@ export function FeaturedItems({
         const endpoint = isClothing
           ? "/api/store/products?category=clothing&sort=newest&limit=12"
           : "/api/featured-items";
+        requestedAt.current = performance.now();
         const data = await fetchJsonWithDeadline<{
           products?: StorefrontProduct[];
           featured?: FeaturedProduct[];

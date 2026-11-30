@@ -3130,6 +3130,10 @@ export type Database = {
         Returns: Json
       }
       resolve_current_prices: { Args: { p_selection: Json }; Returns: Json }
+      resolve_store_product_offer: {
+        Args: { p_product_id: string }
+        Returns: Json
+      }
       save_specialty_product: {
         Args: {
           p_actor_id: string

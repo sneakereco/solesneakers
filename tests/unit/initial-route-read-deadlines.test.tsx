@@ -148,7 +148,7 @@ it("cold product detail exits on expiry and distinguishes recovery from confirme
   mockProduct.mockResolvedValueOnce({ ...item, variants: [privateVariant] });
   expect((await ProductPage({ params })).props.product).toStrictEqual({
     ...item,
-    variants: [{ size: { id: "s" }, stock: 1 }],
+    variants: [{ size: { id: "s" } }],
   });
   expect(privateVariant).toMatchObject({
     unit_cost_cents: 3200,
