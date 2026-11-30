@@ -2945,6 +2945,7 @@ export type Database = {
         Returns: Json
       }
       read_checkout_health: { Args: never; Returns: Json }
+      read_inventory_discount_sale: { Args: { p_sale_id: string }; Returns: Json }
       read_inventory_sale_mutation: {
         Args: { p_actor_id: string; p_mutation_id: string }
         Returns: Json
@@ -3130,6 +3131,10 @@ export type Database = {
         Returns: Json
       }
       resolve_current_prices: { Args: { p_selection: Json }; Returns: Json }
+      resolve_inventory_discount_prices: {
+        Args: { p_owner: string; p_product_ids: string[] }
+        Returns: Json
+      }
       resolve_store_product_offer: {
         Args: { p_product_id: string }
         Returns: Json
@@ -3141,6 +3146,14 @@ export type Database = {
           p_input: Json
           p_product_id: string
         }
+        Returns: Json
+      }
+      search_inventory_discount_products: {
+        Args: { p_category: string; p_page: number; p_query: string }
+        Returns: Json
+      }
+      set_inventory_sales_enabled: {
+        Args: { p_enabled: boolean; p_expected_revision: number }
         Returns: Json
       }
       set_specialty_campaign_enabled: {

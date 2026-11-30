@@ -19,7 +19,7 @@ interface InventoryFilters {
 }
 
 export async function getInventoryProducts(filters: InventoryFilters = {}) {
-  return readInventoryData(async (supabase, tenantId) => {
+  return readInventoryData(async (supabase, tenantId, _signal, actorId) => {
     const service = new ProductService(supabase, createStaffCostReader(supabase));
 
     const {
@@ -43,6 +43,6 @@ export async function getInventoryProducts(filters: InventoryFilters = {}) {
       searchMode: "inventory",
     });
 
-    return result;
+    return { ...result, actorId };
   });
 }

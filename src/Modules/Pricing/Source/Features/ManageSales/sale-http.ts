@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { security } from "@/config/security";
-import { AuthError, requireAdminApi } from "@/lib/auth/session";
+import { AuthError, requireAdminApi, type ServerSession } from "@/lib/auth/session";
 import { verifyAdminSessionToken } from "@/lib/http/admin-session";
 import { withRequestDeadline } from "@/lib/http/request-deadline";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
@@ -22,8 +22,9 @@ const commandErrors = {
   sale_inactive: "This sale has already ended or stopped.",
 } as const;
 
-async function requireSaleAdmin(signal: AbortSignal): Promise<string> {
-  const { user } = await requireAdminApi();
+async function requireSaleAdmin(signal: AbortSignal): Promise<ServerSession> {
+  const session = await requireAdminApi();
+  const { user } = session;
   const cookie = (await cookies()).get(security.proxy.adminSession.cookieName)?.value;
   if (!cookie || (await verifyAdminSessionToken(cookie))?.sub !== user.id)
     throw new AuthError("Forbidden", 403);
@@ -34,7 +35,7 @@ async function requireSaleAdmin(signal: AbortSignal): Promise<string> {
   if (error) throw error;
   if (data?.claims.sub !== user.id || data.claims.aal !== "aal2")
     throw new AuthError("MFA required", 403);
-  return user.id;
+  return session;
 }
 
 export async function readSaleJson(request: Request): Promise<unknown> {
@@ -51,6 +52,7 @@ export async function saleRoute(
     db: AdminSupabaseClient,
     actorId: string,
     signal: AbortSignal,
+    session: ServerSession,
   ) => Promise<unknown>,
   successStatus = 200,
 ): Promise<Response> {
@@ -58,8 +60,8 @@ export async function saleRoute(
   const headers = { "Cache-Control": "private, no-store", "x-request-id": requestId };
   try {
     const data = await withRequestDeadline(async (signal) => {
-      const actorId = await requireSaleAdmin(signal);
-      return action(createSupabaseAdminClient(), actorId, signal);
+      const session = await requireSaleAdmin(signal);
+      return action(createSupabaseAdminClient(), session.user.id, signal, session);
     }, request.signal);
     return Response.json(data, { headers, status: successStatus });
   } catch (error) {

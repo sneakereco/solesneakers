@@ -2,11 +2,28 @@ import {
   changeSaleSchema,
   saveSale,
   stopSale,
+  SaleCommandError,
 } from "@/Modules/Pricing/Source/Features/ManageSales/manage-sales";
 import {
   readSaleJson,
   saleRoute,
 } from "@/Modules/Pricing/Source/Features/ManageSales/sale-http";
+import { priceIdSchema } from "@/Modules/Pricing/Source/Features/ResolvePrices/price-contract";
+
+export function GET(
+  request: Request,
+  { params }: { params: Promise<{ saleId: string }> },
+) {
+  return saleRoute(request, async (db, _actor, signal) => {
+    const saleId = priceIdSchema.parse((await params).saleId);
+    const { data, error } = await db
+      .rpc("read_inventory_discount_sale", { p_sale_id: saleId })
+      .abortSignal(signal);
+    if (error) throw error;
+    if (!data) throw new SaleCommandError("not_found", 404);
+    return data;
+  });
+}
 
 export function PATCH(
   request: Request,
