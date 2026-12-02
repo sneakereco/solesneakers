@@ -18,10 +18,7 @@ import {
 } from "../tests/integration/public-product-cache.test.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const scratch = resolve(
-  root,
-  ".superpowers/sdd/2026-11-28-production-reliability-followup",
-);
+const scratch = resolve(root, ".superpowers/public-product-cache");
 async function freePort() {
   const server = createServer();
   server.listen(0, "127.0.0.1");
@@ -30,7 +27,7 @@ async function freePort() {
   await new Promise((done) => server.close(done));
   return port;
 }
-function childEnvironment(fixtureUrl, appUrl, networkLog) {
+function childEnvironment(fixtureUrl, appUrl, networkLog, lifecycleLog) {
   const env = {};
   for (const key of Object.keys(process.env)) {
     if (
@@ -51,6 +48,7 @@ function childEnvironment(fixtureUrl, appUrl, networkLog) {
         .href,
     PRODUCT_CACHE_FIXTURE_ORIGINS: fixtureUrl + "," + appUrl,
     PRODUCT_CACHE_FIXTURE_NETWORK_LOG: networkLog,
+    PRODUCT_CACHE_FIXTURE_LIFECYCLE_LOG: lifecycleLog,
     NEXT_PUBLIC_SITE_URL: appUrl,
     NEXT_PUBLIC_SUPABASE_URL: fixtureUrl,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "fixture-public-key",
@@ -87,20 +85,28 @@ async function main() {
   if (
     args.some(
       (arg) =>
-        !["--scenario=all", "--trace=both", "--trace=on", "--trace=off"].includes(arg),
+        ![
+          "--scenario=all",
+          "--trace=both",
+          "--trace=on",
+          "--trace=off",
+          "--webpack",
+        ].includes(arg),
     )
   )
     throw new Error(
-      "Usage: node scripts/test-public-product-cache.mjs --scenario=all --trace=both",
+      "Usage: node scripts/test-public-product-cache.mjs --scenario=all --trace=both [--webpack]",
     );
   const selection = args.find((arg) => arg.startsWith("--trace="))?.slice(8) ?? "both";
   const modes = selection === "both" ? ["off", "on"] : [selection];
   await mkdir(scratch, { recursive: true });
   const networkLog = resolve(scratch, "cache-network-violations.jsonl");
+  const lifecycleLog = resolve(scratch, "cache-request-lifetimes.jsonl");
   await writeFile(networkLog, "", { mode: 0o600 });
+  await writeFile(lifecycleLog, "", { mode: 0o600 });
   const fixture = await startPublicProductFixture();
   const appUrl = "http://127.0.0.1:" + (await freePort());
-  const baseEnv = childEnvironment(fixture.url, appUrl, networkLog);
+  const baseEnv = childEnvironment(fixture.url, appUrl, networkLog, lifecycleLog);
   const next = resolve(root, "node_modules/next/dist/bin/next");
   const controller = new AbortController();
   let app, build, output;
@@ -127,11 +133,15 @@ async function main() {
     output = createWriteStream(resolve(scratch, "real-next-cache-build.log"), {
       flags: "w",
     });
-    build = spawnOwnedProcess(process.execPath, [next, "build"], {
-      cwd: root,
-      env: baseEnv,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    build = spawnOwnedProcess(
+      process.execPath,
+      [next, "build", ...(args.includes("--webpack") ? ["--webpack"] : [])],
+      {
+        cwd: root,
+        env: { ...baseEnv, PRODUCT_CACHE_FIXTURE_LIFECYCLE_LOG: "" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     build.stdout.pipe(output, { end: false });
     build.stderr.pipe(output, { end: false });
     const result = await waitForOwnedProcess(build, 600000);
@@ -181,6 +191,12 @@ async function main() {
         fixture,
         signal: controller.signal,
         progress: (message) => console.log(message),
+        readLifecycle: async () =>
+          (await readFile(lifecycleLog, "utf8"))
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .map((line) => JSON.parse(line)),
       });
       // Wait for all admitted fills to settle while the process is still alive.
       const settlementDeadline = Date.now() + 10000;

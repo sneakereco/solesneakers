@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { get } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
+import { computeCacheBustingSearchParam } from "next/dist/shared/lib/router/utils/cache-busting-search-param.js";
 
 async function until(check, message, timeout = 22000, signal) {
   const deadline = Date.now() + timeout;
@@ -12,14 +13,14 @@ async function until(check, message, timeout = 22000, signal) {
   }
   assert.fail(message);
 }
-async function disconnectResponse(url, signal) {
+async function disconnectResponse(url, signal, headers) {
   return new Promise((resolve, reject) => {
     let intentional = false;
     const timer = setTimeout(() => {
       request.destroy();
       reject(new Error("Disconnect probe timed out"));
     }, 5000);
-    const request = get(url, { signal }, (response) => {
+    const request = get(url, { signal, headers }, (response) => {
       const incomplete = !response.complete;
       intentional = true;
       response.once("close", () => {
@@ -79,9 +80,10 @@ export async function runProductCacheScenarios({
   fixture,
   signal,
   progress = () => {},
+  readLifecycle,
 }) {
   // Each trace mode gets fresh keys even when the production build is reused.
-  const ids = Array.from({ length: 10 }, () => randomUUID());
+  const ids = Array.from({ length: 13 }, () => randomUUID());
   const results = [];
   const wait = (ms) => delay(ms, undefined, { signal });
   const waitUntil = (check, message, timeout) => until(check, message, timeout, signal);
@@ -135,6 +137,97 @@ export async function runProductCacheScenarios({
   hasProduct(await request(ids[0]), "CacheV1Product0");
   await recover(ids[0], 0);
   results.push({ scenario: "refresh_replaces_changed_content", passed: true });
+
+  progress("Checking platform lifetime retention for RSC navigation and prefetch");
+  for (const [index, prefetch, disconnect] of [
+    [10, false, false],
+    [11, true, false],
+    [12, true, true],
+  ]) {
+    const id = ids[index];
+    const probeId = randomUUID();
+    const before = count(id);
+    const release = fixture.holdProduct(id);
+    const headers = {
+      RSC: "1",
+      ...(prefetch ? { "Next-Router-Prefetch": "1" } : {}),
+      "x-product-cache-lifecycle": probeId,
+    };
+    const rscUrl = new URL("/store/" + id, appUrl);
+    rscUrl.searchParams.set(
+      "_rsc",
+      await computeCacheBustingSearchParam(prefetch ? "1" : undefined),
+    );
+    try {
+      let requesterEndedAt;
+      if (disconnect) {
+        const ended = await disconnectResponse(rscUrl, signal, headers);
+        assert.equal(ended.status, 200);
+        assert.equal(ended.incomplete, true);
+        requesterEndedAt = ended.endedAt;
+      } else {
+        const response = await fetch(rscUrl, {
+          headers,
+          signal: AbortSignal.timeout(5000),
+          redirect: "manual",
+        });
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("content-type"), /text\/x-component/);
+        assert.match(await response.text(), new RegExp("CacheV1Product" + index));
+        requesterEndedAt = Date.now();
+      }
+      await waitUntil(() => count(id) > before, "RSC background fill did not start");
+      const original = reads(id)[before];
+      await waitUntil(
+        async () =>
+          (await readLifecycle()).some(
+            (row) => row.id === probeId && row.phase === "response_closed",
+          ),
+        "RSC response did not close",
+      );
+      const closed = (await readLifecycle()).find(
+        (row) => row.id === probeId && row.phase === "response_closed",
+      );
+      assert.ok(
+        closed.pending > 0,
+        "RSC refresh was orphaned at response close: no platform waitUntil retained it",
+      );
+      await wait(300);
+      assert.equal(
+        original.closedAt,
+        undefined,
+        "RSC refresh settled before the held read was released",
+      );
+      assert.equal(
+        (await readLifecycle()).filter((row) => row.id === probeId).at(-1).pending > 0,
+        true,
+      );
+      release();
+      await waitUntil(
+        async () =>
+          (await readLifecycle()).filter((row) => row.id === probeId).at(-1)?.pending ===
+          0,
+        "RSC platform lifetime did not settle after refresh",
+      );
+      assertOriginalRefreshCompleted(original, requesterEndedAt, count(id), before + 1);
+      await warmWithoutReplacement(id, index, before + 1);
+      const unrelated = await fetch(appUrl + "/refunds", {
+        signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(unrelated.status, 200);
+      await unrelated.text();
+      results.push({
+        scenario: disconnect
+          ? "rsc_prefetch_disconnect_retains_refresh"
+          : prefetch
+            ? "rsc_prefetch_retains_refresh"
+            : "rsc_navigation_retains_refresh",
+        passed: true,
+      });
+    } finally {
+      release();
+    }
+  }
 
   progress("Proving the original fill survives response completion and disconnect");
   for (const [index, disconnect] of [
