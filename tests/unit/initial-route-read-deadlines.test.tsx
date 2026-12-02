@@ -10,6 +10,9 @@ import { getEditFormInitialData } from "@/app/admin/inventory/[id]/edit/actions"
 import { requireAdmin } from "@/lib/auth/session";
 
 const mockBrands = jest.fn();
+jest.mock("@/lib/storefront/retain-product-cache-work", () => ({
+  retainProductCacheWork: () => {},
+}));
 const mockProduct = jest.fn();
 const mockSpecialty = jest.fn();
 const mockStoreAccess = jest.fn();

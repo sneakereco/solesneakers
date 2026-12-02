@@ -1,4 +1,7 @@
 jest.mock("next/cache", () => ({ unstable_cache: (read: () => unknown) => read }));
+jest.mock("@/lib/storefront/retain-product-cache-work", () => ({
+  retainProductCacheWork: () => {},
+}));
 jest.mock("next/navigation", () => ({
   notFound: () => {
     throw new Error("NOT_FOUND");

@@ -12,7 +12,7 @@ import { logError } from "@/lib/utils/log";
 const headers = { "Cache-Control": "no-store" };
 export const dynamic = "force-dynamic";
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try {
     // This endpoint exposes only the curated public projection below. Using the
     // server client keeps storefront reads independent of visitor table grants.

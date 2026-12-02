@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import "./public-product-cache-lifecycle.mjs";
 
 // Preloaded in every owned Node child before Next's fetch patch.
 const original = globalThis.fetch;

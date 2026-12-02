@@ -1,0 +1,409 @@
+{
+  "capturedAt": "2026-12-02T17:37:16Z",
+  "project": "soles-stg",
+  "deploymentId": "dpl_EJwHmbnzALCfKKQwcyq923Urvoon",
+  "commit": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+  "frameworkVersion": "16.3.3",
+  "method": "Authorized signed-in Chrome browsing. No share links. Existing trace switch only.",
+  "records": [
+    {
+      "heading": "2026-12-02T17:31:13.761Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "czltn-1796232673231-c9c22fd98156",
+      "entry": {
+        "timestamp": "2026-12-02T17:31:13.759Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "4c4826ee-c7ba-4a73-98b4-33916c538acb",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:31:14.115Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "czltn-1796232673231-c9c22fd98156",
+      "entry": {
+        "timestamp": "2026-12-02T17:31:14.114Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 355,
+        "cacheReadId": "4c4826ee-c7ba-4a73-98b4-33916c538acb",
+        "cacheReadStage": "after_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:31:14.263Z GET /auth/login [info/function]",
+      "requestId": "lgbcr-1796232674211-1b111754fe7e",
+      "entry": {
+        "timestamp": "2026-12-02T17:31:14.117Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 358,
+        "cacheReadId": "4c4826ee-c7ba-4a73-98b4-33916c538acb",
+        "cacheReadStage": "complete",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "completed"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:32:20.275Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "z6tgh-1796232739426-bec641dba7e5",
+      "entry": {
+        "timestamp": "2026-12-02T17:32:20.275Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "91746f50-4339-41cd-a75a-d99cdb75ceeb",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:32:20.583Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "z6tgh-1796232739426-bec641dba7e5",
+      "entry": {
+        "timestamp": "2026-12-02T17:32:20.583Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 308,
+        "cacheReadId": "91746f50-4339-41cd-a75a-d99cdb75ceeb",
+        "cacheReadStage": "after_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:32:20.586Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "z6tgh-1796232739426-bec641dba7e5",
+      "entry": {
+        "timestamp": "2026-12-02T17:32:20.585Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 311,
+        "cacheReadId": "91746f50-4339-41cd-a75a-d99cdb75ceeb",
+        "cacheReadStage": "complete",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "completed"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.450Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "2rdxl-1796232824361-424ba53a105a",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.449Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "4c44846a-3c5a-4243-b926-cd379387d4a5",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.697Z GET /store/95c9e937-1608-4407-88dc-d0461da6a7eb [info/function]",
+      "requestId": "sdps8-1796232824616-9769d4cf753e",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.696Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "8f37fd0f-aaac-4414-96db-6c4077bb3314",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.725Z GET /store/95c9e937-1608-4407-88dc-d0461da6a7eb [info/function]",
+      "requestId": "sdps8-1796232824616-9769d4cf753e",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.724Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 276,
+        "cacheReadId": "4c44846a-3c5a-4243-b926-cd379387d4a5",
+        "cacheReadStage": "after_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.727Z GET /store/95c9e937-1608-4407-88dc-d0461da6a7eb [info/function]",
+      "requestId": "sdps8-1796232824616-9769d4cf753e",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.726Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 278,
+        "cacheReadId": "4c44846a-3c5a-4243-b926-cd379387d4a5",
+        "cacheReadStage": "complete",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "completed"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.731Z GET /store/7b91e724-0268-45fa-89e5-30bca6edc265 [info/function]",
+      "requestId": "8gvfm-1796232824649-456ec35068a5",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.730Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "e12bc076-6dc5-40a3-9d82-718f1ede0a9c",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:44.768Z GET /store/2f25c3b5-c907-4f49-a889-7606efe6452b [info/function]",
+      "requestId": "lfzm9-1796232824697-739a30ed01f2",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:44.767Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "7d963b78-081b-4993-8c32-2d9ff5e1aeac",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:45.025Z GET /store/7b91e724-0268-45fa-89e5-30bca6edc265 [info/function]",
+      "requestId": "8gvfm-1796232824649-456ec35068a5",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:45.024Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 294,
+        "cacheReadId": "e12bc076-6dc5-40a3-9d82-718f1ede0a9c",
+        "cacheReadStage": "after_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:33:45.026Z GET /store/7b91e724-0268-45fa-89e5-30bca6edc265 [info/function]",
+      "requestId": "8gvfm-1796232824649-456ec35068a5",
+      "entry": {
+        "timestamp": "2026-12-02T17:33:45.025Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 295,
+        "cacheReadId": "e12bc076-6dc5-40a3-9d82-718f1ede0a9c",
+        "cacheReadStage": "complete",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "completed"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:34:17.995Z GET /store/7b91e724-0268-45fa-89e5-30bca6edc265 [error/function]",
+      "requestId": "pb97t-1796232857852-8e0a469c7628",
+      "entry": {
+        "timestamp": "2026-12-02T17:34:17.995Z",
+        "level": "error",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "cacheReadId": "7d963b78-081b-4993-8c32-2d9ff5e1aeac",
+        "cacheReadStage": "before_headers",
+        "abortSource": "deadline",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "errorType": "TimeoutError",
+        "errorCode": "timeout",
+        "outcome": "failed"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:36:31.639Z GET /store/00d5fddf-db62-48eb-91e0-75abab94cab0 [info/function]",
+      "requestId": "jmzc8-1796232991531-fdd838118884",
+      "entry": {
+        "timestamp": "2026-12-02T17:36:31.638Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "a8c7bbae-1e44-440a-98f4-310099fe06f6",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:36:31.727Z GET /store/95c9e937-1608-4407-88dc-d0461da6a7eb [info/function]",
+      "requestId": "kg9wd-1796232991627-99e0de5d7dc2",
+      "entry": {
+        "timestamp": "2026-12-02T17:36:31.727Z",
+        "level": "info",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "latency_ms": 0,
+        "cacheReadId": "43970763-327f-47fa-88b7-d95df72c53d4",
+        "cacheReadStage": "before_headers",
+        "abortSource": "none",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "outcome": "observe"
+      }
+    },
+    {
+      "heading": "2026-12-02T17:37:05.542Z GET /refunds [error/function]",
+      "requestId": "gfml7-1796233024918-995c82b78f69",
+      "entry": {
+        "timestamp": "2026-12-02T17:37:05.539Z",
+        "level": "error",
+        "layer": "cache",
+        "event": "public_product_read",
+        "message": "public_product_read",
+        "route": "/store/:productId",
+        "cacheReadId": "43970763-327f-47fa-88b7-d95df72c53d4",
+        "cacheReadStage": "before_headers",
+        "abortSource": "deadline",
+        "release": "3d6852f24f2acc470d1c3451ff094a7fbd58dda3",
+        "phase": "catalog",
+        "errorType": "TimeoutError",
+        "errorCode": "timeout",
+        "outcome": "failed"
+      }
+    }
+  ],
+  "supabaseProductResponses": [
+    {
+      "method": "GET",
+      "origin_ms": "329",
+      "product": "sweats-95c9",
+      "status": "200",
+      "timestamp": "2026-12-02T17:33:44.719000",
+      "upstream_request_id": "01a237d1-c78f-7c5c-9ea4-798c73554ee5"
+    },
+    {
+      "method": "GET",
+      "origin_ms": "288",
+      "product": "hoodie-2f25",
+      "status": "200",
+      "timestamp": "2026-12-02T17:33:44.792000",
+      "upstream_request_id": "01a237d1-c7d8-73b1-96f7-ae37222c6254"
+    },
+    {
+      "method": "GET",
+      "origin_ms": "269",
+      "product": "hoodie-2f25",
+      "status": "200",
+      "timestamp": "2026-12-02T17:34:10.888000",
+      "upstream_request_id": "01a237d2-2dc8-7862-b74b-0abe1dc44094"
+    },
+    {
+      "method": "GET",
+      "origin_ms": "329",
+      "product": "jacket-00d5",
+      "status": "200",
+      "timestamp": "2026-12-02T17:36:31.695000",
+      "upstream_request_id": "01a237d4-53cf-7698-9e09-9c0b58497556"
+    },
+    {
+      "method": "GET",
+      "origin_ms": "366",
+      "product": "sweats-95c9",
+      "status": "200",
+      "timestamp": "2026-12-02T17:36:31.756000",
+      "upstream_request_id": "01a237d4-540c-7410-b5ed-9cff1cd9f779"
+    }
+  ],
+  "browserObservedOriginalRequest": {
+    "requestId": "lfzm9-1796232824697-739a30ed01f2",
+    "path": "/store/2f25c3b5-c907-4f49-a889-7606efe6452b",
+    "prefetch": true,
+    "httpStatus": 200,
+    "functionMs": 134,
+    "responseMs": 208
+  },
+  "limits": [
+    "Trace route labels and Vercel request attribution can differ from the originating read; correlate cacheReadId.",
+    "Two observed reads have no terminal event in this snapshot. Do not count those as observed deadline failures.",
+    "Upstream rows are matched by product ID and narrow timestamp windows; the trace does not carry an upstream request ID."
+  ]
+}
