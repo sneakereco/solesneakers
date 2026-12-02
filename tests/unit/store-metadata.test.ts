@@ -74,3 +74,6 @@ describe("shared link metadata", () => {
     expect(metadata.description).not.toContain("unknown-brand");
   });
 });
+jest.mock("@/lib/storefront/retain-product-cache-work", () => ({
+  retainProductCacheWork: () => {},
+}));

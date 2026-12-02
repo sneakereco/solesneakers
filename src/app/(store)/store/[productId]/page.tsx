@@ -13,6 +13,7 @@ import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/metadata";
 
 import { readPublicProduct } from "@/lib/storefront/read-public-product";
+import { retainProductCacheWork } from "@/lib/storefront/retain-product-cache-work";
 import { ProductDetail } from "@/components/store/ProductDetail";
 import { SpecialtyProductPage } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/SpecialtyProductPage";
 import { getSpecialtyProductPage } from "@/Modules/SpecialtyProducts/Source/Features/Discovery/discovery";
@@ -22,35 +23,35 @@ const PRODUCT_REVALIDATE_SECONDS = 60;
 export const revalidate = 0;
 
 const getCachedProduct = (productId: string, parentSignal: AbortSignal) =>
-  withRequestDeadline(
-    () =>
-      unstable_cache(
-        async () => {
-          const product = await readPublicProduct(productId);
-          if (!product) return null;
-          const {
-            pricing: _price,
-            priceVaries: _varies,
-            is_out_of_stock: _hidden,
-            ...description
-          } = product;
-          return {
-            ...description,
-            variants: product.variants.map(
-              ({
-                sale_price_cents: _regular,
-                pricing: _effective,
-                stock: _stock,
-                ...variant
-              }) => variant,
-            ),
-          };
-        },
-        ["storefront", "public-product-description-v4", productId],
-        { revalidate: PRODUCT_REVALIDATE_SECONDS, tags: [`product:${productId}`] },
-      )(),
-    parentSignal,
-  );
+  withRequestDeadline(() => {
+    const lookup = unstable_cache(
+      async () => {
+        const product = await readPublicProduct(productId);
+        if (!product) return null;
+        const {
+          pricing: _price,
+          priceVaries: _varies,
+          is_out_of_stock: _hidden,
+          ...description
+        } = product;
+        return {
+          ...description,
+          variants: product.variants.map(
+            ({
+              sale_price_cents: _regular,
+              pricing: _effective,
+              stock: _stock,
+              ...variant
+            }) => variant,
+          ),
+        };
+      },
+      ["storefront", "public-product-description-v4", productId],
+      { revalidate: PRODUCT_REVALIDATE_SECONDS, tags: [`product:${productId}`] },
+    )();
+    retainProductCacheWork(lookup);
+    return lookup;
+  }, parentSignal);
 
 // Metadata and the page share one request-local read and one finite budget.
 const getProductPageData = cache((productId: string) =>
