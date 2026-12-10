@@ -2,7 +2,7 @@
 // Real React/DOM lifecycle, with Square replaced only at the external SDK boundary.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { chromium } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 
 const result = await build({
   stdin: {
@@ -19,6 +19,7 @@ const result = await build({
         fulfillment: 'ship', shippingAddress: null, buyerEmail: 'buyer@example.com' };
       window.paymentTest = { cardFailure: new URLSearchParams(location.search).get('cardFailure'), counts: {}, requests: [], errors: [], prepareCalls: 0, updateAllowed: true };
       const test = window.paymentTest;
+      test.requireOwner = async () => { if(test.holdOwner) await new Promise(resolve => test.releaseOwner=resolve); };
       const method = (name, request, options) => {
         test.counts[name] = (test.counts[name] || 0) + 1;
         let host;
@@ -52,7 +53,7 @@ const result = await build({
         const [props, setProps] = useState(initial);
         test.change = (next) => setProps(old => ({ ...old, ...next }));
         return <SquarePaymentMethods {...props} paymentConfig={{ applicationId: 'sandbox-test', locationId: 'test', environment: 'sandbox' }}
-          isGuest={false} prepare={async (...args) => { if(test.reviewedCheckout && test.reviewedMethod===args[0]) { const checkout=test.reviewedCheckout; test.reviewedCheckout=null; return checkout; } test.prepareCalls++; test.lastPrepare = args; if (test.holdPrepare) return new Promise((resolve, reject) => { test.resolvePrepare = resolve; test.rejectPrepare = reject; }); throw new Error('test boundary'); }} review={async (...args) => { test.reviewedCheckout=null; test.prepareCalls++; test.lastPrepare = args; if (test.holdPrepare) return new Promise((resolve, reject) => { test.resolvePrepare = checkout => {test.reviewedCheckout=checkout;test.reviewedMethod=args[0];resolve(checkout)}; test.rejectPrepare = reject; }); throw new Error('test boundary'); }}
+          isGuest={false} requireOwner={test.requireOwner} prepare={async (...args) => { if(test.reviewedCheckout && test.reviewedMethod===args[0]) { const checkout=test.reviewedCheckout; test.reviewedCheckout=null; return checkout; } test.prepareCalls++; test.lastPrepare = args; if (test.holdPrepare) return new Promise((resolve, reject) => { test.resolvePrepare = resolve; test.rejectPrepare = reject; }); throw new Error('test boundary'); }} review={async (...args) => { test.reviewedCheckout=null; test.prepareCalls++; test.lastPrepare = args; if (test.holdPrepare) return new Promise((resolve, reject) => { test.resolvePrepare = checkout => {test.reviewedCheckout=checkout;test.reviewedMethod=args[0];resolve(checkout)}; test.rejectPrepare = reject; }); throw new Error('test boundary'); }}
           onProcessing={() => {}} quoteWalletShippingDestination={async () => { throw new Error('unused'); }}
           resolveWalletShippingContact={async () => { throw new Error('unused'); }} />;
       }
@@ -84,7 +85,8 @@ const result = await build({
   ],
 });
 
-const browser = await chromium.launch({ headless: true });
+const browserType = process.env.CHECKOUT_TEST_BROWSER === "webkit" ? webkit : chromium;
+const browser = await browserType.launch({ headless: true });
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -234,6 +236,9 @@ try {
     }),
   );
   await page.waitForFunction(() => Boolean(window.paymentTest.resolvePrepare));
+  await page
+    .getByRole("heading", { name: "Preparing your order", exact: true })
+    .waitFor();
   assert.equal(
     await page.locator("dialog[open]").count(),
     1,
@@ -430,7 +435,8 @@ try {
   await page.route("**/api/checkout/payment-permit", (route) =>
     route.fulfill({ json: { permit: "test" } }),
   );
-  await page.route("**/api/checkout/pay", () => {});
+  const afterpayPay = Promise.withResolvers();
+  await page.route("**/api/checkout/pay", afterpayPay.resolve);
   await page.evaluate(() =>
     window.paymentTest.resolvePrepare({
       orderId: "test",
@@ -438,6 +444,7 @@ try {
       totals: { totalCents: 11800 },
     }),
   );
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await page.getByRole("heading", { name: "Loading Afterpay…", exact: true }).waitFor();
   assert.equal(
     await page.locator("#checkout-payment-description").textContent(),
@@ -462,6 +469,7 @@ try {
       totals: { totalCents: 11800 },
     }),
   );
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await page.getByRole("heading", { name: "Loading Afterpay…", exact: true }).waitFor();
   await page.waitForFunction(() => Boolean(window.paymentTest.resolveToken));
   const afterpayResults = await page.evaluate(() => {
@@ -476,10 +484,18 @@ try {
       countryCode: "US",
     };
     const update = req.listeners.afterpay_shippingaddresschanged;
+    const redacted = update({
+      addressLines: [],
+      city: undefined,
+      state: contact.state,
+      postalCode: contact.postalCode,
+      countryCode: contact.countryCode,
+    });
     const wrong = update({ ...contact, addressLines: ["999 Test St"] });
     const right = update(contact);
-    return { wrong, right };
+    return { redacted, wrong, right };
   });
+  assert.equal(afterpayResults.redacted.shippingOptions[0].total.amount, "118.00");
   assert.ok(afterpayResults.wrong.error);
   assert.equal(afterpayResults.right.shippingOptions[0].total.amount, "118.00");
   assert.equal(await page.getByRole("dialog").isVisible(), true);
@@ -528,6 +544,32 @@ try {
     true,
   );
 
+  // An owner recheck must not bless props that changed after address review.
+  await (await afterpayPay.promise).fulfill({ json: { status: "PAID" } });
+  await page.waitForURL("http://checkout.test/checkout/processing?orderId=test");
+  await page.goto("http://checkout.test/checkout");
+  await page.addScriptTag({ content: result.outputFiles[0].text });
+  await page.getByText("Secure card fields", { exact: true }).waitFor();
+  await change({ quote: exact, shippingAddress: address });
+  await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
+  await page.evaluate(() => (window.paymentTest.holdPrepare = true));
+  await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
+  await page.waitForFunction(() => Boolean(window.paymentTest.resolvePrepare));
+  await page.evaluate(() => {
+    window.paymentTest.holdOwner = true;
+    window.paymentTest.resolvePrepare({
+      orderId: "test",
+      deviceSessionId: "test",
+      totals: { totalCents: 11800 },
+    });
+  });
+  await page.waitForFunction(() => Boolean(window.paymentTest.releaseOwner));
+  await change({ buyerEmail: "changed-after-review@example.com" });
+  await page.evaluate(() => window.paymentTest.releaseOwner());
+  await page.getByRole("button", { name: "Return to checkout", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.paymentTest.tokenizeCalls || 0), 0);
+  assert.equal(await page.getByRole("button", { name: "Open Afterpay" }).count(), 0);
+
   // Cash App remains loading until its authorized token is submitted for payment.
   await page.goto("http://checkout.test/checkout");
   await page.addScriptTag({ content: result.outputFiles[0].text });
@@ -549,6 +591,9 @@ try {
     });
   });
   await page.waitForFunction(() => Boolean(window.paymentTest.resolvePrepare));
+  await page
+    .getByRole("heading", { name: "Preparing your order", exact: true })
+    .waitFor();
   assert.equal(
     await page.locator("#checkout-payment-title").textContent(),
     "Preparing your order",

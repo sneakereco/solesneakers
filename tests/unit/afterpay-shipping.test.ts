@@ -110,6 +110,31 @@ describe("Afterpay shipping contract", () => {
       ),
     ).toHaveProperty("error");
   });
+  it("quotes a redacted SDK contact with an empty addressLines array without confirming its destination", () => {
+    // Square's Afterpay adapter always creates addressLines, including when
+    // Afterpay supplied neither address1 nor address2.
+    const redacted = {
+      addressLines: [],
+      city: undefined,
+      countryCode: "US",
+      postalCode: "27101",
+      state: "NC",
+    };
+    expect(
+      afterpayShippingUpdate(
+        { fulfillment: "ship", quote, shippingAddress: address },
+        redacted,
+      ),
+    ).toHaveProperty("shippingOptions.0.total.amount", "118.00");
+    expect(matchesAfterpayAddress(redacted, address)).toBe(false);
+    expect(matchesAfterpayTokenAddress(redacted, address, false)).toBe(false);
+    expect(
+      afterpayShippingUpdate(
+        { fulfillment: "ship", quote, shippingAddress: address },
+        { ...redacted, postalCode: "90210" },
+      ),
+    ).toHaveProperty("error");
+  });
   it("returns pickup without requiring a shipping address or charging shipping", () => {
     const pickupQuote = {
       ...quote,

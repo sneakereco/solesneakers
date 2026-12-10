@@ -555,6 +555,8 @@ async function retryDeclinedLastUnit(
   await submit();
   if (suggestion)
     await p.getByRole("button", { name: "Accept suggested address" }).click();
+  if (method === "afterpay")
+    await p.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect(p.getByRole("dialog").getByRole("alert"))
     .toHaveText("Payment was declined. Check your details and try again.")
     .catch(async (error) => {
@@ -714,6 +716,8 @@ async function retryDeclinedLastUnit(
   }
   f.orderHold = gate();
   await submit();
+  if (method === "afterpay")
+    await p.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect(p).toHaveURL(
     /\/checkout\/processing\?orderId=71111111-1111-4111-8111-111111111111/,
   );

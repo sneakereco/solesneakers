@@ -1657,6 +1657,7 @@ for (const stockZeroAfterPrepare of [false, true])
         );
         assert.equal(f.requests.prepares.length, 0);
         releaseSession();
+        await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
         await expect
           .poll(() => page.evaluate(() => window.afterpayCounts.tokenized))
           .toBe(1);
@@ -1713,6 +1714,7 @@ for (const scenario of [
       await page
         .getByRole("button", { name: "Continue with Afterpay", exact: true })
         .click();
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
       await page.waitForFunction(() => window.releaseAfterpayToken);
       assert.equal(f.requests.reviews.length, 1);
       assert.equal(f.requests.prepares.length, 0, "provider approval cannot claim stock");
@@ -2264,6 +2266,9 @@ for (const method of ["card", "afterpay"]) {
         name: reviewAddress ? /Pay .* now/i : "Continue with Afterpay",
       })
       .click();
+
+    if (!reviewAddress)
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
 
     const dialog = page.getByRole("dialog", {
       name: reviewAddress

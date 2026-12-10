@@ -34,6 +34,8 @@ type PaymentDialogProps = {
   totalReview?: number | null;
   onConfirmTotal?: () => void;
   cashAppReapproval?: boolean;
+  afterpayReadyTotal?: number | null;
+  onOpenAfterpay?: () => void;
   walletReview?: ReactNode;
   error?: string | null;
   onDismiss?: () => void;
@@ -77,6 +79,8 @@ function PaymentDialogContent({
   totalReview = null,
   onConfirmTotal,
   cashAppReapproval = false,
+  afterpayReadyTotal = null,
+  onOpenAfterpay,
   walletReview,
 }: PaymentDialogProps) {
   const showingProgress =
@@ -84,6 +88,7 @@ function PaymentDialogContent({
     !addressReview &&
     totalReview === null &&
     !cashAppReapproval &&
+    afterpayReadyTotal === null &&
     !walletReview;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -122,6 +127,7 @@ function PaymentDialogContent({
             addressReview ||
             totalReview !== null ||
             cashAppReapproval ||
+            afterpayReadyTotal !== null ||
             walletReview
           ) {
             onDismiss?.();
@@ -129,10 +135,10 @@ function PaymentDialogContent({
         }}
         className="fixed inset-0 z-[60] m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-2xl border-0 bg-white p-8 text-center text-zinc-900 shadow-xl backdrop:bg-transparent"
       >
-        {showingProgress && (
+        {(showingProgress || afterpayReadyTotal !== null) && (
           <div
             aria-hidden="true"
-            className="mx-auto mb-5 h-10 w-10 animate-spin rounded-full border-4 border-zinc-200 border-t-zinc-900 motion-reduce:animate-none"
+            className={`mx-auto mb-5 h-10 w-10 animate-spin rounded-full border-4 border-zinc-200 border-t-zinc-900 motion-reduce:animate-none ${afterpayReadyTotal !== null ? "hidden" : ""}`}
           />
         )}
         <h2 id="checkout-payment-title" className="text-xl font-semibold">
@@ -144,13 +150,15 @@ function PaymentDialogContent({
                 ? "Review your updated total"
                 : cashAppReapproval
                   ? "Confirm in Cash App"
-                  : error
-                    ? "Payment could not be completed"
-                    : preparing
-                      ? "Preparing your order"
-                      : loadingProvider
-                        ? `Loading ${loadingProvider}…`
-                        : "Processing your payment"}
+                  : afterpayReadyTotal !== null
+                    ? "Continue to Afterpay"
+                    : error
+                      ? "Payment could not be completed"
+                      : preparing
+                        ? "Preparing your order"
+                        : loadingProvider
+                          ? `Loading ${loadingProvider}…`
+                          : "Processing your payment"}
         </h2>
         {addressReview && (
           <p className="mt-3 text-sm font-semibold">
@@ -172,7 +180,9 @@ function PaymentDialogContent({
                 ? "The address changed your total. Confirm the amount before continuing."
                 : cashAppReapproval
                   ? "Approve the updated total with Cash App to finish your order."
-                  : error) ||
+                  : afterpayReadyTotal !== null
+                    ? `Open Afterpay to approve your $${(afterpayReadyTotal / 100).toFixed(2)} payment.`
+                    : error) ||
             (preparing
               ? "Checking your checkout details and total…"
               : loadingProvider
@@ -202,11 +212,22 @@ function PaymentDialogContent({
           </button>
         )}
         {cashAppReapproval && <div id="cash-app-address-confirmation" className="mt-5" />}
+        {afterpayReadyTotal !== null && (
+          <button
+            type="button"
+            autoFocus
+            onClick={onOpenAfterpay}
+            className="mt-5 rounded-lg bg-zinc-900 px-5 py-3 font-medium text-white"
+          >
+            Open Afterpay
+          </button>
+        )}
         {(cancellable ||
           error ||
           addressReview ||
           totalReview !== null ||
           cashAppReapproval ||
+          afterpayReadyTotal !== null ||
           walletReview) && (
           <button
             type="button"
@@ -217,6 +238,7 @@ function PaymentDialogContent({
             addressReview ||
             totalReview !== null ||
             cashAppReapproval ||
+            afterpayReadyTotal !== null ||
             walletReview
               ? "Cancel checkout"
               : "Return to checkout"}

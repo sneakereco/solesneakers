@@ -906,6 +906,7 @@ for (const method of ["card", "applePay", "cashAppPay", "afterpay"]) {
       if (method === "afterpay") {
         await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
         await page.getByRole("button", { name: "Continue with Afterpay" }).click();
+        await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
       }
       if (method === "cashAppPay") {
         await page.getByRole("radio", { name: "Cash App Pay", exact: true }).click();

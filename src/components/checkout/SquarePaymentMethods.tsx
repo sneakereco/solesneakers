@@ -93,6 +93,11 @@ function walletHost(parentId: string) {
 export type PaymentMethod = PaymentPermitRequest["method"];
 class CheckoutCancelled extends Error {}
 class ExistingOrderHandoff extends Error {}
+type PendingAfterpayApproval = {
+  key: string;
+  approve(): void;
+  cancel(reason: Error): void;
+};
 
 function methodLoadFailure(name: "Afterpay" | "Cash App Pay", error: unknown) {
   const unsupported = errorDiagnostics(error).errorCode === "square_browser_unsupported";
@@ -620,6 +625,8 @@ export function SquarePaymentMethods({
   >(null);
   const [walletReview, setWalletReview] = useState<WalletDetailsReview | null>(null);
   const walletContinuation = useRef<((value: WalletDetails | null) => void) | null>(null);
+  const [afterpayReadyTotal, setAfterpayReadyTotal] = useState<number | null>(null);
+  const pendingAfterpayApproval = useRef<PendingAfterpayApproval | null>(null);
   const [error, setError] = useState<string | null>(null);
   const unavailableVerificationId =
     isGuest && !clientEnv.NEXT_PUBLIC_TURNSTILE_SITE_KEY
@@ -652,6 +659,7 @@ export function SquarePaymentMethods({
       walletContinuation.current?.(null);
       totalContinuation.current?.(false);
       cashAppCancellation.current?.();
+      pendingAfterpayApproval.current?.cancel(new CheckoutCancelled());
     },
     [],
   );
@@ -732,6 +740,7 @@ export function SquarePaymentMethods({
     setPaymentDialogOpen(Boolean(message));
   }, []);
   const latest = useRef({
+    configKey,
     selectedMethod,
     resolvedBillingAddress,
     quote,
@@ -744,6 +753,7 @@ export function SquarePaymentMethods({
     isGuest,
   });
   latest.current = {
+    configKey,
     selectedMethod,
     resolvedBillingAddress,
     quote,
@@ -755,6 +765,40 @@ export function SquarePaymentMethods({
     exactQuote,
     isGuest,
   };
+  function afterpayApprovalKey() {
+    const current = latest.current;
+    return JSON.stringify([
+      current.configKey,
+      current.selectedMethod,
+      current.fulfillment,
+      current.quoteReady,
+      current.quote?.quoteFingerprint,
+      current.quote?.totals,
+      current.buyerEmail,
+      current.shippingAddress,
+      current.resolvedBillingAddress,
+      current.isGuest,
+      current.isGuest ? Boolean(turnstileTokenRef.current) : null,
+    ]);
+  }
+  function assertAfterpayApprovalCurrent(key: string) {
+    if (!canActOnReview() || key !== afterpayApprovalKey()) {
+      throw new CheckoutCartUnavailable(
+        "Your checkout changed. Review your cart before opening Afterpay.",
+      );
+    }
+    assertPayable(false);
+  }
+  useLayoutEffect(() => {
+    const pending = pendingAfterpayApproval.current;
+    if (pending && (!canActOnReview() || pending.key !== afterpayApprovalKey())) {
+      pending.cancel(
+        new CheckoutCartUnavailable(
+          "Your checkout changed. Review your cart before opening Afterpay.",
+        ),
+      );
+    }
+  });
   const submitCashAppRef = useRef(submitTokenizedWallet);
   submitCashAppRef.current = submitTokenizedWallet;
   const hasQuote = Boolean(quote);
@@ -1420,6 +1464,7 @@ export function SquarePaymentMethods({
 
   function dismissPaymentDialog() {
     paymentInteraction.current++;
+    pendingAfterpayApproval.current?.cancel(new CheckoutCancelled());
     const walletChoice = walletContinuation.current;
     walletContinuation.current = null;
     walletChoice?.(null);
@@ -1556,6 +1601,46 @@ export function SquarePaymentMethods({
           }
           requireReviewOwner();
         }
+      }
+    }
+  }
+
+  async function requestAfterpayApproval(
+    totalCents: number,
+    key: string,
+    tokenize: () => Promise<SquareTokenResult>,
+  ): Promise<SquareTokenResult> {
+    assertAfterpayApprovalCurrent(key);
+    let approval: PendingAfterpayApproval | undefined;
+    try {
+      return await new Promise<SquareTokenResult>((resolve, reject) => {
+        let waiting = true;
+        approval = {
+          key,
+          approve() {
+            if (!waiting) return;
+            waiting = false;
+            try {
+              assertAfterpayApprovalCurrent(key);
+              // Invoke the SDK in this click stack, before yielding to a promise.
+              resolve(tokenize());
+            } catch (failure) {
+              reject(failure);
+            }
+          },
+          cancel(reason) {
+            if (!waiting) return;
+            waiting = false;
+            reject(reason);
+          },
+        };
+        pendingAfterpayApproval.current = approval;
+        setAfterpayReadyTotal(totalCents);
+      });
+    } finally {
+      if (pendingAfterpayApproval.current === approval) {
+        pendingAfterpayApproval.current = null;
+        setAfterpayReadyTotal(null);
       }
     }
   }
@@ -1896,6 +1981,7 @@ export function SquarePaymentMethods({
       }
       const originalRequest =
         method === "afterpay" ? walletRequests.current.afterpay : undefined;
+      const reviewedKey = afterpayApprovalKey();
       const prepared = await prepareWithAddressReview(method);
       setPaymentDialogOpen(true);
       const { checkout } = prepared;
@@ -1927,15 +2013,23 @@ export function SquarePaymentMethods({
         buyerEmail,
         billingAddress: paymentBilling,
       });
-      await requireOwner?.();
+      await requireOwner?.(method === "afterpay" ? { waitForQuote: true } : undefined);
       const tokenize = async (details?: Record<string, unknown>) => {
-        await requireOwner?.();
+        if (method === "afterpay") assertAfterpayApprovalCurrent(reviewedKey);
+        else await requireOwner?.();
         checkout.assertCurrentBasket?.();
         if (method === "afterpay" && walletRequests.current.afterpay !== originalRequest)
           throw new Error("Afterpay changed. Review your order before continuing.");
         // Let Square own focus while its verification or wallet UI is open.
         flushSync(() => setProviderActive(true));
         try {
+          if (method === "afterpay") {
+            // flushSync can commit pending account or checkout updates.
+            assertAfterpayApprovalCurrent(reviewedKey);
+            checkout.assertCurrentBasket?.();
+            if (walletRequests.current.afterpay !== originalRequest)
+              throw new Error("Afterpay changed. Review your order before continuing.");
+          }
           const result = await tokenizeProvider(payment, details);
           if (result.status === "CANCEL") throw new CheckoutCancelled();
           if (method === "afterpay" && fulfillment === "ship" && result.status === "OK") {
@@ -1963,18 +2057,19 @@ export function SquarePaymentMethods({
           setPaymentDialogOpen(!cardInputError.current);
         }
       };
-      const result = await tokenize(
-        method === "card"
-          ? {
+      const result =
+        method === "afterpay"
+          ? await requestAfterpayApproval(checkout.totals.totalCents, reviewedKey, () =>
+              tokenize(),
+            )
+          : await tokenize({
               amount: money(checkout.totals.totalCents),
               currencyCode: "USD",
               intent: "CHARGE",
               customerInitiated: true,
               sellerKeyedIn: false,
               billingContact: buyer,
-            }
-          : undefined,
-      );
+            });
       await submitSource(method, checkedToken(result), prepared.context);
     });
   }
@@ -2074,6 +2169,13 @@ export function SquarePaymentMethods({
           continuation?.(true);
         }}
         cashAppReapproval={cashAppReapproval}
+        afterpayReadyTotal={canShowReview ? afterpayReadyTotal : null}
+        onOpenAfterpay={() => {
+          const pending = pendingAfterpayApproval.current;
+          pendingAfterpayApproval.current = null;
+          setAfterpayReadyTotal(null);
+          pending?.approve();
+        }}
         cancellable={providerActive}
         error={error}
         onDismiss={() => {
