@@ -236,6 +236,9 @@ try {
     }),
   );
   await page.waitForFunction(() => Boolean(window.paymentTest.resolvePrepare));
+  await page
+    .getByRole("heading", { name: "Preparing your order", exact: true })
+    .waitFor();
   assert.equal(
     await page.locator("dialog[open]").count(),
     1,
@@ -432,7 +435,8 @@ try {
   await page.route("**/api/checkout/payment-permit", (route) =>
     route.fulfill({ json: { permit: "test" } }),
   );
-  await page.route("**/api/checkout/pay", () => {});
+  const afterpayPay = Promise.withResolvers();
+  await page.route("**/api/checkout/pay", afterpayPay.resolve);
   await page.evaluate(() =>
     window.paymentTest.resolvePrepare({
       orderId: "test",
@@ -541,6 +545,8 @@ try {
   );
 
   // An owner recheck must not bless props that changed after address review.
+  await (await afterpayPay.promise).fulfill({ json: { status: "PAID" } });
+  await page.waitForURL("http://checkout.test/checkout/processing?orderId=test");
   await page.goto("http://checkout.test/checkout");
   await page.addScriptTag({ content: result.outputFiles[0].text });
   await page.getByText("Secure card fields", { exact: true }).waitFor();
