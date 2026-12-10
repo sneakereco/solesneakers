@@ -42,7 +42,11 @@ export function matchesAfterpayAddress(
   )
     return false;
   const lines = contact.addressLines;
-  if (!allowRedacted || lines !== undefined) {
+  // Square maps an Afterpay contact without address1/address2 to an empty
+  // array. That is redacted quote input, never proof of the full destination.
+  const streetRedacted =
+    lines === undefined || (Array.isArray(lines) && lines.length === 0);
+  if (!allowRedacted || !streetRedacted) {
     if (!Array.isArray(lines) || lines.some((line) => typeof line !== "string"))
       return false;
     if (

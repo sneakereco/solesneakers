@@ -2,7 +2,7 @@
 // Real React/DOM lifecycle, with Square replaced only at the external SDK boundary.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { chromium } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 
 const result = await build({
   stdin: {
@@ -84,7 +84,8 @@ const result = await build({
   ],
 });
 
-const browser = await chromium.launch({ headless: true });
+const browserType = process.env.CHECKOUT_TEST_BROWSER === "webkit" ? webkit : chromium;
+const browser = await browserType.launch({ headless: true });
 try {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -476,10 +477,18 @@ try {
       countryCode: "US",
     };
     const update = req.listeners.afterpay_shippingaddresschanged;
+    const redacted = update({
+      addressLines: [],
+      city: undefined,
+      state: contact.state,
+      postalCode: contact.postalCode,
+      countryCode: contact.countryCode,
+    });
     const wrong = update({ ...contact, addressLines: ["999 Test St"] });
     const right = update(contact);
-    return { wrong, right };
+    return { redacted, wrong, right };
   });
+  assert.equal(afterpayResults.redacted.shippingOptions[0].total.amount, "118.00");
   assert.ok(afterpayResults.wrong.error);
   assert.equal(afterpayResults.right.shippingOptions[0].total.amount, "118.00");
   assert.equal(await page.getByRole("dialog").isVisible(), true);
@@ -549,6 +558,9 @@ try {
     });
   });
   await page.waitForFunction(() => Boolean(window.paymentTest.resolvePrepare));
+  await page
+    .getByRole("heading", { name: "Preparing your order", exact: true })
+    .waitFor();
   assert.equal(
     await page.locator("#checkout-payment-title").textContent(),
     "Preparing your order",
