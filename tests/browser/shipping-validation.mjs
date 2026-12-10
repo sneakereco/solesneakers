@@ -348,6 +348,7 @@ try {
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Accept suggested address" }).click();
   await page.getByRole("button", { name: "Confirm $111.00 and continue" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect.poll(() => Boolean(releasePay)).toBe(true);
   assert.equal(
     await page.evaluate(() => window.test.afterpayRequest.total.amount),
@@ -368,6 +369,7 @@ try {
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Accept suggested address" }).click();
   await page.getByRole("button", { name: "Confirm $111.00 and continue" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await page.getByText(/Afterpay did not confirm your shipping address/).waitFor();
   reviewMessages.push(await page.getByRole("dialog").innerText());
   assert.equal(payCalls, 0);

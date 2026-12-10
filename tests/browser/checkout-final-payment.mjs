@@ -33,6 +33,7 @@ async function finalFixture(
         attach: async () => {},
         destroy: async () => true,
         tokenize: async () => {
+          window.afterpayTrustedClick = window.event?.isTrusted === true;
           window.approvalStarted = true;
           if (window.holdApproval) await new Promise((r) => (window.releaseApproval = r));
           return {
@@ -109,10 +110,78 @@ async function finalFixture(
   });
   return { ...f, calls };
 }
-async function afterpay(page) {
+async function afterpay(page, { reviewOnly = false } = {}) {
   await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
+  if (!reviewOnly)
+    await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
 }
+
+test("Afterpay opens only from a fresh trusted click after checkout review", async (t) => {
+  const { open, calls, flow } = await finalFixture(t);
+  const page = await open();
+  await page.evaluate(() => (window.holdApproval = true));
+  await afterpay(page, { reviewOnly: true });
+  await expect(
+    page.getByRole("button", { name: "Open Afterpay", exact: true }),
+  ).toBeVisible();
+  assert.equal(await page.evaluate(() => Boolean(window.approvalStarted)), false);
+  assert.equal(calls.submissions.length, 0);
+  assert.equal(flow.prepares.length, 0);
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
+  await page.waitForFunction(() => window.approvalStarted);
+  assert.equal(await page.evaluate(() => window.afterpayTrustedClick), true);
+  assert.equal(calls.submissions.length, 0);
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await page.evaluate(() => window.releaseApproval());
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("canceling a ready Afterpay checkout never opens the provider", async (t) => {
+  const { open, calls } = await finalFixture(t);
+  const page = await open();
+  await afterpay(page, { reviewOnly: true });
+  await expect(
+    page.getByRole("button", { name: "Open Afterpay", exact: true }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  assert.equal(await page.evaluate(() => Boolean(window.approvalStarted)), false);
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("a basket change invalidates ready Afterpay approval before tokenization", async (t) => {
+  const { open, calls } = await finalFixture(t);
+  const page = await open();
+  await afterpay(page, { reviewOnly: true });
+  await expect(
+    page.getByRole("button", { name: "Open Afterpay", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  const approval = page.getByRole("button", { name: "Open Afterpay", exact: true });
+  await expect(approval).not.toBeVisible();
+  await expect(page.getByRole("button", { name: "Return to checkout" })).toBeVisible();
+  assert.equal(await page.evaluate(() => Boolean(window.approvalStarted)), false);
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("unavailable owner verification invalidates ready Afterpay approval", async (t) => {
+  const { open, calls, flow } = await finalFixture(t);
+  const page = await open();
+  await afterpay(page, { reviewOnly: true });
+  await expect(
+    page.getByRole("button", { name: "Open Afterpay", exact: true }),
+  ).toBeVisible();
+  flow.sessionFailure = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("sessionUpdate")));
+  await expect(page.getByRole("button", { name: "Retry cart access" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Open Afterpay", exact: true }),
+  ).not.toBeVisible();
+  assert.equal(await page.evaluate(() => Boolean(window.approvalStarted)), false);
+  assert.equal(calls.submissions.length, 0);
+});
 
 test("a provider failure is visible and reaches diagnostics before financial submission", async (t) => {
   const { open, calls, ctx } = await finalFixture(t);
@@ -239,8 +308,9 @@ test("guest accepted address keeps its quote through a same-owner session rechec
     revalidate: true,
   });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await page.getByRole("button", { name: "Accept suggested address" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect.poll(() => calls.submissions.length).toBe(1);
   await expect
     .poll(() => new URL(page.url()).pathname)
@@ -310,7 +380,7 @@ test("unavailable owner verification ends review with an actionable error", asyn
     return route.fulfill({ json: { reviewed: true, totals } });
   });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await expect(page.getByRole("button", { name: "Retry cart access" })).toBeVisible();
   await expect(page.locator("dialog")).not.toBeVisible();
   assert.equal(calls.submissions.length, 0);
@@ -472,7 +542,7 @@ test("a changed review quote refreshes the visible total before another approval
     });
   });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await page.getByRole("button", { name: "Return to checkout" }).click();
   await expect
     .poll(() => page.getByText("$21.00", { exact: true }).count())
@@ -501,7 +571,7 @@ test("a stock conflict during review offers cart recovery before any financial s
     }),
   );
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await expect(page.getByRole("link", { name: "Review your cart" })).toBeVisible();
   assert.equal(calls.submissions.length, 0);
 });
@@ -562,7 +632,7 @@ test("invalid addresses explain the rejection and require a correction before re
     return route.fulfill({ json: { reviewed: true, totals } });
   });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await expect(page.getByText(/We could not verify this shipping address/)).toBeVisible();
   assert.equal(calls.submissions.length, 0);
   await page.getByRole("button", { name: "Save and continue" }).click();
@@ -575,6 +645,7 @@ test("invalid addresses explain the rejection and require a correction before re
     .getByLabel("Street address", { exact: true })
     .fill("2 Main Street");
   await page.getByRole("button", { name: "Save and continue" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect.poll(() => calls.submissions.length).toBe(1);
   assert.equal(calls.submissions[0].preparation.shippingAddress.line1, "2 Main Street");
   await expect
@@ -590,8 +661,9 @@ test("invalid addresses explain the rejection and require a correction before re
 test("the entered address choice retains its signed confirmation", async (t) => {
   const { open, calls } = await finalFixture(t, { suggestAddress: true });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await page.getByRole("button", { name: "Continue with address I entered" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect.poll(() => calls.submissions.length).toBe(1);
   assert.equal(
     calls.submissions[0].preparation.shippingConfirmation,
@@ -606,7 +678,7 @@ test("the entered address choice retains its signed confirmation", async (t) => 
 test("canceling an address review records the choice and submits no payment", async (t) => {
   const { open, calls } = await finalFixture(t, { suggestAddress: true });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await page.getByRole("button", { name: "Accept suggested address" }).waitFor();
   await page.getByRole("button", { name: "Cancel checkout" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
@@ -764,7 +836,7 @@ test("cancel and retry reopens a rejected address locally until it is corrected"
       : route.fulfill({ json: { reviewed: true, totals } });
   });
   const page = await open();
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   await page.getByRole("button", { name: "Cancel checkout" }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   // Cancellation retires the previous challenge. Explicitly solve a new one.
@@ -772,13 +844,14 @@ test("cancel and retry reopens a rejected address locally until it is corrected"
     page.getByRole("button", { name: "Continue with Afterpay", exact: true }),
   ).toBeDisabled();
   await page.evaluate(() => window.completeCheckoutChallenge());
-  await afterpay(page);
+  await afterpay(page, { reviewOnly: true });
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("We could not verify this shipping address");
   assert.equal(calls.reviews.length, 1);
   assert.equal(calls.submissions.length, 0);
   await dialog.getByLabel("Street address", { exact: true }).fill("2 Main Street");
   await dialog.getByRole("button", { name: "Save and continue" }).click();
+  await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
   await expect.poll(() => calls.submissions.length).toBe(1);
   assert.equal(calls.reviews.length, 2);
 });
