@@ -2013,7 +2013,7 @@ export function SquarePaymentMethods({
         buyerEmail,
         billingAddress: paymentBilling,
       });
-      await requireOwner?.();
+      await requireOwner?.(method === "afterpay" ? { waitForQuote: true } : undefined);
       const tokenize = async (details?: Record<string, unknown>) => {
         if (method === "afterpay") assertAfterpayApprovalCurrent(reviewedKey);
         else await requireOwner?.();
