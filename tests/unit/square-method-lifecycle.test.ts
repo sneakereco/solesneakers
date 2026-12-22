@@ -13,6 +13,38 @@ function deferred<T>() {
 }
 
 describe("Square method lifecycle", () => {
+  it("reports late cleanup failure without disturbing a newer method even if the observer throws", async () => {
+    const provider = deferred<{ destroy(): Promise<boolean> }>();
+    const lifecycle = createSquareMethodLifecycle<{ destroy(): Promise<boolean> }>();
+    const observed: unknown[] = [];
+    const first = lifecycle.replace(
+      () => provider.promise,
+      async () => {},
+      (error) => {
+        observed.push(error);
+        throw Error("observer unavailable");
+      },
+    );
+    await lifecycle.dispose();
+    await first;
+    const attached = jest.fn();
+    await lifecycle.replace(
+      () => Promise.resolve({ destroy: () => Promise.resolve(true) }),
+      () => {
+        attached();
+        return Promise.resolve();
+      },
+    );
+    const failure = Error("late cleanup failed");
+    provider.resolve({
+      destroy: () => Promise.reject(failure),
+    });
+    await new Promise(setImmediate);
+    expect(observed).toEqual([failure]);
+    expect(attached).toHaveBeenCalledTimes(1);
+    await lifecycle.dispose();
+  });
+
   it("disposes a late provider result without attaching it to the current checkout", async () => {
     const events: string[] = [];
     const provider = deferred<{ destroy(): Promise<boolean> }>();

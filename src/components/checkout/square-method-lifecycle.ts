@@ -18,13 +18,26 @@ export function createSquareMethodLifecycle<
   async function replace(
     create: () => Promise<T>,
     attach: (method: T, current: () => boolean) => Promise<void>,
+    onCleanupFailure?: (error: unknown) => void,
   ) {
     const previous = dispose();
     const controller = new AbortController();
     let method: T | undefined;
+    const destroy = async (instance?: T) => {
+      try {
+        await instance?.destroy?.();
+      } catch (error) {
+        try {
+          onCleanupFailure?.(error);
+        } catch {
+          /* Observability cannot change the lifecycle outcome. */
+        }
+        throw error;
+      }
+    };
     const retire = async () => {
       controller.abort();
-      await method?.destroy?.();
+      await destroy(method);
     };
     release = retire;
     // Cleanup of a retired generation must not block the new host.
@@ -35,13 +48,13 @@ export function createSquareMethodLifecycle<
         const instance = await create();
         method = instance;
         if (!current()) {
-          await instance.destroy?.();
+          await destroy(instance);
           return;
         }
         try {
           await attach(instance, current);
         } finally {
-          if (!current()) await instance.destroy?.();
+          if (!current()) await destroy(instance);
         }
       }, controller.signal);
     } catch (error) {

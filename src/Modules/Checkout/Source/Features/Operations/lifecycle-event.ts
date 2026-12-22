@@ -1,5 +1,5 @@
 import { diagnosticPhases, errorCodes, errorTypes } from "./error-diagnostics";
-import { addressActions, addressResults } from "./browser-diagnostic-contract";
+import { addressActions, addressResults, sdkStages } from "./browser-diagnostic-contract";
 
 // Values that reach stdout must come from this vocabulary or from typed, bounded fields.
 // Never traverse request bodies, arbitrary metadata, error causes or stacks.
@@ -340,6 +340,14 @@ function safeFields(v: Record<string, unknown>) {
     phase: member(diagnosticPhases, v.phase),
     errorType: member(errorTypes, v.errorType),
     errorCode: member(errorCodes, v.errorCode),
+    sdkStage: member(sdkStages, v.sdkStage),
+    secureContext: typeof v.secureContext === "boolean" ? v.secureContext : undefined,
+    applePaySessionAvailable:
+      typeof v.applePaySessionAvailable === "boolean"
+        ? v.applePaySessionAvailable
+        : undefined,
+    topLevel: typeof v.topLevel === "boolean" ? v.topLevel : undefined,
+    userActivation: typeof v.userActivation === "boolean" ? v.userActivation : undefined,
     admissionPhase: member(["preflight", "authority"] as const, v.admissionPhase),
     denialReason: member(["quota", "paused", "not_payable"] as const, v.denialReason),
     operation: member(operations, v.operation),
