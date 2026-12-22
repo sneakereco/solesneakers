@@ -34,7 +34,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const agent = request.headers.get("user-agent") ?? "";
     log({
       ...parsed.data,
-      level: "info",
+      level: parsed.data.outcome === "failed" ? "warn" : "info",
       layer: "frontend",
       event: "checkout_browser",
       message: "checkout_browser",

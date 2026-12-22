@@ -5,6 +5,7 @@ import { CheckoutLegalNotice } from "@/components/checkout/CheckoutLegalNotice";
 export function ExpressCheckoutMethods({
   payDescriptionId,
   applePayReady,
+  applePayError,
   disabled = false,
   loading,
   onRetry,
@@ -12,6 +13,7 @@ export function ExpressCheckoutMethods({
 }: {
   payDescriptionId?: string;
   applePayReady: boolean;
+  applePayError?: "unavailable" | "unsupported" | null;
   disabled?: boolean;
   loading: boolean;
   onRetry?(): void;
@@ -22,7 +24,7 @@ export function ExpressCheckoutMethods({
       data-checkout-replay-block
       className="order-1"
       aria-labelledby="express-checkout-heading"
-      hidden={!loading && !applePayReady && !onRetry}
+      hidden={!loading && !applePayReady && !applePayError && !onRetry}
     >
       <h2 id="express-checkout-heading" className="text-center text-sm text-zinc-600">
         Express checkout
@@ -48,12 +50,23 @@ export function ExpressCheckoutMethods({
           onClick={onApplePayClick}
         />
       </div>
-      {onRetry && !loading && (
+      {(applePayError || onRetry) && !loading && !applePayReady && (
         <div className="text-center">
-          <p role="status">Apple Pay could not be loaded.</p>
-          <button type="button" className="min-h-11 underline" onClick={onRetry}>
-            Retry Apple Pay
-          </button>
+          <p role="status">
+            {applePayError === "unsupported"
+              ? "Apple Pay isn't available for this checkout."
+              : "Apple Pay couldn't load."}
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              className="min-h-11 underline"
+              disabled={disabled}
+              onClick={onRetry}
+            >
+              Retry Apple Pay
+            </button>
+          )}
         </div>
       )}
       {applePayReady ? <CheckoutLegalNotice express /> : null}

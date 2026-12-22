@@ -8,7 +8,7 @@ export function reportCheckoutDiagnostic(
   try {
     const safe = sanitizeLifecycleEvent({
       ...input,
-      ...(input.error ? errorDiagnostics(input.error) : {}),
+      ...(Object.hasOwn(input, "error") ? errorDiagnostics(input.error) : {}),
     });
     const body: BrowserDiagnostic = {
       interactionId: safe.interactionId,
@@ -18,6 +18,11 @@ export function reportCheckoutDiagnostic(
       latencyMs: safe.latency_ms ?? 0,
       errorType: safe.errorType,
       errorCode: safe.errorCode,
+      sdkStage: safe.sdkStage,
+      secureContext: safe.secureContext,
+      applePaySessionAvailable: safe.applePaySessionAvailable,
+      topLevel: safe.topLevel,
+      userActivation: safe.userActivation,
       addressResult: safe.addressResult,
       addressAction: safe.addressAction,
     };
@@ -34,15 +39,74 @@ export function reportCheckoutDiagnostic(
   }
 }
 
+function applePayCapabilities() {
+  try {
+    if (typeof window === "undefined") return {};
+    return {
+      secureContext: window.isSecureContext === true,
+      applePaySessionAvailable:
+        typeof (window as Window & { ApplePaySession?: unknown }).ApplePaySession !==
+        "undefined",
+      topLevel: window.top === window,
+      userActivation: navigator.userActivation?.isActive,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function diagnosticId() {
+  try {
+    return globalThis.crypto?.randomUUID?.();
+  } catch {
+    return undefined;
+  }
+}
+
+export function createApplePayAvailabilityDiagnostics() {
+  const interactionId = diagnosticId();
+  const started = performance.now();
+  let sdkStage: NonNullable<BrowserDiagnostic["sdkStage"]> = "payment_request";
+  let finished = false;
+  let cleanupReported = false;
+  const emit = (
+    outcome: BrowserDiagnostic["outcome"],
+    error?: unknown,
+    stage = sdkStage,
+  ) => {
+    reportCheckoutDiagnostic({
+      interactionId,
+      paymentMethod: "applePay",
+      phase: "create",
+      sdkStage: stage,
+      outcome,
+      latencyMs: Math.max(0, Math.round(performance.now() - started)),
+      ...applePayCapabilities(),
+      error,
+    });
+  };
+  emit("observed");
+  return {
+    stage(next: NonNullable<BrowserDiagnostic["sdkStage"]>) {
+      if (!finished) sdkStage = next;
+    },
+    finish(outcome: "completed" | "failed" | "canceled", error?: unknown) {
+      if (finished) return;
+      finished = true;
+      emit(outcome, error);
+    },
+    cleanupFailure(error: unknown) {
+      if (cleanupReported) return;
+      cleanupReported = true;
+      emit("failed", error, "cleanup");
+    },
+  };
+}
+
 export function createCheckoutDiagnostics(
   paymentMethod: BrowserDiagnostic["paymentMethod"],
 ) {
-  let interactionId: string | undefined;
-  try {
-    interactionId = globalThis.crypto?.randomUUID?.();
-  } catch {
-    /* Optional correlation. */
-  }
+  const interactionId = diagnosticId();
   let phase: BrowserDiagnostic["phase"] = "identity";
   let started = performance.now();
   let finished = false;
@@ -61,6 +125,12 @@ export function createCheckoutDiagnostics(
       phase,
       outcome,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
+      ...(paymentMethod === "applePay"
+        ? {
+            ...applePayCapabilities(),
+            sdkStage: phase === "tokenize" ? ("tokenize" as const) : undefined,
+          }
+        : {}),
       error,
       ...address,
     });
@@ -78,6 +148,7 @@ export function createCheckoutDiagnostics(
       emit("completed");
       phase = next;
       started = performance.now();
+      if (paymentMethod === "applePay" && next === "tokenize") emit("observed");
     },
     finish(outcome: BrowserDiagnostic["outcome"], error?: unknown) {
       if (finished) return;

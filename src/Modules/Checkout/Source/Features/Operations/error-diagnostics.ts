@@ -8,6 +8,19 @@ export const errorTypes = [
   "AbortError",
   "SquareError",
   "ZodError",
+  "BrowserNotSupportedError",
+  "PaymentMethodUnsupportedError",
+  "FeatureDisabledError",
+  "InvalidPaymentRequestError",
+  "InvalidPaymentRequestUpdateError",
+  "InvalidConfigurationValueError",
+  "InvalidEventListenerCallbackError",
+  "PaymentMethodAlreadyDestroyedError",
+  "UnexpectedError",
+  "WebSdkEmbedError",
+  "SecurityError",
+  "InvalidAccessError",
+  "TokenizationError",
   "unknown",
 ] as const;
 export const errorCodes = [
@@ -35,6 +48,16 @@ export const errorCodes = [
   "square_configuration_invalid",
   "square_merchant_configuration_invalid",
   "square_browser_unsupported",
+  "square_method_unsupported",
+  "square_feature_disabled",
+  "square_payment_request_invalid",
+  "square_event_callback_failed",
+  "square_method_destroyed",
+  "square_sdk_unexpected",
+  "square_insecure_context",
+  "browser_security_restriction",
+  "browser_invalid_access",
+  "square_tokenization_failed",
   "terminal_attempt_outcome",
   "invalid_verified_payment",
   "missing_recovery_attempt",
@@ -94,31 +117,56 @@ const analyticsMessages: Record<string, (typeof errorCodes)[number]> = {
   "Analytics dataset unavailable": "analytics_dataset_unavailable",
   "Analytics publication claim failed": "analytics_claim_unavailable",
 };
+const sdkErrorNames: Record<string, (typeof errorCodes)[number]> = {
+  BrowserNotSupportedError: "square_browser_unsupported",
+  PaymentMethodUnsupportedError: "square_method_unsupported",
+  FeatureDisabledError: "square_feature_disabled",
+  InvalidPaymentRequestError: "square_payment_request_invalid",
+  InvalidPaymentRequestUpdateError: "square_payment_request_invalid",
+  InvalidConfigurationValueError: "square_configuration_invalid",
+  InvalidEventListenerCallbackError: "square_event_callback_failed",
+  PaymentMethodAlreadyDestroyedError: "square_method_destroyed",
+  UnexpectedError: "square_sdk_unexpected",
+  WebSdkEmbedError: "square_insecure_context",
+  SecurityError: "browser_security_restriction",
+  InvalidAccessError: "browser_invalid_access",
+  TokenizationError: "square_tokenization_failed",
+};
+function errorField(error: unknown, field: "name" | "message" | "code"): unknown {
+  try {
+    return error && typeof error === "object"
+      ? (error as Record<string, unknown>)[field]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 export function errorDiagnostics(error: unknown) {
-  const value =
-    error && typeof error === "object" ? (error as Record<string, unknown>) : {};
-  const errorType = errorTypes.find((type) => type === value.name) ?? "unknown";
-  const known = errorCodes.find((code) => code === value.message);
+  const name = errorField(error, "name");
+  const message = errorField(error, "message");
+  const providerCode = errorField(error, "code");
+  const errorType = errorTypes.find((type) => type === name) ?? "unknown";
+  const known = errorCodes.find((code) => code === message);
   const code =
-    typeof value.code === "string" && Object.hasOwn(databaseCodes, value.code)
-      ? databaseCodes[value.code]
+    typeof providerCode === "string" && Object.hasOwn(databaseCodes, providerCode)
+      ? databaseCodes[providerCode]
       : undefined;
   const analyticsCode =
-    typeof value.message === "string" && Object.hasOwn(analyticsMessages, value.message)
-      ? analyticsMessages[value.message]
+    typeof message === "string" && Object.hasOwn(analyticsMessages, message)
+      ? analyticsMessages[message]
       : undefined;
   const errorCode =
+    (typeof name === "string" && Object.hasOwn(sdkErrorNames, name)
+      ? sdkErrorNames[name]
+      : undefined) ??
     code ??
     known ??
     analyticsCode ??
-    (value.name === "BrowserNotSupportedError"
-      ? "square_browser_unsupported"
-      : undefined) ??
     (errorType === "TimeoutError"
       ? "timeout"
       : errorType === "AbortError"
         ? "aborted"
-        : value.message === "fetch failed" || value.message === "TypeError: fetch failed"
+        : message === "fetch failed" || message === "TypeError: fetch failed"
           ? "network_unavailable"
           : "unclassified");
   return { errorType, errorCode };

@@ -76,6 +76,7 @@ import {
 } from "@/lib/checkout/shipping-address-validation";
 import { log } from "@/lib/utils/log";
 import {
+  createApplePayAvailabilityDiagnostics,
   createCheckoutDiagnostics,
   reportCheckoutDiagnostic,
 } from "@/Modules/Checkout/Source/Features/Operations/browser-diagnostics";
@@ -664,7 +665,9 @@ export function SquarePaymentMethods({
     [],
   );
   const [appleRetry, setAppleRetry] = useState(0);
-  const [appleLoadError, setAppleLoadError] = useState(false);
+  const [appleLoadError, setAppleLoadError] = useState<
+    "unavailable" | "unsupported" | null
+  >(null);
   const [expressLoading, setExpressLoading] = useState(true);
   const { applicationId, environment, locationId } = paymentConfig;
   const configKey = JSON.stringify([applicationId, environment, locationId]);
@@ -920,7 +923,8 @@ export function SquarePaymentMethods({
     }
     let active = true;
     setExpressLoading(true);
-    setAppleLoadError(false);
+    setAppleLoadError(null);
+    const diagnostic = createApplePayAvailabilityDiagnostics();
     const requests = walletRequests.current;
     const initialQuote = latest.current.quote;
     void lifecycles.applePay
@@ -933,6 +937,7 @@ export function SquarePaymentMethods({
             requestShippingContact: latest.current.fulfillment === "ship",
             requestBillingContact: true,
           });
+          diagnostic.stage("shipping_events");
           bindWalletShippingContact(
             request,
             (value) => quoteWalletShippingDestinationRef.current(value),
@@ -942,32 +947,41 @@ export function SquarePaymentMethods({
             fulfillment,
           );
           requests.applePay = request;
+          diagnostic.stage("initialize");
           return payments.applePay(request);
         },
-        (method) => {
-          if (active) setApplePay(method);
+        (method, current) => {
+          if (active && current()) {
+            setApplePay(method);
+            setAppleLoadError(null);
+            diagnostic.finish("completed");
+          }
           return Promise.resolve();
         },
+        (methodError) => diagnostic.cleanupFailure(methodError),
       )
       .catch((methodError) => {
-        reportUnavailable("applePay", "create", methodError);
-        if (
-          active &&
-          methodError instanceof DOMException &&
-          methodError.name === "TimeoutError"
-        )
-          setAppleLoadError(true);
+        if (!active) return;
+        diagnostic.finish("failed", methodError);
+        const { errorCode } = errorDiagnostics(methodError);
+        setAppleLoadError(
+          errorCode === "square_method_unsupported" ||
+            errorCode === "square_browser_unsupported"
+            ? "unsupported"
+            : "unavailable",
+        );
       })
       .finally(() => {
         if (active) setExpressLoading(false);
       });
     return () => {
       active = false;
+      diagnostic.finish("canceled");
       setApplePay(null);
       delete requests.applePay;
       void lifecycles.applePay
         .dispose()
-        .catch((methodError) => reportUnavailable("applePay", "create", methodError));
+        .catch((methodError) => diagnostic.cleanupFailure(methodError));
     };
   }, [payments, hasQuote, fulfillment, appleRetry, lifecycles]);
 
@@ -1842,6 +1856,7 @@ export function SquarePaymentMethods({
         if (!!originalRetry !== !!latest.current.originalRetry)
           throw Error("Checkout changed. Please try again.");
         const sourceId = checkedToken(result);
+        paymentDiagnostics.current?.phase("review");
         let walletBilling = walletBillingAddress(result.details?.billing);
         const contactEmail =
           result.details?.shipping?.contact?.email ?? result.details?.billing?.email;
@@ -2184,10 +2199,26 @@ export function SquarePaymentMethods({
       />
       <ExpressCheckoutMethods
         payDescriptionId={unavailableVerificationId}
-        onRetry={appleLoadError ? () => setAppleRetry((n) => n + 1) : undefined}
+        applePayError={appleLoadError}
+        onRetry={
+          appleLoadError === "unavailable"
+            ? () => {
+                if (
+                  paymentInFlight.current ||
+                  cashAppApproving.current ||
+                  recoveryRequired ||
+                  accessSuspended
+                )
+                  return;
+                setAppleRetry((n) => n + 1);
+              }
+            : undefined
+        }
         applePayReady={Boolean(applePay)}
         disabled={
           browserUnsupported ||
+          recoveryRequired ||
+          accessSuspended ||
           isPaying ||
           !quoteReady ||
           (!!originalRetry && originalRetry.method !== "applePay") ||

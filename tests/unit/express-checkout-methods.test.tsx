@@ -3,6 +3,37 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ExpressCheckoutMethods } from "@/components/checkout/ExpressCheckoutMethods";
 
 describe("ExpressCheckoutMethods", () => {
+  it("keeps an unsupported Apple Pay explanation visible without a retry loop", () => {
+    const html = renderToStaticMarkup(
+      <ExpressCheckoutMethods
+        applePayReady={false}
+        applePayError="unsupported"
+        loading={false}
+        onApplePayClick={jest.fn()}
+      />,
+    );
+    expect(html).not.toMatch(/<section[^>]*hidden/);
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Apple Pay isn&#x27;t available for this checkout.");
+    expect(html).not.toContain("Retry Apple Pay");
+  });
+
+  it("shows a recoverable failure and disables retry while checkout is protected", () => {
+    const html = renderToStaticMarkup(
+      <ExpressCheckoutMethods
+        applePayReady={false}
+        applePayError="unavailable"
+        loading={false}
+        disabled
+        onRetry={jest.fn()}
+        onApplePayClick={jest.fn()}
+      />,
+    );
+    expect(html).not.toMatch(/<section[^>]*hidden/);
+    expect(html).toContain("Apple Pay couldn&#x27;t load.");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Retry Apple Pay/);
+  });
+
   it("retains wallet hosts while preventing payment during an update", () => {
     const html = renderToStaticMarkup(
       <ExpressCheckoutMethods

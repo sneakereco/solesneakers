@@ -2,7 +2,7 @@
 // Real React/DOM lifecycle, with Square replaced only at the external SDK boundary.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
-import { chromium, webkit } from "@playwright/test";
+import { chromium, webkit, expect } from "@playwright/test";
 
 const result = await build({
   stdin: {
@@ -19,6 +19,7 @@ const result = await build({
         fulfillment: 'ship', shippingAddress: null, buyerEmail: 'buyer@example.com' };
       window.paymentTest = { cardFailure: new URLSearchParams(location.search).get('cardFailure'), counts: {}, requests: [], errors: [], prepareCalls: 0, updateAllowed: true };
       const test = window.paymentTest;
+      test.appleFailure = new URLSearchParams(location.search).get('appleFailure');
       test.requireOwner = async () => { if(test.holdOwner) await new Promise(resolve => test.releaseOwner=resolve); };
       const method = (name, request, options) => {
         test.counts[name] = (test.counts[name] || 0) + 1;
@@ -32,7 +33,7 @@ const result = await build({
               host.replaceChildren(button);
             }
           },
-          async destroy() { host?.replaceChildren(); return true; },
+          async destroy() { if (name === 'applePay' && test.appleCleanupFailure) throw Object.assign(new Error('PRIVATE_CLEANUP'), { name: 'PaymentMethodAlreadyDestroyedError' }); host?.replaceChildren(); return true; },
           addEventListener(event, listener) { if (name === "cashAppPay") { test.cashCallback = listener; test.cashOptions = options; } },
           async tokenize() { test.tokenizeCalls = (test.tokenizeCalls || 0) + 1; test.lastTokenized = name; test.lastRequest = request?.options; if (test.holdToken) return new Promise(resolve => test.resolveToken = resolve); return test.tokenResult ?? { status: 'CANCEL' }; },
         };
@@ -40,11 +41,21 @@ const result = await build({
       window.Square = { payments: () => ({
         card: async () => { if (test.cardFailure === 'create') throw new Error('test card creation failure'); return method('card'); },
         paymentRequest: (options) => { const request = { options, listeners: {},
-          addEventListener(event, listener) { request.listeners[event] = listener; }, update(next) { if (!test.updateAllowed) return false;
+          addEventListener(event, listener) { if (options.requestBillingContact && test.appleFailure === 'shipping_events') throw Object.assign(new Error('PRIVATE_BIND'), {name:'InvalidEventListenerCallbackError'}); request.listeners[event] = listener; }, update(next) { if (!test.updateAllowed) return false;
             request.options = { ...request.options, ...next }; return true; } };
+          if (options.requestBillingContact && test.appleFailure === 'payment_request') throw Object.assign(new Error('PRIVATE_REQUEST'), {name:'InvalidPaymentRequestError'});
           test.requests.push(request); return request;
         },
-        applePay: async (request) => method('applePay', request),
+        applePay: async (request) => {
+          test.appleCreateCalls = (test.appleCreateCalls || 0) + 1;
+          if (test.appleFailure === 'getter') throw Object.defineProperty({}, 'name', { get() { throw new Error('PRIVATE_GETTER'); } });
+          if (test.appleFailure === 'no_reason') throw undefined;
+          if (test.appleFailure === 'pending') return new Promise((resolve, reject) => {
+            test.rejectOldApple = () => reject(new Error('PRIVATE_RETIRED'));
+          });
+          if (test.appleFailure) throw Object.assign(new Error('PRIVATE_SDK_DETAILS'), { name: test.appleFailure });
+          return method('applePay', request);
+        },
         googlePay: async (request) => method('googlePay', request),
         afterpayClearpay: async (request) => method('afterpay', request),
         cashAppPay: async (request, options) => method('cashAppPay', request, options),
@@ -547,6 +558,7 @@ try {
   // An owner recheck must not bless props that changed after address review.
   await (await afterpayPay.promise).fulfill({ json: { status: "PAID" } });
   await page.waitForURL("http://checkout.test/checkout/processing?orderId=test");
+  await page.unroute("**/api/checkout/pay", afterpayPay.resolve);
   await page.goto("http://checkout.test/checkout");
   await page.addScriptTag({ content: result.outputFiles[0].text });
   await page.getByText("Secure card fields", { exact: true }).waitFor();
@@ -571,6 +583,8 @@ try {
   assert.equal(await page.getByRole("button", { name: "Open Afterpay" }).count(), 0);
 
   // Cash App remains loading until its authorized token is submitted for payment.
+  const cashAppPayment = Promise.withResolvers();
+  await page.route("**/api/checkout/pay", cashAppPayment.resolve);
   await page.goto("http://checkout.test/checkout");
   await page.addScriptTag({ content: result.outputFiles[0].text });
   await page.getByText("Secure card fields", { exact: true }).waitFor();
@@ -615,6 +629,10 @@ try {
     true,
   );
   assert.deepEqual(errors, []);
+  await (await cashAppPayment.promise).fulfill({ json: { status: "PAID" } });
+  // Let the preceding payment's router navigation finish before mounting a new case.
+  await page.waitForURL((url) => url.pathname === "/checkout/processing");
+  await page.unroute("**/api/checkout/pay", cashAppPayment.resolve);
   for (const phase of ["create", "attach"]) {
     await page.goto(`http://checkout.test/checkout?cardFailure=${phase}`);
     await page.addScriptTag({ content: result.outputFiles[0].text });
@@ -641,8 +659,176 @@ try {
     assert.equal(await page.evaluate(() => window.paymentTest.prepareCalls), 0);
   }
   assert.deepEqual(errors, []);
+  const applePage = await browser.newPage({
+    userAgent: "Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1 Instagram 350.0",
+  });
+  applePage.setDefaultTimeout(5000);
+  const appleDiagnostics = [];
+  applePage.on("pageerror", (error) => errors.push(error.message));
+  await applePage.route("http://checkout.test/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }),
+  );
+  await applePage.route("http://checkout.test/api/checkout/diagnostics", (route) => {
+    appleDiagnostics.push(JSON.parse(route.request().postData()));
+    return route.fulfill({ status: 204 });
+  });
+  const mountApple = async (failure) => {
+    appleDiagnostics.length = 0;
+    await applePage.goto(`http://checkout.test/checkout?appleFailure=${failure}`);
+    await applePage.addScriptTag({ content: result.outputFiles[0].text });
+    await applePage.getByText("Secure card fields", { exact: true }).waitFor();
+  };
+  await mountApple("");
+  await applePage.getByRole("button", { name: "Pay with Apple Pay" }).waitFor();
+  await applePage.evaluate(() => {
+    window.paymentTest.tokenResult = { status: "OK", token: "PRIVATE_TOKEN" };
+  });
+  await applePage.getByRole("button", { name: "Pay with Apple Pay" }).click();
+  await applePage
+    .getByText("Choose a complete US shipping address in your wallet.", { exact: true })
+    .waitFor();
+  await expect
+    .poll(() =>
+      appleDiagnostics.some((row) => row.phase === "review" && row.outcome === "failed"),
+    )
+    .toBe(true);
+  assert.ok(
+    appleDiagnostics.some(
+      (row) => row.phase === "tokenize" && row.outcome === "completed",
+    ),
+  );
+  assert.equal(
+    appleDiagnostics.some(
+      (row) => row.sdkStage === "tokenize" && row.outcome === "failed",
+    ),
+    false,
+  );
+  assert.equal(JSON.stringify(appleDiagnostics).includes("PRIVATE"), false);
+  for (const name of [
+    "UnexpectedError",
+    "PrivateUnknownError",
+    "TimeoutError",
+    "getter",
+    "no_reason",
+  ]) {
+    await mountApple(name);
+    await applePage.getByText("Apple Pay couldn't load.", { exact: true }).waitFor();
+    await applePage.getByRole("button", { name: "Retry Apple Pay" }).waitFor();
+    await applePage.getByRole("region", { name: "Paying in Instagram" }).waitFor();
+    assert.equal(
+      await applePage.getByRole("radio", { name: "Afterpay", exact: true }).isVisible(),
+      true,
+    );
+    await applePage.evaluate(() => window.paymentTest.change({ recoveryRequired: true }));
+    assert.equal(
+      await applePage.getByRole("button", { name: "Retry Apple Pay" }).isDisabled(),
+      true,
+    );
+    assert.equal(
+      await applePage.getByRole("button", { name: "Copy store link" }).count(),
+      0,
+    );
+    await applePage.evaluate(() => {
+      window.paymentTest.appleFailure = null;
+      window.paymentTest.change({ recoveryRequired: false });
+    });
+    await applePage.getByRole("button", { name: "Retry Apple Pay" }).click();
+    await applePage.getByRole("button", { name: "Pay with Apple Pay" }).waitFor();
+    assert.equal(
+      await applePage.getByText("Apple Pay couldn't load.", { exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await applePage.evaluate(() => window.paymentTest.tokenizeCalls || 0),
+      0,
+    );
+    assert.equal(await applePage.evaluate(() => window.paymentTest.prepareCalls), 0);
+    await applePage.waitForFunction(() => window.paymentTest.appleCreateCalls === 2);
+    await expect
+      .poll(() =>
+        appleDiagnostics.some(
+          (row) => row.outcome === "failed" && row.sdkStage === "initialize",
+        ),
+      )
+      .toBe(true);
+    assert.equal(JSON.stringify(appleDiagnostics).includes("PRIVATE"), false);
+  }
+  await mountApple("PaymentMethodUnsupportedError");
+  await applePage
+    .getByText("Apple Pay isn't available for this checkout.", { exact: true })
+    .waitFor();
+  assert.equal(
+    await applePage.getByRole("button", { name: "Retry Apple Pay" }).count(),
+    0,
+  );
+  await expect
+    .poll(() =>
+      appleDiagnostics.some(
+        (row) =>
+          row.errorType === "PaymentMethodUnsupportedError" &&
+          row.errorCode === "square_method_unsupported",
+      ),
+    )
+    .toBe(true);
+  for (const sdkStage of ["payment_request", "shipping_events"]) {
+    await mountApple(sdkStage);
+    await applePage.getByText("Apple Pay couldn't load.", { exact: true }).waitFor();
+    await expect
+      .poll(() =>
+        appleDiagnostics.some(
+          (row) => row.outcome === "failed" && row.sdkStage === sdkStage,
+        ),
+      )
+      .toBe(true);
+    const failure = appleDiagnostics.find(
+      (row) => row.outcome === "failed" && row.sdkStage === sdkStage,
+    );
+    assert.equal(typeof failure.secureContext, "boolean");
+    assert.equal(typeof failure.applePaySessionAvailable, "boolean");
+    assert.equal(failure.topLevel, true);
+    assert.equal(
+      await applePage.evaluate(() => window.paymentTest.tokenizeCalls || 0),
+      0,
+    );
+    assert.equal(JSON.stringify(appleDiagnostics).includes("PRIVATE"), false);
+  }
+  await mountApple("pending");
+  await applePage.waitForFunction(() => Boolean(window.paymentTest.rejectOldApple));
+  await applePage.evaluate(() => {
+    window.paymentTest.appleFailure = null;
+    window.paymentTest.change({ fulfillment: "pickup" });
+  });
+  await applePage.getByRole("button", { name: "Pay with Apple Pay" }).waitFor();
+  await applePage.evaluate(() => window.paymentTest.rejectOldApple());
+  await applePage.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(resolve)),
+  );
+  assert.equal(
+    await applePage.getByText("Apple Pay couldn't load.", { exact: true }).count(),
+    0,
+  );
+  await applePage.evaluate(() => {
+    window.paymentTest.appleCleanupFailure = true;
+    window.paymentTest.change({ fulfillment: "ship" });
+  });
+  await applePage.getByRole("button", { name: "Pay with Apple Pay" }).waitFor();
+  await expect
+    .poll(() =>
+      appleDiagnostics.some(
+        (row) =>
+          row.sdkStage === "cleanup" &&
+          row.errorType === "PaymentMethodAlreadyDestroyedError",
+      ),
+    )
+    .toBe(true);
+  assert.equal(
+    await applePage.getByText("Apple Pay couldn't load.", { exact: true }).count(),
+    0,
+  );
+  assert.deepEqual(errors, []);
+  await applePage.close();
   console.log(
-    "PASS: persistent rows, independent wallet instances, updated totals, stale Cash App rejection",
+    "PASS: payment lifecycles, Apple Pay failure recovery, guarded retry, staged diagnostics and stale cleanup",
   );
 } finally {
   await browser.close();
