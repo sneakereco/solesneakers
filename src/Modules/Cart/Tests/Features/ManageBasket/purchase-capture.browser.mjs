@@ -95,14 +95,47 @@ const observed = (page, items) =>
   expect
     .poll(async () => await page.evaluate(() => window.testCart.items))
     .toEqual(items);
+// The probe publishes React's committed cart view in an effect. A storage operation
+// can resolve before that effect exposes the next snapshot's capture function.
+async function waitForPublishedCapture(page, operation) {
+  const previous = await page.evaluateHandle(() => window.testCart.captureForCheckout);
+  try {
+    const result = await operation();
+    await page.waitForFunction(
+      (prior) => window.testCart.captureForCheckout !== prior,
+      previous,
+    );
+    return result;
+  } finally {
+    await previous.dispose();
+  }
+}
+
 async function prepared(p, quantity = 3) {
   const attemptKey = randomUUID(),
     orderId = randomUUID();
-  const result = await capture(p, attemptKey, lines(quantity));
-  assert.equal(result.status, "captured");
-  assert.deepEqual(result.items, lines(quantity));
-  assert.equal(await bind(p, result.captureId, orderId), true);
-  return { attemptKey, orderId, captureId: result.captureId };
+  const initial = await p.evaluateHandle(() => {
+    const owner = window.testSession.user?.id;
+    const area = owner ? localStorage : sessionStorage;
+    const key = owner ? `rdk_cart_user_${owner}` : "rdk_cart_session";
+    const raw = area.getItem(key);
+    const capture = window.testCart.captureForCheckout;
+    // First capture can initialize unit lineage without changing any public quantity.
+    return () =>
+      area.getItem(key) === raw ||
+      (window.testSession.user?.id === owner &&
+        window.testCart.captureForCheckout !== capture);
+  });
+  try {
+    const result = await capture(p, attemptKey, lines(quantity));
+    assert.equal(result.status, "captured");
+    assert.deepEqual(result.items, lines(quantity));
+    assert.equal(await bind(p, result.captureId, orderId), true);
+    await p.waitForFunction((published) => published(), initial, { timeout: 5000 });
+    return { attemptKey, orderId, captureId: result.captureId };
+  } finally {
+    await initial.dispose();
+  }
 }
 
 test("removed and newly allocated units survive partial consumption and exact receipt replay", async (t) => {
@@ -137,10 +170,12 @@ test("removed and newly allocated units survive partial consumption and exact re
 test("identical replacements reject an old rendered capture and protect all new units", async (t) => {
   const { page } = await fixture(t);
   const { attemptKey, orderId, captureId } = await prepared(page);
-  await page.evaluate(async (row) => {
-    window.oldCapture = window.testCart.captureForCheckout;
-    await window.testCart.setCartItems([row]);
-  }, item(3));
+  await waitForPublishedCapture(page, () =>
+    page.evaluate(async (row) => {
+      window.oldCapture = window.testCart.captureForCheckout;
+      await window.testCart.setCartItems([row]);
+    }, item(3)),
+  );
   const args = { mode: "new", attemptKey: randomUUID(), expectedItems: lines(3) };
   assert.equal(
     (await page.evaluate((args) => oldCapture(args), args)).status,
@@ -541,7 +576,7 @@ test("expired and evicted proofs cannot be resumed or authorize receipt cleanup"
   );
   assert.equal((await consume(page, oldest.orderId, lines(1))).status, "missing");
   const active = await prepared(page);
-  await consume(page, active.orderId, lines(1));
+  await waitForPublishedCapture(page, () => consume(page, active.orderId, lines(1)));
   await page.evaluate(() => {
     const now = Date.now();
     Date.now = () => now + 7 * 86400000;
@@ -593,6 +628,11 @@ test("damaged row proof and malformed association cannot authorize cleanup", asy
     rows[0]._cartUnits.ranges = [["0", "4"]];
     localStorage.setItem("rdk_cart_user_a", JSON.stringify(rows));
   });
+  const damaged = await other.evaluate(() => localStorage.getItem("rdk_cart_user_a"));
+  await page.waitForFunction(
+    (expected) => localStorage.getItem("rdk_cart_user_a") === expected,
+    damaged,
+  );
   const saved = await bytes(page);
   assert.equal((await consume(page, orderId, lines(1))).status, "corrupt");
   assert.deepEqual(await bytes(page), saved);
@@ -833,7 +873,9 @@ for (const operation of purchaseOperations) {
       const args = await operationArgs(page, operation);
       const other = await open();
       const independent = await prepared(other);
-      const saved = await purchaseBytes(page);
+      // Snapshot both completed bindings before measuring the aborted third action.
+      const saved = await purchaseBytes(other);
+      await expect.poll(() => purchaseBytes(page)).toEqual(saved);
       await holdLock(other);
       await page.evaluate(
         ({ operation, args }) => {
@@ -1058,6 +1100,7 @@ test("confirmed_purchase_preserves_later_and_readded_units", async (t) => {
   const { page } = await fixture(t, "a", [item(1)]);
   const first = await prepared(page, 1);
   await page.evaluate((row) => window.testCart.addItem(row), item(1));
+  await observed(page, [item(2)]);
   const original = JSON.parse((await bytes(page))[0])[0]._cartUnits;
   const bought = await consume(page, first.orderId, lines(1));
   assert.equal(bought.status, "matched");
@@ -1066,6 +1109,7 @@ test("confirmed_purchase_preserves_later_and_readded_units", async (t) => {
     high: "2",
     ranges: [["1", "2"]],
   });
+  await observed(page, [item(1)]);
   const second = await prepared(page, 1);
   await page.evaluate(async (row) => {
     await window.testCart.removeItem(row.productId, row.variantId);

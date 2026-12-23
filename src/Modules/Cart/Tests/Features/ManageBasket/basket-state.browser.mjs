@@ -71,7 +71,15 @@ async function open(
           value: undefined,
         });
       if (lockMode === "failed")
-        navigator.locks.request = () => Promise.reject(Error("blocked"));
+        Object.defineProperty(navigator, "locks", {
+          configurable: true,
+          value: {
+            request() {
+              window.rejectedFixtureLocks = (window.rejectedFixtureLocks ?? 0) + 1;
+              return Promise.reject(Error("blocked"));
+            },
+          },
+        });
       const fetch = window.fetch.bind(window);
       window.fetch = async (path, init) => {
         if (path === "/api/cart/validate")
@@ -509,6 +517,8 @@ for (const lockMode of ["missing", "failed"])
     const product = page.locator("[data-product-detail]");
     const retry = product.getByRole("button", { name: "Retry loading cart" });
     await expect(retry).toBeVisible({ timeout: 1800 });
+    if (lockMode === "failed")
+      assert.ok(await page.evaluate(() => window.rejectedFixtureLocks > 0));
     assert.equal(
       (await page.evaluate((item) => window.testCart.addItem(item), line("blocked")))
         .status,
@@ -517,7 +527,6 @@ for (const lockMode of ["missing", "failed"])
     assert.deepEqual(await stored(page, account("a")), [line("a")]);
     assert.deepEqual(await stored(page, guest), [line("guest")]);
     await page.evaluate(() => {
-      delete navigator.locks?.request;
       delete navigator.locks;
     });
     await retry.click();
@@ -1517,8 +1526,11 @@ async function checkoutOwnershipFixture(
         release();
       };
     },
+    changeServerQuote() {
+      fingerprint = "b".repeat(64);
+    },
     deferQuote(changed) {
-      if (changed) fingerprint = "b".repeat(64);
+      if (changed) this.changeServerQuote();
       let release;
       holdQuote = new Promise((resolve) => {
         release = resolve;
@@ -1728,7 +1740,8 @@ for (const scenario of [
   "owner changed",
   "quantity changed",
   "quantity changed without re-verification",
-  "changed quote",
+  "server changed quote",
+  "client received changed quote",
 ]) {
   test("last-unit Afterpay approval before final claim: " + scenario, async (t) => {
     const f = await checkoutOwnershipFixture(t, {
@@ -1766,8 +1779,11 @@ for (const scenario of [
           scenario === "price changed",
         );
       if (scenario === "owner changed") f.changeOwner("b");
-      if (scenario !== "quantity changed without re-verification") {
-        const releaseQuote = f.deferQuote(scenario === "changed quote"),
+      if (scenario === "server changed quote") {
+        // The reviewed browser quote is still current locally when the token returns.
+        f.changeServerQuote();
+      } else if (scenario !== "quantity changed without re-verification") {
+        const releaseQuote = f.deferQuote(scenario === "client received changed quote"),
           releaseSession = f.deferSession();
         await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await expect
@@ -1777,10 +1793,21 @@ for (const scenario of [
         releaseQuote();
         await page.waitForFunction(() => window.testCart.isReady);
         if (scenario === "owner changed") await visible(page, [checkoutLine("b")]);
+        if (scenario === "client received changed quote")
+          await expect(
+            page
+              .getByRole("dialog")
+              .getByText(
+                "Your checkout changed. Review your checkout before continuing.",
+                { exact: true },
+              ),
+          ).toBeVisible();
       }
       await page.evaluate(() => window.releaseAfterpayToken());
       if (
-        ["continue", "stock lost", "failed prepare", "changed quote"].includes(scenario)
+        ["continue", "stock lost", "failed prepare", "server changed quote"].includes(
+          scenario,
+        )
       ) {
         await expect.poll(() => f.requests.prepares.length).toBe(1);
         if (scenario === "continue") {
@@ -1797,7 +1824,7 @@ for (const scenario of [
               .getByText(
                 scenario === "stock lost"
                   ? "Fixture last unit was sold"
-                  : scenario === "changed quote"
+                  : scenario === "server changed quote"
                     ? "Fixture totals changed"
                     : "Fixture preparation was unavailable",
                 { exact: true },

@@ -999,8 +999,14 @@ const cases = {
         await p.waitForFunction(() => window.postCount === 1);
         await p.clock.runFor(16001);
         await expect(p.getByRole("dialog").getByRole("alert")).toContainText(
-          /try again|original order/i,
+          stage === "submit"
+            ? /check your order status before paying again/i
+            : /try again/i,
         );
+        if (stage === "submit")
+          await expect(
+            p.getByRole("button", { name: "Check order status" }),
+          ).toBeVisible();
         await p.evaluate(() => window.releasePost());
         assert.equal(
           await p.evaluate(() => window.tokenCalls || 0),
@@ -1011,8 +1017,16 @@ const cases = {
           await p.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
           key,
         );
-        await p.getByRole("dialog").getByRole("button").last().click();
+        await p.getByRole("button", { name: "Return to checkout" }).click();
         await expect(p.getByLabel("Name on card")).toHaveValue("Buyer");
+        if (stage === "submit") {
+          const reads = f.statusCalls;
+          await p.getByRole("button", { name: "Check original order" }).click();
+          await expect.poll(() => f.statusCalls).toBeGreaterThan(reads);
+          await expect(p).toHaveURL(/orderId=71111111-1111-4111-8111-111111111111/);
+          assert.equal(f.payCalls - beforePay, 1);
+          assert.equal(await p.evaluate(() => window.postCount), 1);
+        }
         await p.close();
       }
   },
@@ -1467,11 +1481,12 @@ const cases = {
       () =>
         !document.querySelector("aside dl")?.getAttribute("aria-busy")?.includes("true"),
     );
-    assert.equal(await p.evaluate(() => Boolean(window.cashMethods[0].destroyed)), false);
-    assert.equal(
-      await p.evaluate(() => document.querySelector("dialog").matches(":modal")),
-      false,
+    await p.waitForFunction(() => window.cashMethods[0].destroyed);
+    await expect(p.getByRole("dialog").getByRole("alert")).toContainText(
+      /checkout changed/i,
     );
+    assert.equal(f.prepareCalls.length, 0);
+    assert.equal(f.payCalls, 0);
     await p.evaluate(() =>
       window.cashMethods[0].complete({
         detail: { tokenResult: { status: "OK", token: "expired-approval" } },

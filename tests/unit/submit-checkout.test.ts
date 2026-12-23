@@ -336,8 +336,11 @@ it.each(["paused", "stock", "price", "financial"] as const)(
           change === "stock" ? "INVENTORY_CONFLICT" : "CHECKOUT_TOTALS_CHANGED",
         );
       }
-      if (change === "financial")
+      if (change === "financial") {
         expect(refused.paymentResult.body.status).toBe("UNKNOWN");
+        expect(other.pay.loadOrder).toHaveBeenCalledWith(other.stored.orderId);
+        expect(other.pay.beginDispatch).not.toHaveBeenCalled();
+      }
       expect(other.pay.createPayment).not.toHaveBeenCalled();
       expect(ok.prep.validateShippingAddress).toHaveBeenCalledTimes(1);
       expect(ok.pay.validateShippingAddress).not.toHaveBeenCalled();

@@ -10,6 +10,7 @@ import { scope } from "../../scripts/checkout-validation-scope.mjs";
 const cases = [
   ["docs/operations/admin-analytics.md", false, false],
   ["public/lookbook.webp", false, false],
+  ["tests/browser/checkout-next-handoff.mjs", false, true],
   ["src/Modules/Analytics/Source/Features/Reporting/report-store.ts", false, false],
   [
     "src/Modules/Analytics/Source/Features/EventDelivery/native-observations.ts",

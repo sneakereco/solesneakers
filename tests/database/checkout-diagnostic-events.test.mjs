@@ -168,11 +168,24 @@ run(
       }),
       false,
     );
-    await admin.query(
-      "update checkout_diagnostics.budgets set window_start=date_trunc('minute',clock_timestamp()),writes=239 where lane='browser'",
-    );
+    // Only compare winners when priming and all writes share the same DB minute.
+    let stableMinute = false;
+    for (let trial = 0; trial < 2 && !stableMinute; trial++) {
+      const primed = await admin.query(
+        "update checkout_diagnostics.budgets set window_start=date_trunc('minute',clock_timestamp()),writes=239 where lane='browser' returning window_start",
+      );
+      const winners = (await race({ ...browser, interactionId: randomUUID() })).filter(
+        Boolean,
+      );
+      const end = await admin.query(
+        "select date_trunc('minute',clock_timestamp()) as minute",
+      );
+      stableMinute =
+        primed.rows[0].window_start.getTime() === end.rows[0].minute.getTime();
+      if (stableMinute) assert.equal(winners.length, 1);
+    }
+    assert.ok(stableMinute, "minute quota race needs a stable database minute");
     const another = { ...browser, interactionId: randomUUID() };
-    assert.equal((await race(another)).filter(Boolean).length, 1);
     await admin.query(
       "update checkout_diagnostics.budgets set window_start=now()-interval '2 minutes',retained=79999 where lane='browser'",
     );

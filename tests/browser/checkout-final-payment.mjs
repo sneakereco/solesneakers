@@ -5,12 +5,15 @@ import { expect } from "@playwright/test";
 import { fixture, origin, order, totals, receipt } from "./checkout-browser-fixture.mjs";
 import { shoe } from "./checkout-browser-fixture.mjs";
 
+const checkoutCalls = new WeakMap();
+
 async function finalFixture(
   t,
   { suggestAddress = false, revalidate = false, browserContext = {} } = {},
 ) {
   const f = await fixture(t, { owner: null, browserContext });
-  const calls = { reviews: [], submissions: [], diagnostics: [] };
+  const calls = { quotes: 0, reviews: [], submissions: [], diagnostics: [] };
+  checkoutCalls.set(f.ctx, calls);
   await f.ctx.route(origin + "/api/checkout/diagnostics", async (route) => {
     calls.diagnostics.push(route.request().postDataJSON());
     return route.fulfill({ status: 204 });
@@ -29,24 +32,31 @@ async function finalFixture(
           return true;
         },
       });
-      p.afterpayClearpay = async (request) => ({
-        attach: async () => {},
-        destroy: async () => true,
-        tokenize: async () => {
-          window.afterpayTrustedClick = window.event?.isTrusted === true;
-          window.approvalStarted = true;
-          if (window.holdApproval) await new Promise((r) => (window.releaseApproval = r));
-          return {
-            status: "OK",
-            token: "afterpay-source",
-            details: { shipping: { contact: request.input.shippingContact } },
-          };
-        },
-      });
+      p.afterpayClearpay = async (request) => {
+        window.fixtureAfterpayCreated = (window.fixtureAfterpayCreated ?? 0) + 1;
+        return {
+          attach: async () => {
+            window.fixtureAfterpayAttached = (window.fixtureAfterpayAttached ?? 0) + 1;
+          },
+          destroy: async () => true,
+          tokenize: async () => {
+            window.afterpayTrustedClick = window.event?.isTrusted === true;
+            window.approvalStarted = true;
+            if (window.holdApproval)
+              await new Promise((r) => (window.releaseApproval = r));
+            return {
+              status: "OK",
+              token: "afterpay-source",
+              details: { shipping: { contact: request.input.shippingContact } },
+            };
+          },
+        };
+      };
       return p;
     };
   });
   await f.ctx.route(origin + "/api/checkout/quote", (route) => {
+    calls.quotes++;
     const body = route.request().postDataJSON();
     return route.fulfill({
       json: {
@@ -113,8 +123,26 @@ async function finalFixture(
 async function afterpay(page, { reviewOnly = false } = {}) {
   await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
-  if (!reviewOnly)
+  if (reviewOnly) return;
+  try {
     await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
+  } catch (cause) {
+    const setup = await page.evaluate(() => {
+      return {
+        created: window.fixtureAfterpayCreated ?? 0,
+        attached: window.fixtureAfterpayAttached ?? 0,
+        session: window.fixtureSessionStatus,
+        cart: window.cart?.access,
+        validation: window.cart?.validationStatus,
+        alert: document.querySelector("dialog [role=alert]")?.textContent,
+      };
+    });
+    const calls = checkoutCalls.get(page.context());
+    throw new Error(
+      `Afterpay fixture could not open approval: ${JSON.stringify({ ...setup, quotes: calls.quotes, reviews: calls.reviews.length })}`,
+      { cause },
+    );
+  }
 }
 
 test("Afterpay opens only from a fresh trusted click after checkout review", async (t) => {
@@ -463,10 +491,20 @@ test("original-order recovery settles only captured units after a lost response 
   const page = await open();
   await afterpay(page);
   await expect.poll(() => !!flow.releaseSubmission).toBe(true);
-  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  assert.equal(
+    (await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe)).status,
+    "saved",
+  );
   await page.reload();
-  await page.getByRole("button", { name: "Check original order" }).press("Enter");
+  const recover = page
+    .locator("[data-checkout]")
+    .getByRole("button", { name: "Check original order" });
+  await expect(recover).toBeVisible();
+  await recover.press("Enter");
   await page.getByText("Order Confirmed!").waitFor();
+  assert.equal(flow.prepares.length, 1);
+  assert.equal(flow.prepares[0].recoveryOnly, true);
+  assert.equal(flow.gets.length, 1);
   await expect
     .poll(() => page.evaluate(() => window.cart.items.map((row) => row.quantity)))
     .toEqual([1]);
@@ -978,6 +1016,21 @@ async function stalledHandoff(t, hold = false, beforeClick = false) {
   const page = await open();
   await page.clock.install();
   await page.evaluate(() => {
+    // The router records its destination before React commits the layout timer.
+    // The financial request timer is cleared before navigating to processing.
+    const timers = new Set();
+    const schedule = window.setTimeout.bind(window);
+    const cancel = window.clearTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
+      const id = schedule(callback, delay, ...args);
+      if (delay === 10_000) timers.add(id);
+      return id;
+    };
+    window.clearTimeout = (id) => {
+      timers.delete(id);
+      cancel(id);
+    };
+    window.fixtureHandoffArmed = () => Boolean(window.heldProcessing && timers.size);
     const navigate = window.navigate;
     window.navigate = (url) => {
       if (url.startsWith("/checkout/processing") && !window.heldProcessing) {
@@ -988,7 +1041,7 @@ async function stalledHandoff(t, hold = false, beforeClick = false) {
     };
   });
   await afterpay(page);
-  await page.waitForFunction(() => window.heldProcessing);
+  await page.waitForFunction(() => window.fixtureHandoffArmed());
   await page.clock.fastForward(10050);
   await expect(page.getByRole("button", { name: /Cancel/ })).not.toBeVisible();
   assert.equal(flow.gets.length, 0);

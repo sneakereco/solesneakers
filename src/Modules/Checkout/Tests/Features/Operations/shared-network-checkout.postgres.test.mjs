@@ -449,6 +449,7 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
               paymentMethod: "card",
               quoteFingerprint,
             };
+            const previousAddressChecks = counts.shippo;
             const prepared = await prepareCheckoutHandler(
               req("/api/checkout/prepare", body),
               {
@@ -486,6 +487,7 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
               break;
             }
             assert.equal(prepared.status, 201, JSON.stringify(data));
+            assert.equal(counts.shippo, previousAddressChecks + 1);
             if (index === 20) {
               lastOriginal = { orderId: data.orderId, session, deviceSessionId };
               continue;
@@ -562,6 +564,7 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
             const paid = await response.json();
             assert.equal(response.status, 202, JSON.stringify(paid));
             assert.equal(paid.status, "COMPLETED", JSON.stringify(paid));
+            assert.equal(counts.shippo, previousAddressChecks + 1);
             assert.ok(
               backgroundCallbacks.length > queuedBeforePayment,
               "accepted payments retain after-response work",
@@ -591,7 +594,8 @@ test("twenty verified shoppers sharing a network prepare, pay once and observe t
             );
           }
           assert.equal(purchased.size, 20);
-          assert.deepEqual(counts, { shippo: 41, calculate: 21, create: 21, pay: 20 });
+          // Each prepared order validates shipping once. The 20 payments reuse that proof.
+          assert.deepEqual(counts, { shippo: 21, calculate: 21, create: 21, pay: 20 });
           assert.equal(
             await redis.command("ZCARD", "rdk:checkout:{admission}:global"),
             61,
