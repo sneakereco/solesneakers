@@ -1,6 +1,39 @@
 import { log } from "@/lib/utils/log";
 import { sanitizeLifecycleEvent } from "./lifecycle-event";
 
+/** Time selected external calls. Neither arguments, results nor exceptions reach the sink. */
+export function checkoutDependencyTimer(
+  requestId: string,
+  phase: "prepare" | "permit" | "payment",
+) {
+  return function timed<Args extends unknown[], Result>(
+    dependency: "database" | "provider",
+    call: (...args: Args) => Promise<Result>,
+  ) {
+    return async (...args: Args): Promise<Result> => {
+      const start = performance.now();
+      let outcome: "completed" | "failed" = "failed";
+      try {
+        const result = await call(...args);
+        outcome = "completed";
+        return result;
+      } finally {
+        log(() => ({
+          level: "info",
+          layer: "api",
+          message: "checkout_dependency",
+          route: "/api/checkout/submit",
+          phase,
+          requestId,
+          dependency,
+          outcome,
+          latencyMs: Math.round(performance.now() - start),
+        }));
+      }
+    };
+  };
+}
+
 export async function observeCheckoutPhase<T extends Response | null>(
   phase: "verification" | "prepare" | "permit" | "payment",
   requestId: string,

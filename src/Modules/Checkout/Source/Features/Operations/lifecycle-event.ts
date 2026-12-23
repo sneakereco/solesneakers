@@ -8,6 +8,7 @@ const events = [
   "application_error",
   "checkout_request",
   "checkout_phase",
+  "checkout_dependency",
   "checkout_browser",
   "checkout_address_validation",
   "checkout_gateway_call",
@@ -341,6 +342,10 @@ function safeFields(v: Record<string, unknown>) {
       v.alert,
     ),
     phase: member(diagnosticPhases, v.phase),
+    dependency:
+      event === "checkout_dependency"
+        ? member(["database", "provider"] as const, v.dependency)
+        : undefined,
     errorType: member(errorTypes, v.errorType),
     errorCode: member(errorCodes, v.errorCode),
     sdkStage: member(sdkStages, v.sdkStage),

@@ -1,3 +1,24 @@
+jest.mock("@/lib/checkout/prepare-checkout-dependencies", () => ({
+  createPrepareCheckoutDependencies: jest.fn(),
+}));
+jest.mock("@/lib/checkout/payment-api-dependencies", () => ({
+  createIssuePaymentPermitDependencies: jest.fn(),
+  createDirectPaymentDependencies: jest.fn(),
+}));
+
+import { POST as submit } from "../../src/app/api/checkout/submit/route";
+import { createPrepareCheckoutDependencies } from "@/lib/checkout/prepare-checkout-dependencies";
+import {
+  createDirectPaymentDependencies,
+  createIssuePaymentPermitDependencies,
+} from "@/lib/checkout/payment-api-dependencies";
+import {
+  preparationDependencies,
+  preparationRequest,
+  paymentDependencies,
+  DEVICE_ID,
+} from "@/Modules/Checkout/Tests/Features/Preparation/checkout-flow-fixtures";
+import { sanitizeLifecycleEvent } from "@/Modules/Checkout/Source/Features/Operations/lifecycle-event";
 import { submitCheckoutHandler } from "@/Modules/Checkout/Source/Features/Payments/submit-checkout";
 import { NextRequest } from "next/server";
 
@@ -185,4 +206,213 @@ it("treats a permit outage for a reused order as an unknown original payment", a
     body: { error: "Unavailable", status: "UNKNOWN" },
   });
   expect(deps.pay).not.toHaveBeenCalled();
+});
+
+async function submissionFixture(tenantId: string, orderId: string) {
+  const prep = preparationDependencies();
+  const pay = paymentDependencies();
+  const body = await (preparationRequest() as Request).json();
+  const user = { id: tenantId + "-account", email: body.buyerEmail };
+  const stored = {
+    ...(await pay.loadOrder()),
+    userId: user.id,
+    orderId,
+    tenantId,
+    deviceSessionId: DEVICE_ID,
+    fulfillment: "ship",
+    shippingAddress: body.shippingAddress,
+    preparedEmailHash: "email-hash",
+    preparedPaymentMethod: "card",
+  };
+  const attempt = { ...(await pay.readCurrentAttempt()), orderId };
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const lookup = jest.fn(async () => {
+    await wait(5);
+    return tenantId;
+  });
+  prep.getSession.mockResolvedValue({ user });
+  prep.findTenantId = lookup;
+  prep.reserve.mockImplementation(async (input) => {
+    await wait(7);
+    Object.assign(stored, {
+      cartHash: input.cartHash,
+      addressDecision: input.protectionEvidence.address_decision,
+    });
+    return { kind: "reserved", orderId, reused: false, expiresAt: stored.expiresAt };
+  });
+  pay.readCurrentAttempt.mockResolvedValue(attempt);
+  pay.beginDispatch.mockResolvedValue({ kind: "dispatch", attempt });
+  pay.loadOrder.mockClear().mockResolvedValue(stored);
+  const result = await pay.createPayment();
+  pay.createPayment.mockClear().mockImplementation(async () => {
+    await wait(11);
+    return result;
+  });
+  const permit = {
+    findTenantId: lookup,
+    getAccess: jest.fn().mockResolvedValue({ open: true }),
+    loadOrder: jest.fn().mockResolvedValue(stored),
+    getClientIp: prep.getClientIp,
+    verifyBrowser: prep.verifyBrowser,
+    getSession: prep.getSession,
+    hashEmail: prep.hashEmail,
+    getOrCreateAttempt: jest.fn().mockResolvedValue(attempt),
+    issuePermit: jest.fn((payload) => {
+      pay.consumePermit.mockResolvedValue(payload);
+      return Promise.resolve({ token: "permit", expiresInSeconds: 120 });
+    }),
+    verifyTurnstile: jest.fn(),
+    validateGuestAccess: jest.fn(),
+    checkPaymentAttempt: prep.checkAttempt,
+    refusalDisposition: jest.fn().mockResolvedValue("refuse"),
+    reportError: jest.fn(),
+    now: prep.now,
+  };
+  jest.mocked(createPrepareCheckoutDependencies).mockReturnValueOnce(prep);
+  jest.mocked(createIssuePaymentPermitDependencies).mockReturnValueOnce(permit);
+  jest.mocked(createDirectPaymentDependencies).mockReturnValueOnce(pay);
+  const execute = (requestId: string | null = orderId) =>
+    submit(
+      new NextRequest("https://shop.example/api/checkout/submit", {
+        method: "POST",
+        headers: requestId ? { "x-request-id": requestId } : {},
+        body: JSON.stringify({ preparation: body, sourceId: "private-source" }),
+      }),
+    );
+  return { execute, prep, permit, pay, stored, lookup };
+}
+
+it.each(["paused", "stock", "price", "financial"] as const)(
+  "isolates concurrent submissions with a %s change",
+  async (change) => {
+    jest.useFakeTimers();
+    const info = jest.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const ok = await submissionFixture(
+        "tenant-a",
+        "55555555-5555-4555-8555-555555555555",
+      );
+      const other = await submissionFixture(
+        "tenant-b",
+        "66666666-6666-4666-8666-666666666666",
+      );
+      if (change === "paused")
+        other.permit.getAccess.mockResolvedValue({ open: false, message: "paused" });
+      if (change === "stock")
+        other.prep.reserve.mockResolvedValue({ kind: "conflict", conflicts: [] });
+      if (change === "price")
+        other.prep.calculateSquareOrder.mockResolvedValue({
+          subtotalCents: 10100,
+          shippingCents: 1000,
+          taxCents: 800,
+          totalCents: 11900,
+        });
+      if (change === "financial")
+        other.pay.loadOrder.mockImplementation(() =>
+          Promise.resolve({
+            ...other.stored,
+            financialReview: "square_terminal_capture_conflict",
+          }),
+        );
+      const submissions = Promise.all([ok.execute(), other.execute()]);
+      await jest.runAllTimersAsync();
+      const [succeeded, stopped] = await submissions;
+      expect(await succeeded.json()).toMatchObject({
+        paymentResult: { body: { status: "COMPLETED" } },
+      });
+      const refused = await stopped.json();
+      if (change === "paused") expect(refused.paymentResult.status).toBe(503);
+      if (change === "stock" || change === "price") {
+        expect(stopped.status).toBe(409);
+        expect(refused.code).toBe(
+          change === "stock" ? "INVENTORY_CONFLICT" : "CHECKOUT_TOTALS_CHANGED",
+        );
+      }
+      if (change === "financial")
+        expect(refused.paymentResult.body.status).toBe("UNKNOWN");
+      expect(other.pay.createPayment).not.toHaveBeenCalled();
+      expect(ok.prep.validateShippingAddress).toHaveBeenCalledTimes(1);
+      expect(ok.pay.validateShippingAddress).not.toHaveBeenCalled();
+      const logs = info.mock.calls
+        .map(([line]) => JSON.parse(line))
+        .filter((event) => event.requestId === "55555555-5555-4555-8555-555555555555");
+      const duration = logs.find(
+        (event) => event.event === "checkout_request",
+      )?.latency_ms;
+      expect({ reads: ok.lookup.mock.calls.length, elapsedMs: duration }).toEqual({
+        reads: 1,
+        elapsedMs: 23,
+      });
+      expect(other.lookup).toHaveBeenCalledTimes(1);
+      expect(ok.prep.getSession).toHaveBeenCalledTimes(1);
+      const dependencies = logs.filter((event) => event.event === "checkout_dependency");
+      expect(dependencies).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            phase: "prepare",
+            dependency: "database",
+            latency_ms: 7,
+          }),
+          expect.objectContaining({ phase: "permit", dependency: "database" }),
+          expect.objectContaining({
+            phase: "payment",
+            dependency: "provider",
+            latency_ms: 11,
+          }),
+        ]),
+      );
+      expect(JSON.stringify(logs)).not.toMatch(
+        /private-source|tenant-a|Main Street|buyer@example/,
+      );
+      expect(
+        sanitizeLifecycleEvent({
+          event: "checkout_dependency",
+          dependency: "private-source",
+        }),
+      ).not.toHaveProperty("dependency", "private-source");
+    } finally {
+      info.mockRestore();
+      jest.useRealTimers();
+    }
+  },
+);
+
+it("correlates a failing dependency with its submission phase when the incoming request lacks an ID", async () => {
+  jest.useFakeTimers();
+  const info = jest.spyOn(console, "info").mockImplementation(() => {});
+  try {
+    const flow = await submissionFixture(
+      "tenant-a",
+      "55555555-5555-4555-8555-555555555555",
+    );
+    flow.prep.reserve.mockRejectedValue(new Error("private-provider-response"));
+    const submission = flow.execute(null);
+    await jest.runAllTimersAsync();
+    expect((await submission).status).toBe(503);
+    const events = info.mock.calls.map(([line]) => JSON.parse(line));
+    const requestId = events.find(
+      (event) => event.event === "checkout_request",
+    ).requestId;
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event: "checkout_phase",
+          phase: "prepare",
+          outcome: "failed",
+          requestId,
+        }),
+        expect.objectContaining({
+          event: "checkout_dependency",
+          dependency: "database",
+          phase: "prepare",
+          outcome: "failed",
+          requestId,
+        }),
+      ]),
+    );
+    expect(JSON.stringify(events)).not.toMatch(/private-|Main Street|buyer@example/);
+  } finally {
+    info.mockRestore();
+    jest.useRealTimers();
+  }
 });

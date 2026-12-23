@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { security } from "@/config/security";
 import { prepareCheckoutRequestSchema } from "@/lib/checkout/checkout-request";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { observeCheckoutPhase } from "../Operations/request-metrics";
@@ -30,15 +31,17 @@ function json(body: Record<string, unknown>, status = 200) {
 export async function submitCheckoutHandler(
   request: NextRequest,
   deps: SubmitCheckoutDependencies,
+  requestId = getRequestIdFromHeaders(request.headers),
 ): Promise<Response> {
   const parsed = submissionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return json({ error: "Invalid checkout submission" }, 400);
   const submission = parsed.data;
-  const requestId = getRequestIdFromHeaders(request.headers);
+  const headers = new Headers(request.headers);
+  headers.set(security.proxy.requestIdHeader, requestId);
   const internalRequest = (path: string, body: unknown) =>
     new NextRequest(new URL(path, request.url), {
       method: "POST",
-      headers: request.headers,
+      headers,
       body: JSON.stringify(body),
     });
   try {
