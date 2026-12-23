@@ -906,6 +906,9 @@ async function copiedCheckout(f, missingOriginal) {
 const cases = {
   async lostPayment(f) {
     for (const mode of ["drop", "headers", "body", "unreadable"]) {
+      const readsBefore = f.statusCalls;
+      const permitsBefore = f.permitCalls;
+      const paysBefore = f.payCalls;
       f.orderHold = gate();
       const p = await controlledPost(f, "submit", mode);
       await p.clock.fastForward(16000);
@@ -914,11 +917,12 @@ const cases = {
       await expect(p).toHaveURL(
         /checkout\/processing\?orderId=71111111-1111-4111-8111-111111111111/,
       );
-      await expect.poll(() => f.statusQueries?.length ?? 0).toBeGreaterThan(0);
+      await expect.poll(() => f.statusCalls - readsBefore).toBe(1);
       const key = await p.evaluate(() =>
         sessionStorage.getItem("checkout_idempotency_key"),
       );
       assert.ok(key);
+      assert.equal(key, f.prepareCalls.at(-1).idempotencyKey);
       await p.clock.fastForward(61000);
       await expect(p.getByText(/before paying again/)).toBeVisible();
       await p.evaluate(() => window.releasePost?.());
@@ -928,7 +932,20 @@ const cases = {
         );
       await p.getByRole("button", { name: "Check order status" }).click();
       f.orderHold.resolve();
-      await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toBeVisible();
+      if (mode === "body") {
+        await expect(
+          p.getByRole("heading", { name: "Order details unavailable" }),
+        ).toBeVisible();
+        await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toHaveCount(0);
+        assert.equal(await p.evaluate(() => window.cart.itemCount), 1);
+        assert.equal(f.statusCalls - readsBefore, 1);
+      } else {
+        await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toBeVisible();
+        await expect.poll(() => p.evaluate(() => window.cart.itemCount)).toBe(0);
+        assert.equal(f.statusCalls - readsBefore, 2);
+      }
+      assert.equal(f.permitCalls - permitsBefore, 1);
+      assert.equal(f.payCalls - paysBefore, 1);
       assert.equal(
         await p.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
         mode === "body" ? "new-attempt" : null,

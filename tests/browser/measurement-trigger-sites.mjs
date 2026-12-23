@@ -397,16 +397,18 @@ const bundle = await build({
             "export const CheckoutHeader = () => <header />;",
           ],
           [
-            "@/components/checkout/CheckoutPaymentDialog",
-            "export const CheckoutPaymentDialog = () => <div data-payment-dialog />;",
-          ],
-          [
             "@/components/checkout/CheckoutOrderSummary",
             "export const CheckoutOrderSummary = () => <div data-summary />;",
           ],
           [
             "@/components/checkout/SquarePaymentMethods",
-            "export class CheckoutCartUnavailable extends Error {}; export const SquarePaymentMethods = ({ children }) => <div data-payment>{children}</div>;",
+            `
+              export class CheckoutCartUnavailable extends Error {}
+              export class CheckoutConfirmationDelayed extends Error {
+                constructor(readonly timedOut: boolean) { super("Unexpected payment submission in measurement fixture"); }
+              }
+              export const SquarePaymentMethods = ({ children }) => <div data-payment>{children}</div>;
+            `,
           ],
           [
             "@/Modules/Checkout/Source/Client",
