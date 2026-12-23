@@ -354,6 +354,26 @@ test("an authoritative legacy removal retains the unavailable row", async (t) =>
 // Stop the writing renderer after its final read. The other tab can attempt a real
 // Cart operation while the browser still holds the first tab's exclusive lock.
 async function pauseBasketRead(page) {
+  if (page.context().browser().browserType().name() === "webkit") {
+    // Intercepted synchronous XHR throws NetworkError in WebKit. A native
+    // modal pauses this renderer after the read, still holding its Web Lock.
+    const reached = page.waitForEvent("dialog", {
+      predicate: (dialog) => dialog.message() === "basket read barrier",
+      timeout: 5000,
+    });
+    await page.evaluate(() => {
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        const raw = read.call(this, key);
+        if (this === localStorage && key === "rdk_cart_user_a") {
+          Storage.prototype.getItem = read;
+          window.alert("basket read barrier");
+        }
+        return raw;
+      };
+    });
+    return { reached, resume: () => reached.then((dialog) => dialog.accept()) };
+  }
   let resume;
   const reached = page.waitForRequest("**/basket-read-barrier", { timeout: 5000 });
   const gate = new Promise((resolve) => (resume = resolve));
@@ -423,7 +443,7 @@ for (const first of ["validation", "edit"])
       }
       queued = await waitForQueuedOrCompleted(other);
     } finally {
-      barrier.resume();
+      await barrier.resume();
     }
     await firstOperation;
     const expected = [first === "validation" ? repriced("a") : line("a"), line("added")];
@@ -453,7 +473,7 @@ test("two tabs adding to the same existing line both increment it", async (t) =>
     await two;
     await waitForQueuedOrCompleted(other);
   } finally {
-    barrier.resume();
+    await barrier.resume();
   }
   assert.deepEqual(await one, { status: "saved" });
   assert.deepEqual(await other.evaluate(() => window.result), { status: "saved" });
@@ -802,6 +822,11 @@ for (const form of ["password", "otp"])
         await other.getByRole("button", { name: "Sign in", exact: true }).click();
       }
       await expect.poll(() => held.length, { timeout: 2200 }).toBeGreaterThanOrEqual(2);
+      // Session requests can reach the test before this tab's React effect
+      // publishes its checking observation. Keep all responses held meanwhile.
+      await page.waitForFunction(() => window.testSession.status === "checking", null, {
+        timeout: 2200,
+      });
       assert.deepEqual(await page.evaluate(() => window.testCart.items), []);
       assert.equal(await page.evaluate(() => window.testCart.access), "checking");
     } finally {
@@ -1038,6 +1063,14 @@ for (const [reason, raw] of [
           (value) => localStorage.setItem("rdk_cart_user_a", value),
           raw,
         );
+        // WebKit can grant the waiting lock before this raw storage write
+        // reaches the other renderer. Exercise refusal with the oversized
+        // bytes actually visible, while clearCart is still queued.
+        if (page.context().browser().browserType().name() === "webkit")
+          await page.waitForFunction(
+            (expected) => localStorage.getItem("rdk_cart_user_a") === expected,
+            raw,
+          );
       } finally {
         await other.evaluate(() => window.releaseLock());
       }

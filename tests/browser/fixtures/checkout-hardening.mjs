@@ -3,7 +3,7 @@ import { readFile, access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 import { build } from "esbuild";
 import { registry } from "playwright-core/lib/server/registry/index";
 import { acceptCheckoutDiagnostic } from "./checkout-diagnostics.mjs";
@@ -13,6 +13,9 @@ const require = createRequire(import.meta.url);
 const { isTargetClosedError } = require(
   join(dirname(require.resolve("playwright-core/package.json")), "lib/client/errors.js"),
 );
+
+const runtime = process.env.CHECKOUT_TEST_BROWSER === "webkit" ? webkit : chromium;
+console.info("Checkout fixture browser:", runtime.name());
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const origin = "https://checkout-fixture.invalid";
@@ -259,20 +262,25 @@ export async function mountCheckoutBrowser({
     "Checkout fixture path must stay on the fixture origin",
   );
   const executablePath = registry
-    .findExecutable("chromium-headless-shell")
+    .findExecutable(runtime === webkit ? "webkit" : "chromium-headless-shell")
     .executablePath();
   await access(executablePath).catch(() => {
     throw new Error(
-      "Playwright Chromium is missing. Install Chromium for this Playwright version or set PLAYWRIGHT_BROWSERS_PATH.",
+      "Playwright " +
+        runtime.name() +
+        " is missing. Install the selected browser or set PLAYWRIGHT_BROWSERS_PATH.",
     );
   });
   const script = await browserBundle();
-  const browser = await chromium.launch({
+  const browser = await runtime.launch({
     headless: true,
-    args: [
-      "--host-resolver-rules=MAP * ~NOTFOUND",
-      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-    ],
+    args:
+      runtime === webkit
+        ? []
+        : [
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          ],
   });
   const errors = [];
   const diagnostics = [];

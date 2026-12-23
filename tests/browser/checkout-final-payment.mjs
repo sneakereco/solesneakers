@@ -622,6 +622,50 @@ for (const cancel of [true, false])
     },
   );
 
+for (const replaceDevice of [false, true])
+  test(
+    "Afterpay token during a guest recheck " +
+      (replaceDevice ? "rejects a replaced device" : "waits for fresh access"),
+    async (t) => {
+      const { open, calls, ctx } = await finalFixture(t);
+      const page = await open();
+      await page.evaluate(() => (window.holdApproval = true));
+      await afterpay(page);
+      await page.waitForFunction(() => window.releaseApproval);
+      const gate = Promise.withResolvers();
+      await ctx.route(origin + "/api/auth/session", async (route) => {
+        await gate.promise;
+        await route.fallback();
+      });
+      try {
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await page.waitForFunction(() => window.fixtureSessionStatus === "checking");
+        await page.evaluate(() => window.releaseApproval());
+        assert.equal(calls.submissions.length, 0);
+        if (replaceDevice)
+          await page.evaluate(() =>
+            sessionStorage.setItem(
+              "rdk_checkout_device_session_id",
+              "90000000-0000-4000-8000-000000000009",
+            ),
+          );
+        gate.resolve();
+        if (replaceDevice) {
+          await expect(
+            page.getByRole("button", { name: "Return to checkout" }),
+          ).toBeVisible();
+          assert.equal(calls.submissions.length, 0);
+        } else {
+          await page.getByText("Order Confirmed!").waitFor();
+          assert.equal(calls.submissions.length, 1);
+          assert.equal(calls.submissions[0].sourceId, "afterpay-source");
+        }
+      } finally {
+        gate.resolve();
+      }
+    },
+  );
+
 for (const trigger of ["pageshow", "visibilitychange", "token", "owner", "basket"]) {
   test("retire suspended Afterpay approval on " + trigger, async (t) => {
     const { open, calls, flow } = await finalFixture(t);

@@ -343,7 +343,7 @@ function OwnerCheckout({
       readyScopeAction.current = null;
     };
   }, [isReady, scopeValidationToOrder, initialData.ownerId, scopes]);
-  const { isCurrent } = useSession();
+  const { isCurrent, status } = useSession();
   const [hasOpened, setHasOpened] = useState(false);
   if (isReady && items.length && !hasOpened) setHasOpened(true);
   const [isRedirecting, setIsRedirecting] = useState(false);
@@ -1530,7 +1530,18 @@ function OwnerCheckout({
                   checkoutNotice
                 ))}
               <SquarePaymentMethods
-                reviewOwner={{ verified, isCurrent }}
+                reviewOwner={{
+                  verified,
+                  isCurrent,
+                  ownerId: initialData.ownerId,
+                  checking: status === "checking",
+                  refreshing:
+                    quotePending &&
+                    !stockBlocked &&
+                    !cart.writePending &&
+                    cart.validationStatus !== "error",
+                  basketKey: verified && cartReady ? basketKey : undefined,
+                }}
                 accessSuspended={!isReady}
                 recoveryRequired={needsRecovery}
                 requireOwner={requireOwner}

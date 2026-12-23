@@ -11,6 +11,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { Retirement } from "@/Modules/Checkout/Source/Features/Payments/approval-lifetime";
+import { observeCheckoutDevice } from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
 import { usePaymentProgress } from "./use-payment-progress";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
@@ -571,7 +572,14 @@ export function SquarePaymentMethods({
   requireOwner?: (options?: { waitForQuote: true }) => Promise<void>;
   onProcessing(orderId: string, token?: string): void;
   onCheckStatus?(): Promise<void>;
-  reviewOwner?: { verified: boolean; isCurrent(): boolean };
+  reviewOwner?: {
+    verified: boolean;
+    isCurrent(): boolean;
+    ownerId: string | null;
+    checking: boolean;
+    refreshing: boolean;
+    basketKey?: string;
+  };
   onPaymentPending?(pending: boolean): void;
   children?: ReactNode;
 }) {
@@ -800,13 +808,13 @@ export function SquarePaymentMethods({
     exactQuote,
     isGuest,
   };
-  function approvalContextKey() {
+  function approvalContextKey(includeReadiness = true) {
     const current = latest.current;
     return JSON.stringify([
       current.configKey,
       current.selectedMethod,
       current.fulfillment,
-      current.quoteReady,
+      includeReadiness && current.quoteReady,
       current.quote?.quoteFingerprint,
       current.quote?.totals,
       current.buyerEmail,
@@ -1182,8 +1190,18 @@ export function SquarePaymentMethods({
                 paymentDiagnostics.current = createCheckoutDiagnostics("cashAppPay");
                 approval = beginApprovalRef.current("cashAppPay", (reason) => {
                   attached = false;
-                  retireCashAppApproval(approvalMessage(reason), false);
-                  replaceRetiredMethodRef.current("cashAppPay");
+                  const changedTotal =
+                    reason === "retired" &&
+                    latest.current.quoteReady &&
+                    latest.current.exactQuote?.quoteFingerprint !== cashAppQuoteKey;
+                  retireCashAppApproval(
+                    changedTotal
+                      ? "Your checkout changed. Review the updated total and try again."
+                      : approvalMessage(reason),
+                    false,
+                  );
+                  // Unpinning a changed quote already replaces this SDK instance.
+                  if (!changedTotal) replaceRetiredMethodRef.current("cashAppPay");
                 });
                 return true;
               }
@@ -1197,6 +1215,7 @@ export function SquarePaymentMethods({
             try {
               await requireOwner?.({ waitForQuote: true });
               if (paymentInteraction.current !== originalInteraction) return;
+              if (!canActOnReview()) throw Error("Checkout access has changed.");
               retryApproval?.assertCurrent();
               if (!!retryApproval !== !!latest.current.originalRetry)
                 throw Error("Checkout changed. Please try again.");
@@ -1749,16 +1768,32 @@ export function SquarePaymentMethods({
       cashAppPay: "Cash App Pay",
     }[method];
     const diagnostic = paymentDiagnostics.current;
-    const key = approvalContextKey();
+    const key = approvalContextKey(false);
+    const owner = reviewAccess.current?.owner;
+    const deviceCurrent = owner && observeCheckoutDevice(owner.ownerId);
     const challenge = turnstileTokenRef.current;
     diagnostic?.phase("tokenize");
     setProgress({ stage: "awaiting_customer_approval", provider, delayed: false });
     return approvals.begin({
-      valid: () =>
-        canActOnReview() &&
-        !latest.current.recoveryRequired &&
-        key === approvalContextKey() &&
-        challenge === turnstileTokenRef.current,
+      valid() {
+        const observed = reviewAccess.current?.owner;
+        // Visibility rechecks invalidate isCurrent() before "checking" commits.
+        // Keep only this existing interaction while masked. An owner change
+        // unmounts checkout, and a successful token still needs fresh access.
+        return (
+          !!reviewAccess.current &&
+          (!observed || observed.verified || observed.checking) &&
+          (!reviewAccess.current.suspended || !!observed?.refreshing) &&
+          (latest.current.quoteReady || !!observed?.refreshing) &&
+          owner?.ownerId === observed?.ownerId &&
+          (!deviceCurrent || deviceCurrent()) &&
+          (observed?.basketKey === undefined ||
+            observed.basketKey === owner?.basketKey) &&
+          !latest.current.recoveryRequired &&
+          key === approvalContextKey(false) &&
+          challenge === turnstileTokenRef.current
+        );
+      },
       delayed() {
         diagnostic?.delayed();
         setProgress({ stage: "awaiting_customer_approval", provider, delayed: true });
@@ -1809,7 +1844,14 @@ export function SquarePaymentMethods({
       onBegin?.(approval.current);
       // Invoke Square in the trusted click stack. Abort only the local wait.
       const result = await withRequestDeadline(
-        () => payment.tokenize(details),
+        async () => {
+          const token = await payment.tokenize(details);
+          if (token.status === "OK" && approval.current() && !canActOnReview()) {
+            await requireOwner?.({ waitForQuote: true });
+            requireReviewOwner();
+          }
+          return token;
+        },
         approval.signal,
         300_000,
       );
@@ -1957,7 +1999,7 @@ export function SquarePaymentMethods({
   function submitWallet(method: "applePay", wallet: SquarePaymentMethod) {
     if (
       paymentInFlight.current ||
-      cashAppApproving.current ||
+      !canActOnReview() ||
       recoveryRequired ||
       (originalRetry && originalRetry.method !== method) ||
       !quoteReady ||
@@ -1970,6 +2012,8 @@ export function SquarePaymentMethods({
     if (!request) {
       return;
     }
+    // Express checkout is an explicit method switch, just like a radio change.
+    if (cashAppApproving.current) approvals.retire("canceled");
     try {
       originalRetry?.assertCurrent();
       updateSquarePaymentRequest(request, {
