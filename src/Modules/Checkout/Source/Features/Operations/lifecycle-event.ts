@@ -202,6 +202,9 @@ const outcomes = [
   "completed",
   "degraded",
   "observed",
+  "delayed",
+  "timed_out",
+  "retired",
   "recovery_fallback",
   "canceled",
 ] as const;

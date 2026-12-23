@@ -107,10 +107,42 @@ it("retains phase and cancellation evidence once per interaction", () => {
     ["identity", "observed"],
     ["identity", "completed"],
     ["review", "completed"],
+    ["tokenize", "observed"],
     ["tokenize", "canceled"],
   ]);
   expect(new Set(rows.map((row) => row.interactionId)).size).toBe(1);
 });
+
+it.each(["timed_out", "retired"] as const)(
+  "retains %s through the endpoint and sink",
+  async (outcome) => {
+    const fetcher = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const info = jest.spyOn(console, "info").mockImplementation(() => {});
+    const tracker = createCheckoutDiagnostics("cashAppPay");
+    tracker.phase("tokenize");
+    tracker.delayed();
+    tracker.finish(outcome);
+    for (const [index, expected] of ["observed", "delayed", outcome].entries()) {
+      const body = fetcher.mock.calls[index + 2][1]!.body as string;
+      expect(
+        (
+          await POST(
+            new NextRequest("https://shop.test/api/checkout/diagnostics", {
+              method: "POST",
+              body,
+            }),
+          )
+        ).status,
+      ).toBe(204);
+      expect(JSON.parse(info.mock.calls.at(-1)![0])).toMatchObject({
+        phase: "tokenize",
+        outcome: expected,
+      });
+    }
+  },
+);
 
 it("records bounded address choices and reserves a terminal event after repeated reviews", () => {
   const fetcher = jest

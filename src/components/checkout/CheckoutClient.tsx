@@ -30,7 +30,11 @@ import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolveP
 import { CheckoutContactSection } from "@/components/checkout/CheckoutContactSection";
 import { CheckoutDeliverySection } from "@/components/checkout/CheckoutDeliverySection";
 import { CheckoutHeader } from "@/components/checkout/CheckoutHeader";
-import { CheckoutPaymentDialog } from "@/components/checkout/CheckoutPaymentDialog";
+import { readFinancialPair } from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
+import {
+  CheckoutPaymentDialog,
+  useProcessingHandoff,
+} from "@/components/checkout/CheckoutPaymentDialog";
 import {
   CheckoutOrderSummary,
   type CheckoutQuoteState,
@@ -38,6 +42,7 @@ import {
 import {
   SquarePaymentMethods,
   CheckoutCartUnavailable,
+  CheckoutConfirmationDelayed,
   type CheckoutPreparationContext,
   type CheckoutPaymentAddress,
   type PaymentMethod,
@@ -307,6 +312,7 @@ function OwnerCheckout({
   const router = useRouter();
   const scopes = useCheckoutRegistration();
   const remember = useProcessingCredential();
+  const beginHandoff = useProcessingHandoff();
   const credential = useRef(remember);
   useLayoutEffect(() => {
     credential.current = remember;
@@ -1070,6 +1076,7 @@ function OwnerCheckout({
       }
       setNeedsRecovery(true);
     }
+    const dispatchStarted = Date.now();
     const { response, data } = await postCheckoutJson(
       context?.sourceId && !attempt.recoveryOnly
         ? "/api/checkout/submit"
@@ -1084,9 +1091,7 @@ function OwnerCheckout({
     ).catch(() => {
       attempt.requireRecovery();
       setNeedsRecovery(true);
-      throw Error(
-        "Payment confirmation is taking longer than expected. Check your original order status before trying another payment.",
-      );
+      throw new CheckoutConfirmationDelayed(Date.now() - dispatchStarted >= 15_000);
     });
     await requireOwner();
     if (
@@ -1359,6 +1364,13 @@ function OwnerCheckout({
   function onProcessing(orderId: string, token?: string) {
     stopCheckoutReplayForPayment();
     credential.current?.(orderId, token);
+    beginHandoff?.({
+      orderId,
+      ownerId: initialData.ownerId,
+      token: token ?? (initialData.isGuest ? readGuestOrderAccess(orderId) : null),
+      pair: readFinancialPair(),
+      credentialCurrent: observeStoredGuestAccess(),
+    });
     setIsRedirecting(true);
   }
 
@@ -1413,7 +1425,10 @@ function OwnerCheckout({
       {canCheckOriginalOrder && checkoutNotice}
     </>
   );
-  if (isRedirecting) return <CheckoutPaymentDialog open={verified} />;
+  if (isRedirecting)
+    return (
+      <CheckoutPaymentDialog open={verified} progress={{ stage: "observing_order" }} />
+    );
   if (isReady && items.length === 0 && !needsRecovery)
     return (
       <main className="mx-auto max-w-2xl px-5 py-16">
@@ -1541,6 +1556,7 @@ function OwnerCheckout({
                   if (pending) stopCheckoutReplayForPayment();
                 }}
                 onProcessing={onProcessing}
+                onCheckStatus={checkOriginalOrder}
               >
                 <CheckoutContactSection
                   email={email}

@@ -1,5 +1,6 @@
 "use client";
 
+import type { PaymentProgress } from "./use-payment-progress";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 
 import {
@@ -18,10 +19,25 @@ import type { ShippingAddress } from "@/lib/checkout/shipping-address-validation
 import type { ShippingAddressValidationError } from "@/lib/checkout/shipping-address-validation";
 import { stopCheckoutReplayForPayment } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-controller";
 
+export type ProcessingTarget = {
+  orderId: string;
+  ownerId: string | null;
+  token: string | null;
+  pair: string | null;
+  credentialCurrent: () => boolean;
+};
+export const ProcessingHandoff = createContext<Dispatch<
+  SetStateAction<ProcessingTarget | null>
+> | null>(null);
+export function useProcessingHandoff() {
+  return useContext(ProcessingHandoff);
+}
+
 type PaymentDialogProps = {
   open: boolean;
   preparing?: boolean;
-  cancellable?: boolean;
+  progress?: PaymentProgress;
+  onCheckStatus?: () => void;
   cartRecovery?: boolean;
   providerActive?: boolean;
   loadingProvider?: "Afterpay" | "Cash App Pay" | null;
@@ -60,7 +76,9 @@ export function CheckoutPaymentDialog(props: PaymentDialogProps) {
   useLayoutEffect(() => {
     if (props.open) stopCheckoutReplayForPayment();
     setDialog?.(props);
-    // Keep the host mounted during route handoffs; the next screen owns its state.
+    // A retiring screen cannot close a replacement screen's dialog.
+    return () =>
+      setDialog?.((current) => (current === props ? { open: false } : current));
   }, [setDialog, props]);
   return setDialog ? null : <PaymentDialogContent {...props} />;
 }
@@ -69,7 +87,8 @@ function PaymentDialogContent({
   open,
   providerActive = false,
   preparing = false,
-  cancellable = false,
+  progress,
+  onCheckStatus,
   cartRecovery = false,
   loadingProvider = null,
   error,
@@ -83,6 +102,9 @@ function PaymentDialogContent({
   onOpenAfterpay,
   walletReview,
 }: PaymentDialogProps) {
+  const approval = progress?.stage === "awaiting_customer_approval" ? progress : null;
+  const cancellable = !!approval;
+  const recovering = progress?.stage === "recovering_original_order";
   const showingProgress =
     !error &&
     !addressReview &&
@@ -142,23 +164,25 @@ function PaymentDialogContent({
           />
         )}
         <h2 id="checkout-payment-title" className="text-xl font-semibold">
-          {walletReview
-            ? "Complete your checkout details"
-            : addressReview
-              ? "Review your shipping address"
-              : totalReview !== null
-                ? "Review your updated total"
-                : cashAppReapproval
-                  ? "Confirm in Cash App"
-                  : afterpayReadyTotal !== null
-                    ? "Continue to Afterpay"
-                    : error
-                      ? "Payment could not be completed"
-                      : preparing
-                        ? "Preparing your order"
-                        : loadingProvider
-                          ? `Loading ${loadingProvider}…`
-                          : "Processing your payment"}
+          {recovering
+            ? "Checking your original payment"
+            : walletReview
+              ? "Complete your checkout details"
+              : addressReview
+                ? "Review your shipping address"
+                : totalReview !== null
+                  ? "Review your updated total"
+                  : cashAppReapproval
+                    ? "Confirm in Cash App"
+                    : afterpayReadyTotal !== null
+                      ? "Continue to Afterpay"
+                      : error
+                        ? "Payment could not be completed"
+                        : preparing
+                          ? "Preparing your order"
+                          : loadingProvider
+                            ? `Loading ${loadingProvider}…`
+                            : "Processing your payment"}
         </h2>
         {addressReview && (
           <p className="mt-3 text-sm font-semibold">
@@ -170,25 +194,44 @@ function PaymentDialogContent({
           role={error ? "alert" : "status"}
           className="mt-3 text-sm text-zinc-600"
         >
-          {(walletReview
-            ? "Your wallet left out a few details. Complete them below to finish this payment."
-            : addressReview
-              ? addressReview.suggestedAddress
-                ? "Choose the shipping address to use for this payment."
-                : "We could not verify this shipping address as deliverable. Check the street, apartment, city, state, and ZIP code, then save your correction."
-              : totalReview !== null
-                ? "The address changed your total. Confirm the amount before continuing."
-                : cashAppReapproval
-                  ? "Approve the updated total with Cash App to finish your order."
-                  : afterpayReadyTotal !== null
-                    ? `Open Afterpay to approve your $${(afterpayReadyTotal / 100).toFixed(2)} payment.`
-                    : error) ||
-            (preparing
-              ? "Checking your checkout details and total…"
-              : loadingProvider
-                ? `Complete your payment approval in ${loadingProvider}.`
-                : "This may take a few seconds. Please keep this page open while we process your payment and confirm your order. Don't submit another payment.")}
+          {recovering
+            ? "Confirmation is taking longer than expected. Check your order status before paying again."
+            : approval?.delayed
+              ? "Still waiting for " +
+                approval.provider +
+                " approval. You can keep waiting or cancel this approval."
+              : approval && !loadingProvider
+                ? approval.provider === "card"
+                  ? "Complete any verification requested by your card issuer."
+                  : "Complete your payment approval in " + approval.provider + "."
+                : (walletReview
+                    ? "Your wallet left out a few details. Complete them below to finish this payment."
+                    : addressReview
+                      ? addressReview.suggestedAddress
+                        ? "Choose the shipping address to use for this payment."
+                        : "We could not verify this shipping address as deliverable. Check the street, apartment, city, state, and ZIP code, then save your correction."
+                      : totalReview !== null
+                        ? "The address changed your total. Confirm the amount before continuing."
+                        : cashAppReapproval
+                          ? "Approve the updated total with Cash App to finish your order."
+                          : afterpayReadyTotal !== null
+                            ? `Open Afterpay to approve your $${(afterpayReadyTotal / 100).toFixed(2)} payment.`
+                            : error) ||
+                  (preparing
+                    ? "Checking your checkout details and total…"
+                    : loadingProvider
+                      ? `Complete your payment approval in ${loadingProvider}.`
+                      : "This may take a few seconds. Please keep this page open while we process your payment and confirm your order. Don't submit another payment.")}
         </p>
+        {recovering && onCheckStatus && (
+          <button
+            type="button"
+            className="mt-5 rounded-lg bg-zinc-900 px-5 py-3 font-medium text-white"
+            onClick={onCheckStatus}
+          >
+            Check order status
+          </button>
+        )}
         {cartRecovery && error && (
           <FeedbackLink href="/cart" className="mt-3 block underline">
             Review your cart
@@ -234,14 +277,16 @@ function PaymentDialogContent({
             onClick={onDismiss}
             className="mt-6 rounded-lg bg-zinc-900 px-5 py-3 font-medium text-white"
           >
-            {cancellable ||
-            addressReview ||
-            totalReview !== null ||
-            cashAppReapproval ||
-            afterpayReadyTotal !== null ||
-            walletReview
-              ? "Cancel checkout"
-              : "Return to checkout"}
+            {approval?.delayed
+              ? "Cancel approval"
+              : cancellable ||
+                  addressReview ||
+                  totalReview !== null ||
+                  cashAppReapproval ||
+                  afterpayReadyTotal !== null ||
+                  walletReview
+                ? "Cancel checkout"
+                : "Return to checkout"}
           </button>
         )}
       </dialog>

@@ -148,7 +148,10 @@ export function createCheckoutDiagnostics(
       emit("completed");
       phase = next;
       started = performance.now();
-      if (paymentMethod === "applePay" && next === "tokenize") emit("observed");
+      if (next === "tokenize" || next === "submission") emit("observed");
+    },
+    delayed() {
+      if (!finished) emit("delayed");
     },
     finish(outcome: BrowserDiagnostic["outcome"], error?: unknown) {
       if (finished) return;

@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import type { Retirement } from "@/Modules/Checkout/Source/Features/Payments/approval-lifetime";
+import { usePaymentProgress } from "./use-payment-progress";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 
@@ -94,6 +96,12 @@ function walletHost(parentId: string) {
 export type PaymentMethod = PaymentPermitRequest["method"];
 class CheckoutCancelled extends Error {}
 class ExistingOrderHandoff extends Error {}
+function approvalMessage(reason: Retirement) {
+  if (reason === "timed_out")
+    return "Payment approval timed out. Return to checkout and try again.";
+  if (reason === "retired")
+    return "Your checkout changed. Review your checkout before continuing.";
+}
 type PendingAfterpayApproval = {
   key: string;
   approve(): void;
@@ -125,6 +133,13 @@ async function readUnavailablePayment(response: Response, request: AbortControll
   }
 }
 export class CheckoutCartUnavailable extends Error {}
+export class CheckoutConfirmationDelayed extends Error {
+  constructor(readonly timedOut: boolean) {
+    super(
+      "Payment confirmation is taking longer than expected. Check your original order status before trying another payment.",
+    );
+  }
+}
 
 export type CheckoutPaymentAddress = {
   name: string;
@@ -521,6 +536,7 @@ export function SquarePaymentMethods({
   recoveryRequired = false,
   requireOwner,
   onProcessing,
+  onCheckStatus,
   reviewOwner,
   onPaymentPending,
   children,
@@ -553,6 +569,7 @@ export function SquarePaymentMethods({
   recoveryRequired?: boolean;
   requireOwner?: (options?: { waitForQuote: true }) => Promise<void>;
   onProcessing(orderId: string, token?: string): void;
+  onCheckStatus?(): Promise<void>;
   reviewOwner?: { verified: boolean; isCurrent(): boolean };
   onPaymentPending?(pending: boolean): void;
   children?: ReactNode;
@@ -568,15 +585,16 @@ export function SquarePaymentMethods({
       reviewAccess.current = null;
     };
   }, [reviewOwner, accessSuspended]);
-  function isReviewOwnerCurrent() {
+  const isReviewOwnerCurrent = useCallback(() => {
     const access = reviewAccess.current;
     return Boolean(
       access && (!access.owner || (access.owner.verified && access.owner.isCurrent())),
     );
-  }
-  function canActOnReview() {
-    return reviewAccess.current?.suspended === false && isReviewOwnerCurrent();
-  }
+  }, []);
+  const canActOnReview = useCallback(
+    () => reviewAccess.current?.suspended === false && isReviewOwnerCurrent(),
+    [isReviewOwnerCurrent],
+  );
   function requireReviewOwner() {
     if (!isReviewOwnerCurrent())
       throw new CheckoutCartUnavailable(
@@ -720,28 +738,31 @@ export function SquarePaymentMethods({
   const paymentDiagnostics = useRef<ReturnType<typeof createCheckoutDiagnostics> | null>(
     null,
   );
-  const providerCancellation = useRef<AbortController | null>(null);
-  useEffect(() => () => providerCancellation.current?.abort(), []);
+  const { approvals, progress, setProgress } = usePaymentProgress();
+  const [reloadMethod, setReloadMethod] = useState<string | null>(null);
+  const discardCard = useRef<(() => Promise<unknown>) | null>(null);
   const paymentInteraction = useRef(0);
+  const payingInteraction = useRef(0);
   const cashAppApproving = useRef(false);
-  const cashAppApprovalTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
+
   const notifyPaymentPending = useRef(onPaymentPending);
   notifyPaymentPending.current = onPaymentPending;
-  const retireCashAppApproval = useCallback((message?: string) => {
-    clearTimeout(cashAppApprovalTimer.current);
-    cashAppApprovalTimer.current = undefined;
-    paymentInteraction.current++;
-    cashAppApproving.current = false;
-    setApprovalQuoteKey(null);
-    setMethodRetries((value) => ({ ...value, cashAppPay: value.cashAppPay + 1 }));
-    notifyPaymentPending.current?.(false);
-    setProviderActive(false);
-    setLoadingProvider(null);
-    setError(message ?? null);
-    setPaymentDialogOpen(Boolean(message));
-  }, []);
+  const retireCashAppApproval = useCallback(
+    (message?: string, replace = true) => {
+      setProgress({ stage: "reviewing" });
+      paymentInteraction.current++;
+      cashAppApproving.current = false;
+      setApprovalQuoteKey(null);
+      if (replace)
+        setMethodRetries((value) => ({ ...value, cashAppPay: value.cashAppPay + 1 }));
+      notifyPaymentPending.current?.(false);
+      setProviderActive(false);
+      setLoadingProvider(null);
+      setError(message ?? null);
+      setPaymentDialogOpen(Boolean(message));
+    },
+    [setProgress],
+  );
   const latest = useRef({
     configKey,
     selectedMethod,
@@ -749,13 +770,17 @@ export function SquarePaymentMethods({
     quote,
     quoteReady,
     originalRetry,
+    recoveryRequired,
     fulfillment,
     buyerEmail,
     shippingAddress,
+    pickupContact,
+    cardholderName,
     exactQuote,
     isGuest,
   });
   latest.current = {
+    recoveryRequired,
     configKey,
     selectedMethod,
     resolvedBillingAddress,
@@ -765,10 +790,12 @@ export function SquarePaymentMethods({
     fulfillment,
     buyerEmail,
     shippingAddress,
+    pickupContact,
+    cardholderName,
     exactQuote,
     isGuest,
   };
-  function afterpayApprovalKey() {
+  function approvalContextKey() {
     const current = latest.current;
     return JSON.stringify([
       current.configKey,
@@ -779,13 +806,15 @@ export function SquarePaymentMethods({
       current.quote?.totals,
       current.buyerEmail,
       current.shippingAddress,
+      current.pickupContact,
+      current.cardholderName,
       current.resolvedBillingAddress,
       current.isGuest,
       current.isGuest ? Boolean(turnstileTokenRef.current) : null,
     ]);
   }
   function assertAfterpayApprovalCurrent(key: string) {
-    if (!canActOnReview() || key !== afterpayApprovalKey()) {
+    if (!canActOnReview() || key !== approvalContextKey()) {
       throw new CheckoutCartUnavailable(
         "Your checkout changed. Review your cart before opening Afterpay.",
       );
@@ -793,8 +822,9 @@ export function SquarePaymentMethods({
     assertPayable(false);
   }
   useLayoutEffect(() => {
+    approvals.check();
     const pending = pendingAfterpayApproval.current;
-    if (pending && (!canActOnReview() || pending.key !== afterpayApprovalKey())) {
+    if (pending && (!canActOnReview() || pending.key !== approvalContextKey())) {
       pending.cancel(
         new CheckoutCartUnavailable(
           "Your checkout changed. Review your cart before opening Afterpay.",
@@ -802,6 +832,10 @@ export function SquarePaymentMethods({
       );
     }
   });
+  const replaceRetiredMethodRef = useRef(replaceRetiredMethod);
+  replaceRetiredMethodRef.current = replaceRetiredMethod;
+  const beginApprovalRef = useRef(beginApproval);
+  beginApprovalRef.current = beginApproval;
   const submitCashAppRef = useRef(submitTokenizedWallet);
   submitCashAppRef.current = submitTokenizedWallet;
   const hasQuote = Boolean(quote);
@@ -868,13 +902,17 @@ export function SquarePaymentMethods({
       host.remove();
       const method = current;
       current = undefined;
-      void method
-        ?.destroy?.()
-        .catch((failure) => reportUnavailable("card", "attach", failure));
+      return Promise.resolve()
+        .then(() => method?.destroy?.())
+        .catch((failure) => {
+          reportUnavailable("card", "attach", failure);
+          return false;
+        });
     }
+    discardCard.current = discard;
     function failed(failure: unknown) {
       if (!active) return;
-      discard();
+      void discard();
       reportUnavailable("card", phase, failure);
       setCardUnsupported(
         errorDiagnostics(failure).errorCode === "square_browser_unsupported",
@@ -913,7 +951,8 @@ export function SquarePaymentMethods({
     })();
     return () => {
       window.clearTimeout(deadline);
-      discard();
+      discardCard.current = null;
+      void discard();
     };
   }, [payments, cardRetry]);
 
@@ -1068,6 +1107,7 @@ export function SquarePaymentMethods({
     let active = true;
     let tokenDelivered = false;
     let interaction = paymentInteraction.current;
+    let approval: ReturnType<typeof approvals.begin> | undefined;
     let retryApproval: typeof originalRetry;
     const current = latest.current;
     if (current.quote?.completeness !== "exact") {
@@ -1097,6 +1137,7 @@ export function SquarePaymentMethods({
               const ready =
                 attached &&
                 active &&
+                !latest.current.recoveryRequired &&
                 latest.current.selectedMethod === "cashAppPay" &&
                 (!retry || retry.method === "cashAppPay") &&
                 !paymentInFlight.current &&
@@ -1108,7 +1149,7 @@ export function SquarePaymentMethods({
                   Boolean(latest.current.shippingAddress)) &&
                 (!latest.current.isGuest || Boolean(turnstileTokenRef.current)) &&
                 validateCheckoutFields(regularForm.current);
-              if (ready) {
+              if (ready && !tokenDelivered && canActOnReview()) {
                 interaction = ++paymentInteraction.current;
                 retryApproval = retry;
                 tokenDelivered = false;
@@ -1119,18 +1160,15 @@ export function SquarePaymentMethods({
                 setLoadingProvider("Cash App Pay");
                 setProviderActive(true);
                 setPaymentDialogOpen(true);
-                clearTimeout(cashAppApprovalTimer.current);
-                cashAppApprovalTimer.current = setTimeout(() => {
-                  if (
-                    paymentInteraction.current === interaction &&
-                    cashAppApproving.current
-                  )
-                    retireCashAppApproval(
-                      "Cash App Pay approval timed out. Return to checkout and try again.",
-                    );
-                }, 5 * 60_000);
+                paymentDiagnostics.current = createCheckoutDiagnostics("cashAppPay");
+                approval = beginApprovalRef.current("cashAppPay", (reason) => {
+                  attached = false;
+                  retireCashAppApproval(approvalMessage(reason), false);
+                  replaceRetiredMethodRef.current("cashAppPay");
+                });
+                return true;
               }
-              return ready;
+              return false;
             },
           });
         },
@@ -1148,9 +1186,14 @@ export function SquarePaymentMethods({
                 latest.current.exactQuote?.quoteFingerprint,
                 latest.current.quoteReady,
               );
-              if (active) await submitCashAppRef.current("cashAppPay", result);
+              if (!active || !approval?.complete()) return;
+              cashAppApproving.current = false;
+              setApprovalQuoteKey(null);
+              setProgress({ stage: "reviewing" });
+              await submitCashAppRef.current("cashAppPay", result);
             } catch (methodError) {
               if (paymentInteraction.current !== originalInteraction) return;
+              approvals.retire("retired");
               setLoadingProvider(null);
               setError(
                 methodError instanceof Error
@@ -1158,7 +1201,12 @@ export function SquarePaymentMethods({
                   : "Checkout changed. Please try again.",
               );
             } finally {
-              if (active && !paymentInFlight.current && !cashAppApproving.current)
+              if (
+                active &&
+                attached &&
+                !paymentInFlight.current &&
+                !cashAppApproving.current
+              )
                 setMethodRetries((value) => ({
                   ...value,
                   cashAppPay: value.cashAppPay + 1,
@@ -1170,17 +1218,14 @@ export function SquarePaymentMethods({
               !active ||
               !attached ||
               tokenDelivered ||
+              !approval?.current() ||
               paymentInFlight.current ||
               paymentInteraction.current !== interaction
             ) {
               return;
             }
             tokenDelivered = true;
-            clearTimeout(cashAppApprovalTimer.current);
-            cashAppApprovalTimer.current = undefined;
-            cashAppApproving.current = false;
-            setApprovalQuoteKey(null);
-            notifyPaymentPending.current?.(false);
+
             setProviderActive(false);
             const detail = (
               event as { detail?: { tokenResult?: SquareTokenResult; error?: unknown } }
@@ -1206,6 +1251,12 @@ export function SquarePaymentMethods({
                 ? null
                 : "Cash App Pay could not authorize this payment. Please try again.",
             );
+            approval.complete();
+            paymentDiagnostics.current?.finish(
+              cancelled ? "canceled" : "failed",
+              detail?.error,
+            );
+            paymentDiagnostics.current = null;
             retireCashAppApproval(
               cancelled
                 ? undefined
@@ -1235,7 +1286,7 @@ export function SquarePaymentMethods({
       });
     return () => {
       active = false;
-      clearTimeout(cashAppApprovalTimer.current);
+      if (approval?.current()) approvals.retire("retired");
       host.remove();
       setCashAppPay(null);
       void lifecycles.cashAppPay
@@ -1248,6 +1299,9 @@ export function SquarePaymentMethods({
     methodRetries.cashAppPay,
     lifecycles,
     requireOwner,
+    canActOnReview,
+    approvals,
+    setProgress,
     retireCashAppApproval,
   ]);
 
@@ -1414,9 +1468,12 @@ export function SquarePaymentMethods({
     if (paymentInFlight.current || cashAppApproving.current) {
       return;
     }
-    paymentInteraction.current++;
+    payingInteraction.current = ++paymentInteraction.current;
     paymentInFlight.current = true;
-    const diagnostic = createCheckoutDiagnostics(method);
+    const diagnostic =
+      (method === "cashAppPay" ? paymentDiagnostics.current : null) ??
+      createCheckoutDiagnostics(method);
+    setProgress({ stage: "reviewing" });
     paymentDiagnostics.current = diagnostic;
     // Checkout owns focus until this interaction opens its own provider UI.
     setProviderActive(false);
@@ -1442,8 +1499,16 @@ export function SquarePaymentMethods({
         diagnostic.finish("review");
         return;
       }
+      if (paymentError instanceof CheckoutConfirmationDelayed) {
+        setProgress({ stage: "recovering_original_order", delayed: true });
+        diagnostic.delayed();
+      }
       diagnostic.finish(
-        paymentError instanceof CheckoutCancelled ? "canceled" : "failed",
+        paymentError instanceof CheckoutConfirmationDelayed && paymentError.timedOut
+          ? "timed_out"
+          : paymentError instanceof CheckoutCancelled
+            ? "canceled"
+            : "failed",
         paymentError,
       );
       onPaymentPending?.(false);
@@ -1488,9 +1553,8 @@ export function SquarePaymentMethods({
     const totalChoice = totalContinuation.current;
     totalContinuation.current = null;
     totalChoice?.(false);
+    approvals.retire("canceled");
     cashAppCancellation.current?.();
-    if (cashAppApproving.current) retireCashAppApproval();
-    providerCancellation.current?.abort();
     if (!paymentInFlight.current) {
       setPaymentDialogOpen(false);
     }
@@ -1498,8 +1562,7 @@ export function SquarePaymentMethods({
 
   function selectMethod(method: typeof selectedMethod) {
     if (method !== "cashAppPay" && cashAppApproving.current) {
-      // Retire this approval and its SDK listener before another method starts.
-      retireCashAppApproval();
+      approvals.retire("canceled");
     }
     setSelectedMethod(method);
   }
@@ -1659,27 +1722,88 @@ export function SquarePaymentMethods({
     }
   }
 
+  function beginApproval(method: PaymentMethod, retire: (reason: Retirement) => void) {
+    const provider = {
+      card: "card",
+      afterpay: "Afterpay",
+      applePay: "Apple Pay",
+      cashAppPay: "Cash App Pay",
+    }[method];
+    const diagnostic = paymentDiagnostics.current;
+    const key = approvalContextKey();
+    const challenge = turnstileTokenRef.current;
+    diagnostic?.phase("tokenize");
+    setProgress({ stage: "awaiting_customer_approval", provider, delayed: false });
+    return approvals.begin({
+      valid: () =>
+        canActOnReview() &&
+        !latest.current.recoveryRequired &&
+        key === approvalContextKey() &&
+        challenge === turnstileTokenRef.current,
+      delayed() {
+        diagnostic?.delayed();
+        setProgress({ stage: "awaiting_customer_approval", provider, delayed: true });
+      },
+      retired(reason) {
+        diagnostic?.finish(reason);
+        if (paymentDiagnostics.current === diagnostic) paymentDiagnostics.current = null;
+        retire(reason);
+      },
+    });
+  }
+
+  function replaceRetiredMethod(method: PaymentMethod) {
+    if (method === "card") setCard(null);
+    else if (method === "afterpay") setAfterpay(null);
+    else if (method === "applePay") setApplePay(null);
+    else setCashAppPay(null);
+    // Never reuse an instance with an unresolved provider operation.
+    const dispose = method === "card" ? discardCard.current : lifecycles[method].dispose;
+    void withRequestDeadline(async () => dispose?.(), undefined, 3000)
+      .then((result) => {
+        if (result === false) throw Error("square_cleanup_failed");
+        if (method === "card") setCardRetry((n) => n + 1);
+        else if (method === "applePay") setAppleRetry((n) => n + 1);
+        else setMethodRetries((value) => ({ ...value, [method]: value[method] + 1 }));
+      })
+      .catch(() => {
+        setReloadMethod(
+          {
+            card: "Card verification",
+            afterpay: "Afterpay",
+            applePay: "Apple Pay",
+            cashAppPay: "Cash App Pay",
+          }[method],
+        );
+      });
+  }
+
   async function tokenizeProvider(
+    method: PaymentMethod,
     payment: SquarePaymentMethod,
     details?: Record<string, unknown>,
   ) {
-    paymentDiagnostics.current?.phase("tokenize");
-    const cancellation = new AbortController();
-    providerCancellation.current = cancellation;
+    const approval = beginApproval(method, () => replaceRetiredMethod(method));
+    if (!approval.current()) throw new CheckoutCancelled();
     try {
-      return await withRequestDeadline(
+      // Invoke Square in the trusted click stack. Abort only the local wait.
+      const result = await withRequestDeadline(
         () => payment.tokenize(details),
-        cancellation.signal,
-        5 * 60_000,
+        approval.signal,
+        300_000,
       );
+      if (!approval.complete()) throw approval.signal.reason;
+      return result;
     } catch (failure) {
-      if (cancellation.signal.aborted) throw new CheckoutCancelled();
-      if (failure instanceof DOMException && failure.name === "TimeoutError")
-        throw Error("Payment approval timed out. Return to checkout and try again.");
+      if (approval.signal.aborted) {
+        const message = approvalMessage(approval.signal.reason);
+        if (!message) throw new CheckoutCancelled();
+        throw Error(message);
+      }
+      approval.complete();
       throw failure;
     } finally {
-      if (providerCancellation.current === cancellation)
-        providerCancellation.current = null;
+      setProgress({ stage: "reviewing" });
     }
   }
 
@@ -1690,8 +1814,12 @@ export function SquarePaymentMethods({
   ) {
     paymentDiagnostics.current?.phase("identity");
     await requireOwner?.();
+    if (payingInteraction.current !== paymentInteraction.current)
+      throw new CheckoutCancelled();
+    requireReviewOwner();
     if (isGuest && !turnstileTokenRef.current)
       throw Error("Complete the security check again before paying.");
+    setProgress({ stage: "submitting" });
     paymentDiagnostics.current?.phase("submission");
     const checkout = await prepareOrder(method, {
       ...context,
@@ -1717,62 +1845,62 @@ export function SquarePaymentMethods({
     const host = walletHost("cash-app-address-confirmation");
     const lifecycle = createSquareMethodLifecycle<SquareCashAppPayMethod>();
     let ready = false;
+    let approval: ReturnType<typeof approvals.begin> | undefined;
     try {
-      return await withRequestDeadline(
-        () =>
-          new Promise<string>((resolve, reject) => {
-            cashAppCancellation.current = () => reject(new CheckoutCancelled());
-            void lifecycle
-              .replace(
-                () =>
-                  payments.cashAppPay(
-                    payments.paymentRequest({
-                      countryCode: "US",
-                      currencyCode: "USD",
-                      total: walletPaymentTotal(updatedQuote),
-                    }),
-                    {
-                      redirectURL: window.location.href,
-                      referenceId: updatedQuote.quoteFingerprint.slice(0, 40),
-                      shouldTokenize: () => ready,
-                    },
-                  ),
-                async (method, current) => {
-                  method.addEventListener("ontokenization", (event) => {
-                    if (!ready || !current()) return;
-                    const detail = (
-                      event as { detail?: { tokenResult?: SquareTokenResult } }
-                    ).detail;
-                    try {
-                      resolve(checkedToken(detail?.tokenResult ?? { status: "ERROR" }));
-                    } catch (failure) {
-                      reject(failure);
-                    }
-                  });
-                  await method.attach("#" + host.id, { width: "full", theme: "dark" });
-                  ready = current();
+      return await new Promise<string>((resolve, reject) => {
+        cashAppCancellation.current = () => reject(new CheckoutCancelled());
+        void lifecycle
+          .replace(
+            () =>
+              payments.cashAppPay(
+                payments.paymentRequest({
+                  countryCode: "US",
+                  currencyCode: "USD",
+                  total: walletPaymentTotal(updatedQuote),
+                }),
+                {
+                  redirectURL: window.location.href,
+                  referenceId: updatedQuote.quoteFingerprint.slice(0, 40),
+                  shouldTokenize: () => {
+                    if (!ready || approval || !canActOnReview()) return false;
+                    setProviderActive(true);
+                    approval = beginApproval("cashAppPay", (reason) => {
+                      const message = approvalMessage(reason);
+                      reject(message ? Error(message) : new CheckoutCancelled());
+                    });
+                    return true;
+                  },
                 },
-              )
-              .catch((failure) => {
-                reportUnavailable("cashAppPay", "attach", failure);
-                reject(
-                  new Error(
-                    "Cash App Pay could not load the updated amount. Return to checkout and try again.",
-                  ),
-                );
+              ),
+            async (method, current) => {
+              method.addEventListener("ontokenization", (event) => {
+                if (!ready || !current() || !approval?.complete()) return;
+                ready = false;
+                const detail = (event as { detail?: { tokenResult?: SquareTokenResult } })
+                  .detail;
+                try {
+                  resolve(checkedToken(detail?.tokenResult ?? { status: "ERROR" }));
+                } catch (failure) {
+                  reject(failure);
+                }
               });
-          }),
-        undefined,
-        5 * 60_000,
-      ).catch((failure: unknown) => {
-        if (failure instanceof DOMException && failure.name === "TimeoutError")
-          throw Error(
-            "Cash App Pay approval timed out. Return to checkout and try again.",
-          );
-        throw failure;
+              await method.attach("#" + host.id, { width: "full", theme: "dark" });
+              ready = current();
+            },
+          )
+          .catch((failure) => {
+            reportUnavailable("cashAppPay", "attach", failure);
+            reject(
+              new Error(
+                "Cash App Pay could not load the updated amount. Return to checkout and try again.",
+              ),
+            );
+          });
       });
     } finally {
       ready = false;
+      setProviderActive(false);
+      setProgress({ stage: "reviewing" });
       cashAppCancellation.current = null;
       host.remove();
       setCashAppReapproval(false);
@@ -1808,6 +1936,8 @@ export function SquarePaymentMethods({
   function submitWallet(method: "applePay", wallet: SquarePaymentMethod) {
     if (
       paymentInFlight.current ||
+      cashAppApproving.current ||
+      recoveryRequired ||
       (originalRetry && originalRetry.method !== method) ||
       !quoteReady ||
       !quote ||
@@ -1846,7 +1976,7 @@ export function SquarePaymentMethods({
         flushSync(() => setProviderActive(true));
         let result: Awaited<ReturnType<typeof wallet.tokenize>>;
         try {
-          result = await tokenizeProvider(wallet);
+          result = await tokenizeProvider(method, wallet);
         } finally {
           setProviderActive(false);
         }
@@ -1996,7 +2126,7 @@ export function SquarePaymentMethods({
       }
       const originalRequest =
         method === "afterpay" ? walletRequests.current.afterpay : undefined;
-      const reviewedKey = afterpayApprovalKey();
+      const reviewedKey = approvalContextKey();
       const prepared = await prepareWithAddressReview(method);
       setPaymentDialogOpen(true);
       const { checkout } = prepared;
@@ -2045,7 +2175,8 @@ export function SquarePaymentMethods({
             if (walletRequests.current.afterpay !== originalRequest)
               throw new Error("Afterpay changed. Review your order before continuing.");
           }
-          const result = await tokenizeProvider(payment, details);
+          const result = await tokenizeProvider(method, payment, details);
+          checkout.assertCurrentBasket?.();
           if (result.status === "CANCEL") throw new CheckoutCancelled();
           if (method === "afterpay" && fulfillment === "ship" && result.status === "OK") {
             const returnedAddress = result.details?.shipping?.contact;
@@ -2090,7 +2221,11 @@ export function SquarePaymentMethods({
   }
 
   const disabled =
-    browserUnsupported || !exactQuote || isPaying || (isGuest && !turnstileToken);
+    browserUnsupported ||
+    recoveryRequired ||
+    !exactQuote ||
+    isPaying ||
+    (isGuest && !turnstileToken);
   const selectedPayment = selectedMethod === "card" ? card : afterpay;
   const cashAppDisabled =
     disabled ||
@@ -2143,6 +2278,19 @@ export function SquarePaymentMethods({
   return (
     <>
       <InstagramCheckoutNotice available={canSwitchBrowser} />
+      {reloadMethod && (
+        <p role="status">
+          {reloadMethod} could not close.{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => window.location.reload()}
+          >
+            Reload checkout
+          </button>{" "}
+          before using it again.
+        </p>
+      )}
       <CheckoutPaymentDialog
         open={!accessSuspended && paymentDialogOpen}
         preparing={preparing}
@@ -2191,7 +2339,16 @@ export function SquarePaymentMethods({
           setAfterpayReadyTotal(null);
           pending?.approve();
         }}
-        cancellable={providerActive}
+        progress={progress}
+        onCheckStatus={
+          onCheckStatus && recoveryRequired
+            ? () => {
+                if (!canActOnReview()) return;
+                setPaymentDialogOpen(false);
+                void onCheckStatus();
+              }
+            : undefined
+        }
         error={error}
         onDismiss={() => {
           if (canActOnReview()) dismissPaymentDialog();
