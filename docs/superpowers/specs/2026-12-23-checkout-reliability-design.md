@@ -1,7 +1,7 @@
 # Checkout reliability repair
 
 Date: 2026-12-23
-Status: Proposed; awaiting design approval
+Status: Approved by the user on 2026-12-23; implement all phases
 Base: c5772602fc78bf14e0c659624ab8c9a736e17f5e, verified as current origin/main and the production release during investigation.
 Branch: codex/checkout-reliability-2026-12-23
 
