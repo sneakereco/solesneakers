@@ -40,6 +40,7 @@ async function finalFixture(
           },
           destroy: async () => true,
           tokenize: async () => {
+            window.approvalCount = (window.approvalCount ?? 0) + 1;
             window.afterpayTrustedClick = window.event?.isTrusted === true;
             window.approvalStarted = true;
             if (window.holdApproval)
@@ -990,9 +991,28 @@ for (const mismatch of [false, true]) {
   );
 }
 
+async function countSettlements(page) {
+  await page.evaluate((orderId) => {
+    // A read of an existing Cart receipt also returns "matched". Count the
+    // actual purchase journal commit, not idempotent observations of it.
+    const set = Storage.prototype.setItem;
+    window.matchedSettlements = 0;
+    Storage.prototype.setItem = function (key, value) {
+      set.call(this, key, value);
+      if (
+        this === sessionStorage &&
+        key === "rdk_cart_session:purchase-v1" &&
+        JSON.parse(value).some((r) => r.orderId === orderId && r.stage === "receipt")
+      )
+        window.matchedSettlements++;
+    };
+  }, order);
+}
+
 test("completed payment survives a held success navigation with one settlement", async (t) => {
   const { open, flow, calls } = await finalFixture(t);
   const page = await open();
+  await countSettlements(page);
   await page.evaluate(() => (window.holdSuccess = true));
   await afterpay(page);
   await page.waitForFunction(() => window.nextSuccess);
@@ -1008,9 +1028,40 @@ test("completed payment survives a held success navigation with one settlement",
   assert.equal(flow.gets.length, 1);
   assert.equal(calls.submissions.length, 1);
   assert.equal(await page.evaluate(() => window.cart.items[0].quantity), 1);
+  await reverifySettledReceipt(page, flow, calls);
 });
 
-async function stalledHandoff(t, hold = false, beforeClick = false) {
+async function reverifySettledReceipt(page, flow, calls) {
+  const key = () =>
+    page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key"));
+  await expect.poll(key).toBe(null);
+  assert.equal(await page.evaluate(() => window.matchedSettlements), 1);
+  const session = Promise.withResolvers();
+  const checking = Promise.withResolvers();
+  await page.route(
+    origin + "/api/auth/session",
+    async (route) => {
+      checking.resolve();
+      await session.promise;
+      await route.fulfill({ json: { user: null, role: null } });
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await checking.promise;
+  await expect(page.getByText("Order Confirmed!")).not.toBeVisible();
+  await expect(page.getByText(order, { exact: true })).not.toBeVisible();
+  session.resolve();
+  await expect(page.getByText("Order Confirmed!")).toBeVisible();
+  assert.equal(await key(), null);
+  assert.equal(calls.submissions.length, 1);
+  assert.equal(await page.evaluate(() => window.cart.items[0].quantity), 1);
+  assert.equal(await page.evaluate(() => window.matchedSettlements), 1);
+  assert.equal(flow.gets.length, 2);
+  assert.ok(flow.gets.every((read) => read.includes("from-prepare")));
+}
+
+async function stalledHandoff(t, hold = false, beforeClick = false, fast = false) {
   const { open, calls, flow } = await finalFixture(t);
   flow.holdStatus = hold;
   const page = await open();
@@ -1042,6 +1093,8 @@ async function stalledHandoff(t, hold = false, beforeClick = false) {
   });
   await afterpay(page);
   await page.waitForFunction(() => window.fixtureHandoffArmed());
+  await countSettlements(page);
+  if (fast) return { page, flow, calls };
   await page.clock.fastForward(10050);
   await expect(page.getByRole("button", { name: /Cancel/ })).not.toBeVisible();
   assert.equal(flow.gets.length, 0);
@@ -1064,7 +1117,130 @@ test("stalled processing handoff checks only the original guest order", async (t
   await expect(page.getByText("Order Confirmed!")).toBeVisible();
   assert.equal(calls.submissions.length, 1);
   assert.ok(JSON.stringify(flow.gets).includes("from-prepare"));
+  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  await expect.poll(() => page.evaluate(() => window.cart.items[0]?.quantity)).toBe(1);
+  await reverifySettledReceipt(page, flow, calls);
 });
+
+test("a new account cannot inherit a settled guest handoff grant", async (t) => {
+  const { open, flow, calls } = await finalFixture(t);
+  const page = await open();
+  await afterpay(page);
+  await page.getByText("Order Confirmed!").waitFor();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")))
+    .toBe(null);
+  flow.user = "other";
+  flow.status = 403;
+  await page.evaluate(() => window.dispatchEvent(new Event("sessionUpdate")));
+  await page.getByText("Order details unavailable").waitFor();
+  assert.deepEqual(
+    flow.gets.map((q) => new URLSearchParams(q).get("token")),
+    ["from-prepare", null],
+  );
+  assert.equal(calls.submissions.length, 1);
+});
+
+for (const change of ["pair", "cleared replacement", "grant", "owner"]) {
+  test("settled fallback retires on a different " + change, async (t) => {
+    const { page, flow, calls } = await stalledHandoff(t);
+    await page.getByText("Order Confirmed!").waitFor();
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")))
+      .toBe(null);
+    if (change === "owner") flow.user = "other";
+    await page.evaluate((change) => {
+      if (change === "pair" || change === "cleared replacement") {
+        sessionStorage.setItem(
+          "checkout_idempotency_key",
+          "90000000-0000-4000-8000-000000000008",
+        );
+        sessionStorage.setItem("checkout_cart_fingerprint", "replacement");
+        window.dispatchEvent(new Event("checkout-financial-pair"));
+        if (change === "cleared replacement") {
+          sessionStorage.removeItem("checkout_idempotency_key");
+          sessionStorage.removeItem("checkout_cart_fingerprint");
+          window.dispatchEvent(new Event("checkout-financial-pair"));
+        }
+      } else if (change === "grant") {
+        const old = sessionStorage.getItem("rdk_guest_order_token");
+        sessionStorage.setItem("rdk_guest_order_token", "superseded");
+        window.dispatchEvent(new Event("checkout-guest-access"));
+        sessionStorage.setItem("rdk_guest_order_token", old);
+        window.dispatchEvent(new Event("checkout-guest-access"));
+      }
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, change);
+    await expect(page.getByText("Order Confirmed!")).not.toBeVisible();
+    if (change !== "owner") await page.getByText("Order details unavailable").waitFor();
+    else await page.waitForFunction(() => window.fixtureSessionStatus === "ready");
+    assert.equal(flow.gets.length, 1);
+    assert.equal(calls.submissions.length, 1);
+    if (change === "pair")
+      assert.equal(
+        await page.evaluate(() => sessionStorage.getItem("checkout_cart_fingerprint")),
+        "replacement",
+      );
+  });
+}
+
+for (const status of [403, 503]) {
+  test("held processing retries masked access after " + status, async (t) => {
+    const { page, flow, calls } = await stalledHandoff(t, false, false, true);
+    await page.route(
+      origin + "/api/auth/session",
+      (route) => route.fulfill({ status, json: {} }),
+      { times: 1 },
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForFunction(() =>
+      ["unavailable", "denied"].includes(window.fixtureSessionStatus),
+    );
+    await page.clock.fastForward(10050);
+    await expect(page.getByText("Order access unavailable")).toBeVisible();
+    assert.equal(flow.gets.length, 0);
+    assert.equal(calls.submissions.length, 1);
+    assert.ok(!(await page.locator("body").innerText()).includes(order));
+    await page.getByRole("button", { name: "Check order status", exact: true }).click();
+    await page.getByText("Order Confirmed!").waitFor();
+    assert.equal(flow.gets.length, 1);
+    assert.ok(JSON.stringify(flow.gets).includes("from-prepare"));
+    assert.equal(calls.submissions.length, 1);
+  });
+}
+
+for (const before of [true, false]) {
+  test(
+    "fast processing refuses device replacement " +
+      (before ? "before mount" : "during GET"),
+    async (t) => {
+      const { page, flow, calls } = await stalledHandoff(t, true, false, true);
+      const replace = () =>
+        page.evaluate(() =>
+          sessionStorage.setItem(
+            "rdk_checkout_device_session_id",
+            "90000000-0000-4000-8000-000000000009",
+          ),
+        );
+      const key = () =>
+        page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key"));
+      const original = await key();
+      assert.ok(original);
+      if (before) await replace();
+      await page.evaluate(() => window.navigate(window.heldProcessing));
+      if (!before) {
+        await expect.poll(() => !!flow.releaseStatus).toBe(true);
+        await replace();
+        flow.releaseStatus();
+      }
+      await expect(page.getByText("Order details unavailable")).toBeVisible();
+      assert.equal(flow.gets.length, before ? 0 : 1);
+      assert.equal(calls.submissions.length, 1);
+      assert.equal(await page.evaluate(() => window.cart.items.length), 1);
+      assert.equal(await key(), original);
+    },
+  );
+}
 
 for (const before of [true, false]) {
   test(
@@ -1109,6 +1285,102 @@ test("a retired guest credential blocks an in-flight stalled handoff receipt", a
   assert.equal(await page.evaluate(() => window.cart.items.length), 1);
   assert.equal(flow.gets.length, 1);
 });
+
+for (const scenario of ["fresh", "unknown", "resumed", "device", "grant"]) {
+  test("final shipping outage after review " + scenario, async (t) => {
+    const { open, ctx, calls, flow } = await finalFixture(t);
+    const refused = [];
+    await ctx.route(
+      origin + "/api/checkout/submit",
+      async (route) => {
+        const page = route.request().frame().page();
+        refused.push(route.request().postDataJSON());
+        if (scenario === "device")
+          await page.evaluate(() =>
+            sessionStorage.setItem(
+              "rdk_checkout_device_session_id",
+              "90000000-0000-4000-8000-000000000009",
+            ),
+          );
+        if (scenario === "grant")
+          await page.evaluate(() => {
+            sessionStorage.setItem(
+              "rdk_guest_order_id",
+              "90000000-0000-4000-8000-000000000009",
+            );
+            sessionStorage.setItem("rdk_guest_order_token", "other");
+            window.dispatchEvent(new Event("checkout-guest-access"));
+          });
+        return route.fulfill({
+          status: 503,
+          json: {
+            code: "SHIPPING_ADDRESS_UNAVAILABLE",
+            error: "Address verification is temporarily unavailable.",
+            ...(scenario === "unknown" || (scenario === "resumed" && refused.length === 1)
+              ? {}
+              : { paymentState: "not_submitted" }),
+          },
+        });
+      },
+      { times: scenario === "resumed" ? 2 : 1 },
+    );
+    const page = await open();
+    const attempt = () =>
+      page.evaluate(() => [
+        sessionStorage.getItem("checkout_idempotency_key"),
+        sessionStorage.getItem("checkout_cart_fingerprint"),
+      ]);
+    await afterpay(page);
+    await page.getByRole("button", { name: "Return to checkout" }).waitFor();
+    assert.equal(calls.reviews.length, 1);
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(flow.reservations.size, 0);
+    if (scenario === "fresh") {
+      await expect.poll(attempt).toEqual([null, null]);
+      assert.equal(
+        await page.evaluate(() =>
+          sessionStorage.getItem("checkout_original_recovery_v1"),
+        ),
+        null,
+      );
+      await page.getByRole("button", { name: "Return to checkout" }).click();
+      await page.evaluate(() => window.completeCheckoutChallenge());
+      await afterpay(page, { reviewOnly: true });
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).waitFor();
+      assert.equal(calls.submissions.length, 0);
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
+      await expect.poll(() => calls.submissions.length).toBe(1);
+      assert.equal(calls.reviews.length, 2);
+      assert.equal(await page.evaluate(() => window.approvalCount), 2);
+      assert.notEqual(
+        calls.submissions[0].preparation.idempotencyKey,
+        refused[0].preparation.idempotencyKey,
+      );
+      return;
+    }
+    if (scenario === "resumed") {
+      // Model a prior captured attempt with its financial pair but no durable
+      // submission marker. The next response must not retire the earlier pair.
+      await page.evaluate(() =>
+        sessionStorage.removeItem("checkout_original_recovery_v1"),
+      );
+      await page.reload();
+      await afterpay(page);
+      await page.getByRole("button", { name: "Return to checkout" }).waitFor();
+      assert.equal(refused.length, 2);
+      assert.equal(
+        refused[0].preparation.idempotencyKey,
+        refused[1].preparation.idempotencyKey,
+      );
+    }
+    assert.equal((await attempt())[0], refused[0].preparation.idempotencyKey);
+    assert.ok(
+      await page.evaluate(() => sessionStorage.getItem("checkout_original_recovery_v1")),
+    );
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(flow.reservations.size, 0);
+  });
+}
 
 test("invalid addresses explain the rejection and require a correction before rechecking", async (t) => {
   const { open, ctx, calls } = await finalFixture(t);

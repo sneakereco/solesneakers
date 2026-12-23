@@ -222,6 +222,11 @@ begin
          (select j->>'category' from jsonb_array_elements(lines) j)) is distinct from (r->>'shippingCents')::int
    then raise exception 'checkout_preparation_changed' using errcode='PC410'; end if;
  end if;
+ -- Replay returned above. A new allocation needs a live decision after all
+ -- ownership, catalog, price, shipping and stock lock waits.
+ if evidence->'version' = '3'::jsonb and
+    (address_decision->>'expiresAt')::bigint <= extract(epoch from clock_timestamp()) * 1000
+ then raise exception 'checkout_address_decision_expired' using errcode='PC422'; end if;
  held_until:=clock_timestamp()+interval '15 minutes';
  insert into public.orders(tenant_id,user_id,guest_email,checkout_guest_context_hash,checkout_attempt_guarded,
    currency,fulfillment,status,idempotency_key,cart_hash,expires_at,subtotal,shipping,tax_amount,total,

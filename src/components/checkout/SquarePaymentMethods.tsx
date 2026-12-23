@@ -760,6 +760,17 @@ export function SquarePaymentMethods({
 
   const notifyPaymentPending = useRef(onPaymentPending);
   notifyPaymentPending.current = onPaymentPending;
+  // Cleanup owns only the detached SDK host. Never abort a financial submission
+  // or offer a reload while an active payment is moving into recovery.
+  const disposeCashApp = useCallback(
+    (dispose: () => Promise<void>, phase: "create" | "attach") => {
+      void withRequestDeadline(() => dispose(), undefined, 3000).catch((failure) => {
+        setReloadMethod("Cash App Pay");
+        reportUnavailable("cashAppPay", phase, failure);
+      });
+    },
+    [],
+  );
   const retireCashAppApproval = useCallback(
     (message?: string, replace = true) => {
       setProgress({ stage: "reviewing" });
@@ -1327,13 +1338,12 @@ export function SquarePaymentMethods({
       if (approval?.current()) approvals.retire("retired");
       host.remove();
       setCashAppPay(null);
-      void lifecycles.cashAppPay
-        .dispose()
-        .catch((methodError) => reportUnavailable("cashAppPay", "create", methodError));
+      disposeCashApp(lifecycles.cashAppPay.dispose, "create");
     };
   }, [
     payments,
     cashAppQuoteKey,
+    disposeCashApp,
     methodRetries.cashAppPay,
     lifecycles,
     requireOwner,
@@ -1967,9 +1977,7 @@ export function SquarePaymentMethods({
       cashAppCancellation.current = null;
       host.remove();
       setCashAppReapproval(false);
-      void lifecycle
-        .dispose()
-        .catch((failure) => reportUnavailable("cashAppPay", "attach", failure));
+      disposeCashApp(lifecycle.dispose, "attach");
     }
   }
 
@@ -2350,7 +2358,7 @@ export function SquarePaymentMethods({
   return (
     <>
       <InstagramCheckoutNotice available={canSwitchBrowser} />
-      {reloadMethod && (
+      {reloadMethod && !isPaying && !providerActive && !recoveryRequired && (
         <p role="status">
           {reloadMethod} could not close.{" "}
           <button

@@ -2,6 +2,7 @@
 
 import {
   observeCheckoutDevice,
+  observeClearedFinancialPair,
   observeStoredGuestAccess,
   readFinancialPair,
 } from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
@@ -29,6 +30,9 @@ export type ProcessingTarget = {
   ownerId: string | null;
   token: string | null;
   pair: string | null;
+  currentPair: () => string | null;
+  acknowledgeSettlement: () => void;
+  settled: () => boolean;
   credentialCurrent: () => boolean;
   deviceCurrent: () => boolean;
   destination: "processing" | "success";
@@ -39,21 +43,31 @@ export function captureProcessingTarget(
   token: string | null,
   destination: ProcessingTarget["destination"],
 ): ProcessingTarget {
+  const pair = readFinancialPair();
+  let cleared: (() => boolean) | undefined;
   return {
     orderId,
     ownerId,
     token,
     destination,
-    pair: readFinancialPair(),
+    pair,
+    currentPair: () => (cleared ? (cleared() ? pair : null) : readFinancialPair()),
+    acknowledgeSettlement: () => {
+      cleared = observeClearedFinancialPair();
+    },
+    settled: () => Boolean(cleared?.()),
     credentialCurrent: observeStoredGuestAccess(),
     deviceCurrent: observeCheckoutDevice(ownerId),
   };
 }
-export const ProcessingHandoff = createContext<Dispatch<
-  SetStateAction<ProcessingTarget | null>
-> | null>(null);
+export const ProcessingHandoff = createContext<{
+  target: ProcessingTarget | null;
+  retiredOrder: string | null;
+  begin: Dispatch<SetStateAction<ProcessingTarget | null>>;
+  mounted: (target: ProcessingTarget) => void;
+} | null>(null);
 export function useProcessingHandoff() {
-  return useContext(ProcessingHandoff);
+  return useContext(ProcessingHandoff)?.begin;
 }
 
 type PaymentDialogProps = {

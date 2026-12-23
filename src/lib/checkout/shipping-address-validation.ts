@@ -1,5 +1,11 @@
 import type { PrepareCheckoutRequest } from "@/lib/checkout/checkout-request";
 
+// This refusal is issued only by final preparation before reservation.
+export const shippingUnavailableBeforeReservation = {
+  code: "SHIPPING_ADDRESS_UNAVAILABLE",
+  paymentState: "not_submitted",
+} as const;
+
 export type ShippingAddress = NonNullable<PrepareCheckoutRequest["shippingAddress"]>;
 export type ShippingValidationResult =
   | { status: "valid" | "invalid" | "unavailable" }

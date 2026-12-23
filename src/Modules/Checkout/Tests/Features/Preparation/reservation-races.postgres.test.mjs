@@ -336,8 +336,68 @@ test("atomic checkout allocation across independent sessions", async (t) => {
             ).rows[0].decision;
           r.protectionEvidence.address_decision = { ...evidence, unrecognized: "extra" };
           await assert.rejects(reserveV3(), { code: "22023" });
+          // Enter the real RPC while the proof is valid, then hold a catalog lock
+          // until the database clock passes its deadline. Transaction time stands still.
+          const pid = (await a.query("select pg_backend_pid() pid")).rows[0].pid;
+          await b.query("begin");
+          let pending;
+          try {
+            await b.query("select id from product_variants where id=$1 for update", [
+              x.variantId,
+            ]);
+            const dbNow = async () =>
+              Number(
+                (
+                  await admin.query(
+                    "select floor(extract(epoch from clock_timestamp())*1000) ms",
+                  )
+                ).rows[0].ms,
+              );
+            const decidedAt = await dbNow();
+            const expiresAt = decidedAt + 1500;
+            r.protectionEvidence.address_decision = { ...evidence, decidedAt, expiresAt };
+            pending = reserveV3();
+            void pending.catch(() => {});
+            while (
+              !(
+                await admin.query("select cardinality(pg_blocking_pids($1))>0 waiting", [
+                  pid,
+                ])
+              ).rows[0].waiting
+            ) {
+              assert.ok(
+                (await dbNow()) < expiresAt,
+                "reservation did not queue before expiry",
+              );
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            assert.ok((await dbNow()) < expiresAt);
+            await admin.query(
+              "select pg_sleep(greatest(0,$1::numeric/1000-extract(epoch from clock_timestamp())))",
+              [expiresAt],
+            );
+            assert.ok((await dbNow()) >= expiresAt);
+          } finally {
+            await b.query("rollback");
+          }
+          await assert.rejects(pending, {
+            code: "PC422",
+            message: "checkout_address_decision_expired",
+          });
+          assert.deepEqual(await stock(x), { stock: 1, holds: 0 });
+          assert.equal(
+            (
+              await admin.query("select id from orders where idempotency_key=$1", [
+                r.idempotencyKey,
+              ])
+            ).rowCount,
+            0,
+          );
+          const expired = r.protectionEvidence.address_decision;
           r.protectionEvidence.address_decision = evidence;
           const held = await reserveV3();
+          r.protectionEvidence.address_decision = expired;
+          assert.deepEqual(await reserveV3(), { ...held, reused: true });
           r.protectionEvidence.address_decision = {
             ...evidence,
             decidedAt: now + 10,

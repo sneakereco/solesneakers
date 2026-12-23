@@ -252,7 +252,10 @@ test(
       assert.equal(retry.status, 200);
       assert.equal(retry.body.orderId, orderId);
       assert.equal(retry.body.reused, true);
-      assert.equal((await post(other, "/api/checkout/prepare", body)).status, 200);
+      const second = await post(other, "/api/checkout/prepare", body);
+      assert.equal(second.status, 200);
+      assert.equal(second.body.orderId, orderId);
+      assert.equal(second.body.reused, true);
       assert.equal(allocations, 1);
       const proofs = (await context.cookies()).filter((c) =>
         c.name.startsWith("__Host-checkout-context"),

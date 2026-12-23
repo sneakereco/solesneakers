@@ -5,6 +5,7 @@ import type { ReserveCheckoutInput } from "@/repositories/checkout-reservation-r
 import type { PrepareCheckoutRequestItem } from "@/lib/checkout/checkout-request";
 import {
   inventoryConflict,
+  AddressDecisionExpired,
   PreparationChanged,
   PreparationRecoveryRequired,
   reserved,
@@ -68,6 +69,8 @@ export class CheckoutPreparationRepository {
       r: request,
     });
     if (!error) return reserved.parse(data);
+    if (error.code === "PC422" && error.message === "checkout_address_decision_expired")
+      throw new AddressDecisionExpired();
     if (error.code === "PC410" && error.message === "checkout_recovery_required")
       throw new PreparationRecoveryRequired();
     if (error.code === "PC410" && error.message === "checkout_preparation_changed")

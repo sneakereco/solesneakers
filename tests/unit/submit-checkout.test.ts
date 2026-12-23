@@ -13,6 +13,7 @@ jest.mock("@/lib/checkout/payment-api-dependencies", () => ({
   createDirectPaymentDependencies: jest.fn(),
 }));
 
+import { prepareCheckoutHandler } from "@/lib/checkout/prepare-checkout";
 import { POST as submit } from "../../src/app/api/checkout/submit/route";
 import { createPrepareCheckoutDependencies } from "@/lib/checkout/prepare-checkout-dependencies";
 import {
@@ -135,6 +136,32 @@ it("claims stock, issues a fresh permit, and dispatches in one request after ver
     paymentResult: { status: 200, body: { status: "COMPLETED" } },
   });
   expect(JSON.stringify(body)).not.toMatch(/private-source|private-permit/);
+});
+it("reviews successfully, refuses a final shipping outage before reservation and dispatches only on an explicit retry", async () => {
+  const first = await submissionFixture("tenant-a", order.orderId);
+  const review = await prepareCheckoutHandler(
+    preparationRequest() as NextRequest,
+    first.prep,
+    { reviewOnly: true },
+  );
+  expect(review.status).toBe(200);
+  first.prep.validateShippingAddress.mockResolvedValueOnce({ status: "unavailable" });
+  const result = await first.execute();
+  expect(result.status).toBe(503);
+  expect(await result.json()).toMatchObject({
+    code: "SHIPPING_ADDRESS_UNAVAILABLE",
+    paymentState: "not_submitted",
+  });
+  expect(first.prep.reserve).not.toHaveBeenCalled();
+  expect(first.permit.issuePermit).not.toHaveBeenCalled();
+  expect(first.pay.beginDispatch).not.toHaveBeenCalled();
+  expect(first.pay.createPayment).not.toHaveBeenCalled();
+  const retry = await submissionFixture("tenant-a", order.orderId);
+  expect(await (await retry.execute()).json()).toMatchObject({
+    paymentResult: { body: { status: "COMPLETED" } },
+  });
+  expect(retry.pay.beginDispatch).toHaveBeenCalledTimes(1);
+  expect(retry.pay.createPayment).toHaveBeenCalledTimes(1);
 });
 it("refuses an unavailable unit before issuing a permit or charging", async () => {
   const { deps } = fixture();

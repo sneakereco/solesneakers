@@ -749,11 +749,11 @@ test("actual withdrawn stored guest access retires the original in-flight status
   flow.holdStatus = false;
   await replaceStoredGuest(page);
   flow.releaseStatus();
-  await expect.poll(() => flow.gets.length).toBe(2);
+  // This was a live guest handoff. Revocation cannot silently switch authority.
   await page.getByText("Order details unavailable").waitFor();
   assert.deepEqual(
     flow.gets.map((query) => new URLSearchParams(query).get("token")),
-    ["from-prepare", null],
+    ["from-prepare"],
   );
   assert.equal(await page.getByText("Order Confirmed!").count(), 0);
   assert.deepEqual(await state(page), { ...initial, token: "new-token" });
@@ -787,6 +787,10 @@ test("receipt withdrawn stored guest access revokes queued account Cart consumpt
   flow.status = 401;
   await replaceStoredGuest(page);
   await expect.poll(() => flow.gets.length).toBe(2);
+  assert.deepEqual(
+    flow.gets.map((query) => new URLSearchParams(query).get("token")),
+    ["from-prepare", null],
+  );
   await page.getByText("Order details unavailable").waitFor();
   await releaseCartLock(page);
   assert.deepEqual(await state(page), { ...initial, token: "new-token" });
@@ -869,7 +873,10 @@ test("actual transient guest access retires when its stored replacement is withd
   await replaceStoredGuest(page);
   flow.releaseStatus();
   await page.getByText("Order details unavailable").waitFor();
-  assert.equal(new URLSearchParams(flow.gets.at(-1)).get("token"), null);
+  assert.deepEqual(
+    flow.gets.map((query) => new URLSearchParams(query).get("token")),
+    ["from-prepare"],
+  );
   assert.deepEqual((await state(page)).items, [2]);
   assert.equal((await state(page)).key, flow.prepares[0].idempotencyKey);
 });
@@ -1404,7 +1411,7 @@ for (const change of ["replace", "withdraw", "ABA", "read ABA"]) {
       assert.equal(await page.getByText("Order Confirmed!").count(), 0);
       assert.deepEqual(
         flow.gets.map((q) => new URLSearchParams(q).get("token")),
-        ["from-prepare", null],
+        ["from-prepare"],
       );
     },
   );

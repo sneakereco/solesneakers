@@ -49,7 +49,7 @@ group by 1, 2, 3, 4
 order by 1, 2, 3, 4;
 ```
 
-The diagnostic endpoint allows a 2,048-byte body and a one-second body read. The existing proxy diagnostics budget is 30/minute. Each instance admits up to 24 events per trusted IP and 240 in total per minute. Setup starts and requests missing trusted IP or interaction ID share a 24/minute runtime-only bucket inside that total. These counters reset on a minute change or instance restart. A browser emitter permits 12 events per interaction. SQL separately caps retained browser events for that interaction at 12 across instances. Budget drops may return HTTP 204.
+The diagnostic endpoint allows a 2,048-byte body and a one-second body read. The existing proxy diagnostics budget is 30/minute. Each instance admits up to 24 persistence-eligible events per trusted IP per minute. Setup starts and requests without a valid trusted IP or interaction ID share a separate runtime-only bucket of 24 per minute. Both buckets count toward the instance limit of 240 events per minute. These counters reset on a minute change or instance restart. A browser emitter permits 12 events per interaction. SQL separately caps retained browser events for that interaction at 12 across instances. Budget drops may return HTTP 204.
 
 | Private lane                  | Accepted writes per DB minute | Maximum retained rows | In-flight RPCs per instance |
 | ----------------------------- | ----------------------------: | --------------------: | --------------------------: |

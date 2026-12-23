@@ -13,6 +13,18 @@ function deferred<T>() {
 }
 
 describe("Square method lifecycle", () => {
+  it("reports a false destroy result as a cleanup failure", async () => {
+    const lifecycle = createSquareMethodLifecycle();
+    const failed = jest.fn();
+    await lifecycle.replace(
+      () => Promise.resolve({ destroy: () => Promise.resolve(false) }),
+      async () => {},
+      failed,
+    );
+    await expect(lifecycle.dispose()).rejects.toThrow("square_cleanup_failed");
+    expect(failed).toHaveBeenCalledTimes(1);
+    await expect(lifecycle.dispose()).resolves.toBeUndefined();
+  });
   it("reports late cleanup failure without disturbing a newer method even if the observer throws", async () => {
     const provider = deferred<{ destroy(): Promise<boolean> }>();
     const lifecycle = createSquareMethodLifecycle<{ destroy(): Promise<boolean> }>();

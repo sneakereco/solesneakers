@@ -9,6 +9,7 @@ import {
 } from "./guest-context";
 import {
   type InventoryConflict,
+  AddressDecisionExpired,
   PreparationChanged,
   PreparationRecoveryRequired,
   type ReservationDecision,
@@ -21,6 +22,7 @@ import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 
 import type { NextRequest } from "next/server";
 
+import { shippingUnavailableBeforeReservation } from "@/lib/checkout/shipping-address-validation";
 import { issueShippingConfirmation } from "@/lib/checkout/shipping-address-confirmation";
 import { readShippingConfirmationExpiry } from "../ContractCompatibility/shipping-confirmation-reader";
 import { createAddressDecision, type AddressDecision } from "./address-decision";
@@ -420,11 +422,15 @@ export async function prepareCheckoutHandler(
         failure(unavailable ? "unavailable" : "verification");
         return json(
           {
-            code: unavailable
-              ? "SHIPPING_ADDRESS_UNAVAILABLE"
-              : validation.status === "suggestion"
-                ? "SHIPPING_ADDRESS_SUGGESTION"
-                : "SHIPPING_ADDRESS_INVALID",
+            ...(unavailable && !options.reviewOnly
+              ? shippingUnavailableBeforeReservation
+              : {
+                  code: unavailable
+                    ? "SHIPPING_ADDRESS_UNAVAILABLE"
+                    : validation.status === "suggestion"
+                      ? "SHIPPING_ADDRESS_SUGGESTION"
+                      : "SHIPPING_ADDRESS_INVALID",
+                }),
             error: unavailable
               ? "Address verification is temporarily unavailable. Please try again."
               : validation.status === "suggestion"
@@ -627,6 +633,8 @@ export async function prepareCheckoutHandler(
       if (confirmationExpiresAt) {
         addressDecision = createAddressDecision({
           ...scope,
+          // The signed scope authorizes the address. The browser's label cannot
+          // independently prove which choice the shopper intended.
           kind: parsed.data.shippingAddressOverride
             ? "explicit_override"
             : "accepted_suggestion",
@@ -640,15 +648,8 @@ export async function prepareCheckoutHandler(
           now: providerVerifiedAt,
         });
       }
-      if (!addressDecision || addressDecision.expiresAt <= deps.now().getTime()) {
-        return json(
-          {
-            code: "SHIPPING_ADDRESS_INVALID",
-            error: "Shipping address verification expired. Review the address again.",
-          },
-          422,
-        );
-      }
+      if (!addressDecision || addressDecision.expiresAt <= deps.now().getTime())
+        throw new AddressDecisionExpired();
     }
     const reservation = await deps.reserve({
       analyticsContext,
@@ -770,6 +771,16 @@ export async function prepareCheckoutHandler(
       error instanceof PreparationRecoveryRequired
     )
       return recoveryRequired();
+    if (error instanceof AddressDecisionExpired) {
+      failure("verification");
+      return json(
+        {
+          code: "SHIPPING_ADDRESS_INVALID",
+          error: "Shipping address verification expired. Review the address again.",
+        },
+        422,
+      );
+    }
     if (error instanceof PreparationChanged)
       return json({ error: "Checkout changed. Review checkout again." }, 409);
     const unavailableInventory =

@@ -1,7 +1,6 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect, useState } from "react";
-import { readFinancialPair } from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
 import {
   CheckoutPaymentDialog,
   CheckoutPaymentProvider,
@@ -18,11 +17,13 @@ export function CheckoutLayoutProviders({ children }: { children: React.ReactNod
   const session = useSession();
   const path = usePathname();
   const [target, setTarget] = useState<ProcessingTarget | null>(null);
+  const [retiredOrder, setRetiredOrder] = useState<string | null>(null);
+  const [mounted, setMounted] = useState<ProcessingTarget | null>(null);
   const [delayed, setDelayed] = useState<ProcessingTarget | null>(null);
   const [checking, setChecking] = useState<ProcessingTarget | null>(null);
   const ownerId = session.user?.id ?? null;
   useLayoutEffect(() => {
-    if (!target) return;
+    if (!target || mounted === target) return;
     // Only a mounted observer can acknowledge the handoff. A route change or
     // Suspense fallback alone cannot prove that confirmation has started.
     const expires = Date.now() + 10_000;
@@ -39,31 +40,27 @@ export function CheckoutLayoutProviders({ children }: { children: React.ReactNod
       setDelayed(null);
       setChecking(null);
     };
-  }, [target]);
+  }, [target, mounted]);
   if (
     target &&
     ((session.status === "ready" && ownerId !== target.ownerId) ||
       path === "/checkout/cancel")
-  )
+  ) {
+    if (session.status === "ready" && ownerId !== target.ownerId)
+      setRetiredOrder(target.orderId);
     setTarget(null);
-  const active = target && target.ownerId === ownerId && session.status === "ready";
-  const recovering = active && delayed === target;
+    setMounted(null);
+  }
+  const recovering = target && delayed === target && mounted !== target;
   // A verified receipt already has an authoritative result. If its route stalls,
   // take that handoff inline without issuing a second order lookup.
   const showOutcome =
-    recovering && (checking === target || target.destination === "success");
+    recovering &&
+    (checking === target ||
+      target.destination === "success" ||
+      session.status !== "ready");
   function checkStatus() {
-    if (
-      !target ||
-      !session.isCurrent() ||
-      target.ownerId !== ownerId ||
-      target.pair !== readFinancialPair() ||
-      (!target.ownerId && !target.credentialCurrent())
-    ) {
-      // A stale tab cannot use another financial attempt's credentials.
-      window.location.reload();
-      return;
-    }
+    // The observer verifies owner, credential, pair and device before any GET.
     setChecking(target);
   }
   return (
@@ -74,9 +71,17 @@ export function CheckoutLayoutProviders({ children }: { children: React.ReactNod
         account={Boolean(session.user)}
         path={path}
       >
-        <ProcessingHandoff.Provider value={setTarget}>
-          {showOutcome ? (
-            <CheckoutOutcome entry="success" original={target} />
+        <ProcessingHandoff.Provider
+          value={{ target, begin: setTarget, mounted: setMounted, retiredOrder }}
+        >
+          {recovering && session.status === "checking" ? (
+            <CheckoutPaymentDialog open progress={{ stage: "observing_order" }} />
+          ) : showOutcome ? (
+            <CheckoutOutcome
+              entry="success"
+              original={target}
+              onRetryAccess={checkStatus}
+            />
           ) : recovering ? (
             <CheckoutPaymentDialog
               open

@@ -212,16 +212,24 @@ function publish(storage: Storage, keys: PairKeys, value: StoragePair) {
 }
 // Every committed read and publication shares this identity. Observing a different
 // pair retires all previous readers, even if a later write restores the original bytes.
-type GuestObservation = { pair: StoragePair | undefined };
-const guestObservations = new WeakMap<Storage, GuestObservation>();
-function readGuestObservation(storage: Storage): GuestObservation {
+type PairObservation = { pair: StoragePair | undefined };
+const guestObservations = new WeakMap<Storage, PairObservation>();
+const financialObservations = new WeakMap<Storage, PairObservation>();
+function readGuestObservation(storage: Storage) {
+  return observePair(storage, credential, guestObservations);
+}
+function observePair(
+  storage: Storage,
+  keys: PairKeys,
+  observations: WeakMap<Storage, PairObservation>,
+): PairObservation {
   let pair: StoragePair | undefined;
   try {
-    pair = readPair(storage, credential);
+    pair = readPair(storage, keys);
   } catch {
-    /* An unreadable credential retires the prior observation. */
+    /* An unreadable pair retires the prior observation. */
   }
-  const previous = guestObservations.get(storage);
+  const previous = observations.get(storage);
   if (
     previous &&
     (previous.pair === pair ||
@@ -229,14 +237,14 @@ function readGuestObservation(storage: Storage): GuestObservation {
   )
     return previous;
   const current = { pair };
-  guestObservations.set(storage, current);
+  observations.set(storage, current);
   return current;
 }
 function noteGuestPublication(storage: Storage | null) {
   if (storage) readGuestObservation(storage);
 }
 let listening: Window | undefined;
-function listenForGuestPublication() {
+function listenForPairPublications() {
   if (
     typeof window === "undefined" ||
     typeof window.addEventListener !== "function" ||
@@ -247,7 +255,19 @@ function listenForGuestPublication() {
   window.addEventListener("checkout-guest-access", () =>
     noteGuestPublication(getSessionStorage()),
   );
+  const noteFinancial = () => {
+    const storage = getSessionStorage();
+    if (storage) observePair(storage, financial, financialObservations);
+  };
+  window.addEventListener("checkout-financial-pair", noteFinancial);
   window.addEventListener("storage", (event) => {
+    if (
+      event.key === null ||
+      event.key === financial.first ||
+      event.key === financial.second ||
+      event.key === financial.journal
+    )
+      noteFinancial();
     if (
       event.key !== null &&
       event.key !== credential.first &&
@@ -262,9 +282,21 @@ function listenForGuestPublication() {
 }
 export function observeStoredGuestAccess(storage = getSessionStorage()) {
   if (!storage) return () => false;
-  listenForGuestPublication();
+  listenForPairPublications();
   const original = readGuestObservation(storage);
   return () => readGuestObservation(storage) === original && original.pair !== undefined;
+}
+
+// Issued only in the synchronous callback of an exact matched purchase clear.
+// Any intervening publication retires the acknowledgement, even if later cleared.
+export function observeClearedFinancialPair() {
+  const storage = getSessionStorage();
+  if (!storage) return () => false;
+  listenForPairPublications();
+  const cleared = observePair(storage, financial, financialObservations);
+  return () =>
+    cleared.pair === null &&
+    observePair(storage, financial, financialObservations) === cleared;
 }
 
 export function resolveCheckoutAttempt(
@@ -326,12 +358,17 @@ export function resolveCheckoutAttempt(
     requireRecovery(ownerId?: string | null, orderId?: string) {
       if (current()) markRecovery(storage, ownerId, original, orderId, issuedDevice);
     },
-    clearRecovery(ownerId: string | null, orderId: string) {
+    clearRecovery(ownerId: string | null, orderId: string | null) {
       try {
         if (!current()) return false;
         const record = recoveryRecord(ownerId, storage);
-        if (!record) return true;
-        if (record.orderId !== orderId || record.deviceId !== issuedDevice) return false;
+        if (!record) return orderId !== null;
+        if (
+          record.orderId !== orderId ||
+          record.deviceId !== issuedDevice ||
+          storage.getItem(DEVICE_SESSION_KEY) !== issuedDevice
+        )
+          return false;
         storage.removeItem(RECOVERY);
         return recoveryRecord(ownerId, storage) === null;
       } catch {

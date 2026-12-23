@@ -80,7 +80,10 @@ import type {
   CheckoutAddressForm,
   CheckoutPageData,
 } from "@/lib/checkout/checkout-page-data";
-import { ShippingAddressValidationError } from "@/lib/checkout/shipping-address-validation";
+import {
+  ShippingAddressValidationError,
+  shippingUnavailableBeforeReservation,
+} from "@/lib/checkout/shipping-address-validation";
 import { z } from "zod";
 import { getCheckoutTrackingContext } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/client";
 import { useCheckoutStart } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/use-checkout-start";
@@ -1208,7 +1211,21 @@ function OwnerCheckout({
           "SHIPPING_ADDRESS_UNAVAILABLE",
         ].includes(data?.code)
       ) {
-        if (response.status === 422 && !attempt.resumed) rejectUnsubmitted();
+        if (!attempt.resumed && response.status === 422) rejectUnsubmitted();
+        if (
+          !attempt.resumed &&
+          context?.sourceId &&
+          response.status === 503 &&
+          data.code === shippingUnavailableBeforeReservation.code &&
+          data.paymentState === shippingUnavailableBeforeReservation.paymentState &&
+          data.orderId === undefined &&
+          data.paymentResult === undefined &&
+          !reverified &&
+          currentRetryForm.current === retryFormKey &&
+          (!initialData.isGuest || submittedGrantCurrent()) &&
+          attempt.clearRecovery(null)
+        )
+          rejectUnsubmitted();
         const suggestion = checkoutShippingAddressSchema.safeParse(
           data?.suggestedAddress,
         );

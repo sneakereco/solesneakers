@@ -2,7 +2,11 @@
 
 ## What changed for shoppers
 
-A shipping suggestion that the shopper accepts, a confirmed choice to use the entered address, or a valid provider result now travels through reservation into payment. The reservation carries a version 3 address decision tied to tenant, shopper, device, email hash, method, cart and full normalized address including apartment. Its lifetime is at most ten minutes, bounded by both the original confirmation and the order's eligibility. A reused reservation keeps its original decision. Expired, malformed or mismatched decisions require fresh validation. Historical server-confirmed override records and the Apple Pay wallet-address path retain their existing behavior.
+A shipping suggestion that the shopper accepts, a confirmed choice to use the entered address, or a valid provider result now travels through reservation into payment. The reservation carries version 3 protection evidence containing a version 1 address decision tied to tenant, shopper, device, email hash, method, cart and full normalized address including apartment. Its lifetime is at most ten minutes, bounded by both the original confirmation and the order's eligibility. The database checks expiry after lock waits before allocating stock. A reused reservation keeps its original hold and decision. Expired, malformed or mismatched decisions require fresh validation. Historical server-confirmed override records and the Apple Pay wallet-address path retain their existing behavior.
+
+The signed confirmation authorizes the exact selected address. The browser supplies the choice label for an accepted suggestion or explicit override. That label alone cannot verify an address or independently establish the shopper’s intent.
+
+If final preparation explicitly reports that shipping verification was unavailable before reservation, the current fresh attempt can return to review. A retry requires a new approval. Resumed attempts and ambiguous responses stay in original-order recovery.
 
 Continue with Afterpay becomes available only after the selected SDK method attaches. If setup times out after 15 seconds, the shopper can retry it. Once review completes, a separate shopper click opens Afterpay.
 

@@ -1072,13 +1072,30 @@ describe("shipping deliverability gate", () => {
     expect(deps.reserve).not.toHaveBeenCalled();
     expect(deps.checkAttempt).not.toHaveBeenCalled();
   });
+  it("classifies a proof that expired waiting for a reservation lock", async () => {
+    const repo = new CheckoutPreparationRepository({
+      rpc: jest.fn().mockResolvedValue({
+        data: null,
+        error: { code: "PC422", message: "checkout_address_decision_expired" },
+      }),
+    } as never);
+    const response = await prepareCheckoutHandler(request(), {
+      ...dependencies(),
+      reserve: (input) => repo.reserveCheckout(input),
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ code: "SHIPPING_ADDRESS_INVALID" });
+  });
   it("fails closed when Shippo is unavailable", async () => {
     const deps = dependencies();
     deps.validateShippingAddress.mockResolvedValue({ status: "unavailable" });
     const response = await prepareCheckoutHandler(request(), deps);
     expect(response.status).toBe(503);
     const body = await response.json();
-    expect(body).toMatchObject({ code: "SHIPPING_ADDRESS_UNAVAILABLE" });
+    expect(body).toMatchObject({
+      code: "SHIPPING_ADDRESS_UNAVAILABLE",
+      paymentState: "not_submitted",
+    });
     expect(body.error).not.toMatch(/charged/i);
     expect(deps.reserve).not.toHaveBeenCalled();
   });
