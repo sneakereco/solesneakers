@@ -1,3 +1,4 @@
+import { readCurrentAddressDecision } from "@/Modules/Checkout/Source/Features/Preparation/address-decision";
 import { randomUUID } from "node:crypto";
 import {
   paymentAttemptId,
@@ -81,6 +82,35 @@ function observedStatus(attempt: PaymentAttempt) {
   }
 }
 
+function hasCurrentAddressDecision(
+  order: PaymentCheckout,
+  permit: ConsumedPaymentPermit,
+  address: ShippingAddress,
+  ownerBinding: string | null,
+  now: Date,
+): boolean {
+  if (
+    !order.addressDecision ||
+    order.preparedEmailHash !== permit.normalizedEmailHash ||
+    order.preparedPaymentMethod !== permit.method
+  )
+    return false;
+  return (
+    ownerBinding !== null &&
+    readCurrentAddressDecision(order.addressDecision, {
+      address,
+      tenantId: order.tenantId,
+      ownerBinding,
+      deviceSessionId: order.deviceSessionId,
+      normalizedEmailHash: permit.normalizedEmailHash,
+      paymentMethod: permit.method,
+      cartHash: order.cartHash,
+      orderExpiresAt: new Date(order.expiresAt),
+      now,
+    }) !== null
+  );
+}
+
 type Invalid = { status: number; message: string };
 const billing = checkoutBillingAddressSchema.omit({
   givenName: true,
@@ -91,6 +121,7 @@ async function validate(
   order: PaymentCheckout,
   permit: ConsumedPaymentPermit,
   deps: CreateDirectPaymentDependencies,
+  shopperBinding: string | null,
 ): Promise<Invalid | null> {
   if (
     order.status !== "pending" ||
@@ -120,7 +151,11 @@ async function validate(
       message: "Shipping address needs verification. Return to checkout and review it.",
     };
     if (!address.success) return invalid;
-    if (permit.method !== "applePay" && !order.shippingAddressOverrideConfirmed) {
+    if (
+      permit.method !== "applePay" &&
+      !order.shippingAddressOverrideConfirmed &&
+      !hasCurrentAddressDecision(order, permit, address.data, shopperBinding, deps.now())
+    ) {
       const result = await deps
         .validateShippingAddress(address.data)
         .catch(() => ({ status: "unavailable" }));
@@ -285,7 +320,7 @@ export async function createDirectPaymentHandler(
           return saved;
         },
         validate: async () => {
-          const invalid = await validate(order, permit, deps);
+          const invalid = await validate(order, permit, deps, shopperBinding);
           if (invalid) {
             failureStatus = invalid.status;
             return invalid.message;

@@ -14,6 +14,9 @@ const {
 const {
   CheckoutPreparationRepository,
 } = require("../../../Source/Features/Preparation/reservation-repository.ts");
+const {
+  createAddressDecision,
+} = require("../../../Source/Features/Preparation/address-decision.ts");
 import { createHash, randomUUID } from "node:crypto";
 import {
   completedValues,
@@ -278,6 +281,74 @@ test("atomic checkout allocation across independent sessions", async (t) => {
             }),
             { code: "PC410" },
           );
+        },
+      );
+      await t.test(
+        "v3 atomically preserves the original scoped address evidence on reuse",
+        async () => {
+          const x = await item();
+          const r = req([x]);
+          const {
+            prices: [price],
+          } = (
+            await a.query("select resolve_current_prices($1) result", [
+              { variantIds: [x.variantId] },
+            ])
+          ).rows[0].result;
+          x.pricing = { ...price, version: 1 };
+          Object.assign(r, {
+            version: 3,
+            fulfillment: "ship",
+            pickupContact: null,
+            shippingCents: 500,
+            totalCents: 1580,
+            shippingAddress: {
+              name: "Buyer",
+              phone: "5555555555",
+              line1: "123 Main St",
+              line2: "Apt 4",
+              city: "Charleston",
+              state: "SC",
+              postalCode: "29401",
+              country: "US",
+            },
+          });
+          const now = Date.now();
+          const evidence = createAddressDecision({
+            kind: "accepted_suggestion",
+            address: r.shippingAddress,
+            ownerBinding: r.ownerBinding,
+            tenantId,
+            cartHash: r.cartHash,
+            deviceSessionId: r.protectionEvidence.device_session_id,
+            normalizedEmailHash: r.protectionEvidence.normalized_email_hmac,
+            paymentMethod: r.paymentMethod,
+            now: new Date(now),
+            confirmationExpiresAt: new Date(now + 600000),
+            orderExpiresAt: new Date(now + 900000),
+          });
+          Object.assign(r.protectionEvidence, { version: 3, address_decision: evidence });
+          const reserveV3 = async () =>
+            (
+              await a.query("select public.reserve_checkout_inventory_v3($1) decision", [
+                r,
+              ])
+            ).rows[0].decision;
+          r.protectionEvidence.address_decision = { ...evidence, unrecognized: "extra" };
+          await assert.rejects(reserveV3(), { code: "22023" });
+          r.protectionEvidence.address_decision = evidence;
+          const held = await reserveV3();
+          r.protectionEvidence.address_decision = {
+            ...evidence,
+            decidedAt: now + 10,
+            expiresAt: now + 600010,
+          };
+          assert.equal((await reserveV3()).reused, true);
+          const { rows } = await a.query(
+            "select o.checkout_protection_evidence->'address_decision' decision, s.line2 from public.orders o join public.order_shipping s on s.order_id=o.id where o.id=$1",
+            [held.orderId],
+          );
+          assert.deepEqual(rows, [{ decision: evidence, line2: "Apt 4" }]);
         },
       );
       await t.test(

@@ -1,7 +1,4 @@
-import type {
-  RecordOutcomeInput,
-  PaymentAttempt,
-} from "@/Modules/Checkout/Source/Features/Payments/attempt-contract";
+import { paymentDependencies as dependencies } from "@/Modules/Checkout/Tests/Features/Preparation/checkout-flow-fixtures";
 import { createDirectPaymentHandler } from "@/lib/checkout/create-direct-payment";
 import { validateShippingAddress } from "@/lib/shipping/validate-shipping-address";
 import { PaymentPermitStore } from "@/lib/checkout/payment-permit";
@@ -42,100 +39,6 @@ it.each(["declined", "canceled"])(
     expect(deps.createPayment).not.toHaveBeenCalled();
   },
 );
-
-function dependencies() {
-  const ready: PaymentAttempt = {
-    id: "attempt-1",
-    orderId: "order-1",
-    sequence: 1,
-    state: "ready",
-    method: "card",
-    amountCents: 11800,
-    currency: "USD",
-    squareIdempotencyKey: "11111111-1111-4111-8111-111111111111",
-    providerPaymentId: null,
-    requestDigest: null,
-  };
-  return {
-    canReportNegative: jest.fn().mockResolvedValue(true),
-    getClientIp: jest.fn().mockReturnValue("203.0.113.3"),
-    acquireGateway: jest.fn().mockResolvedValue({ allowed: true, release: jest.fn() }),
-    getSession: jest.fn().mockResolvedValue({ user: { id: "account-1" } }),
-    getAccess: jest.fn().mockResolvedValue({ open: true }),
-    enqueueLegacyInquiry: jest.fn().mockResolvedValue(undefined),
-    readCurrentAttempt: jest.fn().mockResolvedValue(ready),
-    beginDispatch: jest.fn().mockResolvedValue({
-      kind: "dispatch",
-      attempt: {
-        id: "attempt-1",
-        orderId: "order-1",
-        method: "card",
-        amountCents: 11800,
-        squareIdempotencyKey: "11111111-1111-4111-8111-111111111111",
-      },
-    }),
-    recordAttemptOutcome: jest.fn(
-      (input: RecordOutcomeInput): Promise<PaymentAttempt> =>
-        Promise.resolve({
-          ...ready,
-          state: input.state,
-          providerPaymentId: input.providerPaymentId,
-          requestDigest: "a".repeat(64),
-        }),
-    ),
-    fingerprints: jest
-      .fn()
-      .mockReturnValue({ requestDigest: "a".repeat(64), sourceDigest: "b".repeat(64) }),
-    validateShippingAddress: jest.fn().mockResolvedValue({ status: "valid" }),
-    consumePermit: jest.fn().mockResolvedValue({
-      tenantId: "tenant-1",
-      orderId: "order-1",
-      cartHash: "cart-hash",
-      totalCents: 11800,
-      method: "card",
-      deviceSessionId: "device-1",
-      normalizedEmailHash: "email-hash",
-      squareIdempotencyKey: "11111111-1111-4111-8111-111111111111",
-    }),
-    loadOrder: jest.fn().mockResolvedValue({
-      userId: "account-1",
-      guestContextHash: "a".repeat(64),
-      squareOrderVersion: 1,
-      orderId: "order-1",
-      tenantId: "tenant-1",
-      cartHash: "cart-hash",
-      totalCents: 11800,
-      status: "pending",
-      expiresAt: "2026-09-06T12:15:00.000Z",
-      squareOrderId: "square-order-1",
-      deviceSessionId: "device-1",
-      fulfillment: "pickup",
-      pickupContact: { name: "Pickup Buyer", phone: "3365550100" },
-      shippingAddress: null,
-      billingAddress: {
-        line1: "2 Billing Street",
-        line2: null,
-        city: "Charleston",
-        state: "SC",
-        postalCode: "29402",
-        country: "US",
-      },
-    }),
-    createPayment: jest.fn().mockResolvedValue({
-      id: "payment-1",
-      orderId: "square-order-1",
-      status: "COMPLETED",
-      totalCents: 11800,
-    }),
-    savePaymentId: jest.fn().mockResolvedValue(undefined),
-    recordDecline: jest
-      .fn()
-      .mockResolvedValue({ allowed: true, retryAfterSeconds: null }),
-    declineCode: jest.fn().mockReturnValue(null),
-    reportError: jest.fn(),
-    now: jest.fn(() => new Date("2026-09-06T12:00:00.000Z")),
-  };
-}
 
 describe("createDirectPaymentHandler", () => {
   async function storeBackedDependencies(change: Record<string, unknown> = {}) {

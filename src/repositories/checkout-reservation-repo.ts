@@ -122,7 +122,11 @@ export type PaymentCheckout = {
   squareOrderId: string | null;
   squareOrderVersion: number | null;
   deviceSessionId: string;
+  /** Historical server-confirmed override on pre-decision orders. */
   shippingAddressOverrideConfirmed?: boolean;
+  addressDecision?: unknown;
+  preparedEmailHash?: string;
+  preparedPaymentMethod?: string;
   pickupContact?: CheckoutPickupContact | null;
   shippingAddress: ReserveCheckoutInput["shippingAddress"];
   billingAddress: Pick<
@@ -379,6 +383,7 @@ export class CheckoutReservationRepository {
     }
     const row = parsed.data;
     const address = row.order_shipping;
+    const evidence = row.checkout_protection_evidence;
     return {
       ...(row.checkout_guest_context_hash
         ? { guestContextHash: row.checkout_guest_context_hash }
@@ -400,9 +405,20 @@ export class CheckoutReservationRepository {
       fulfillment: row.fulfillment,
       squareOrderId: row.square_order_id,
       squareOrderVersion: row.square_order_version,
-      deviceSessionId: row.checkout_protection_evidence.device_session_id,
+      deviceSessionId: evidence.device_session_id,
+      addressDecision: evidence.version === 3 ? evidence.address_decision : undefined,
+      preparedEmailHash:
+        typeof evidence.normalized_email_hmac === "string"
+          ? evidence.normalized_email_hmac
+          : undefined,
+      preparedPaymentMethod:
+        typeof evidence.payment_method === "string" ? evidence.payment_method : undefined,
       shippingAddressOverrideConfirmed:
-        row.checkout_protection_evidence.shipping_address_override_confirmed === true,
+        (evidence.version === undefined ||
+          evidence.version === 1 ||
+          evidence.version === 2) &&
+        !("address_decision" in evidence) &&
+        evidence.shipping_address_override_confirmed === true,
       pickupContact:
         row.pickup_name && row.pickup_phone
           ? { name: row.pickup_name, phone: row.pickup_phone }

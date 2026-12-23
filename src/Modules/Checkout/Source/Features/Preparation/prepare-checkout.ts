@@ -21,10 +21,9 @@ import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 
 import type { NextRequest } from "next/server";
 
-import {
-  issueShippingConfirmation,
-  verifyShippingConfirmation,
-} from "@/lib/checkout/shipping-address-confirmation";
+import { issueShippingConfirmation } from "@/lib/checkout/shipping-address-confirmation";
+import { readShippingConfirmationExpiry } from "../ContractCompatibility/shipping-confirmation-reader";
+import { createAddressDecision, type AddressDecision } from "./address-decision";
 import type {
   ShippingAddress,
   ShippingValidationResult,
@@ -366,22 +365,23 @@ export async function prepareCheckoutHandler(
           address: parsed.data.shippingAddress,
         }
       : null;
-    const confirmed = Boolean(
-      parsed.data.shippingConfirmation &&
-        confirmationScope &&
-        verifyShippingConfirmation(
-          parsed.data.shippingConfirmation,
-          confirmationScope,
-          deps.shippingConfirmationSecret(),
-          deps.now(),
-        ),
-    );
+    const confirmationCheckedAt = deps.now();
+    const confirmationExpiresAt =
+      parsed.data.shippingConfirmation && confirmationScope
+        ? readShippingConfirmationExpiry(
+            parsed.data.shippingConfirmation,
+            confirmationScope,
+            deps.shippingConfirmationSecret(),
+            confirmationCheckedAt,
+          )
+        : null;
+    let providerVerifiedAt: Date | null = null;
     if (
       !existing &&
       parsed.data.fulfillment === "ship" &&
       parsed.data.shippingAddress &&
       parsed.data.paymentMethod !== "applePay" &&
-      !confirmed
+      !confirmationExpiresAt
     ) {
       failurePhase = "admission";
       const validationAttempt =
@@ -449,6 +449,7 @@ export async function prepareCheckoutHandler(
           unavailable ? 503 : 422,
         );
       }
+      providerVerifiedAt = deps.now();
     }
 
     failurePhase = "admission";
@@ -609,6 +610,46 @@ export async function prepareCheckoutHandler(
           )
           .catch(() => null)) ?? null);
     failurePhase = "reservation";
+    let addressDecision: AddressDecision | null = null;
+    if (
+      !existing &&
+      parsed.data.fulfillment === "ship" &&
+      confirmationScope &&
+      parsed.data.paymentMethod !== "applePay"
+    ) {
+      const scope = {
+        ...confirmationScope,
+        paymentMethod: parsed.data.paymentMethod,
+        ownerBinding,
+        cartHash,
+        orderExpiresAt: expiresAt,
+      };
+      if (confirmationExpiresAt) {
+        addressDecision = createAddressDecision({
+          ...scope,
+          kind: parsed.data.shippingAddressOverride
+            ? "explicit_override"
+            : "accepted_suggestion",
+          confirmationExpiresAt,
+          now: confirmationCheckedAt,
+        });
+      } else if (providerVerifiedAt) {
+        addressDecision = createAddressDecision({
+          ...scope,
+          kind: "provider_valid",
+          now: providerVerifiedAt,
+        });
+      }
+      if (!addressDecision || addressDecision.expiresAt <= deps.now().getTime()) {
+        return json(
+          {
+            code: "SHIPPING_ADDRESS_INVALID",
+            error: "Shipping address verification expired. Review the address again.",
+          },
+          422,
+        );
+      }
+    }
     const reservation = await deps.reserve({
       analyticsContext,
       ownerBinding,
@@ -628,7 +669,8 @@ export async function prepareCheckoutHandler(
       shippingAddress: parsed.data.shippingAddress,
       billingAddress: parsed.data.billingAddress,
       protectionEvidence: {
-        version: 2,
+        version: addressDecision ? 3 : 2,
+        ...(addressDecision ? { address_decision: addressDecision } : {}),
         payment_method: parsed.data.paymentMethod,
         bot_verdict: bot.reason,
         client_ip_masked: maskIp(clientIp),
@@ -636,7 +678,7 @@ export async function prepareCheckoutHandler(
         device_session_id: parsed.data.deviceSessionId,
         shipping_address_override_confirmed:
           parsed.data.fulfillment === "ship" &&
-          confirmed &&
+          confirmationExpiresAt !== null &&
           parsed.data.shippingAddressOverride === true,
         created_at: deps.now().toISOString(),
       },
