@@ -174,6 +174,52 @@ test("receipt denial and newly supplied guest token isolate separate tabs and pr
   assert.equal(await page.getByText("Order Details", { exact: true }).count(), 0);
   assert.deepEqual([flow.prepares.length, flow.permits, flow.pays], [0, 0, 0]);
 });
+for (const unreadable of [false, true]) {
+  test(
+    "standalone processing link preserves independent authorization with " +
+      (unreadable ? "unreadable storage" : "an unrelated checkout"),
+    async (t) => {
+      const { ctx, open, flow } = await fixture(t, {
+        owner: null,
+        initialStatus: (url) =>
+          url.searchParams.get("token") === "historical" ? receipt : 403,
+      });
+      await ctx.addInitScript((unreadable) => {
+        sessionStorage.setItem("checkout_idempotency_key", "new-attempt");
+        sessionStorage.setItem("checkout_cart_fingerprint", "new-cart");
+        sessionStorage.setItem("rdk_guest_order_id", "newer");
+        sessionStorage.setItem("rdk_guest_order_token", "keep-me");
+        if (unreadable) {
+          const get = Storage.prototype.getItem;
+          Storage.prototype.getItem = function (key) {
+            if (this === sessionStorage && key === "checkout_idempotency_key")
+              throw new Error("storage unavailable");
+            return get.call(this, key);
+          };
+          window.restoreFinancialRead = () => {
+            Storage.prototype.getItem = get;
+          };
+        }
+      }, unreadable);
+      const page = await open(
+        "/checkout/processing?orderId=" + order + "&token=historical",
+      );
+      await page.waitForURL("**/checkout/success?**");
+      await expect(page.getByText("Order Confirmed!")).toBeVisible();
+      await page.waitForFunction(() => window.cart?.isReady);
+      await page.evaluate(() => window.restoreFinancialRead?.());
+      assert.deepEqual(flow.gets, ["?token=historical"]);
+      assert.deepEqual([flow.prepares.length, flow.permits, flow.pays], [0, 0, 0]);
+      const saved = await state(page);
+      assert.equal(saved.key, "new-attempt");
+      assert.equal(saved.fingerprint, "new-cart");
+      assert.equal(saved.token, "keep-me");
+      assert.equal(saved.device, null);
+      assert.deepEqual(saved.items, [2]);
+    },
+  );
+}
+
 test("receipt on changing account ignores an old GET and clears order facts for invalid new replies", async (t) => {
   const { open, flow } = await fixture(t);
   flow.holdStatus = true;

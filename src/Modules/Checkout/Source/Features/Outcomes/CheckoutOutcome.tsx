@@ -14,7 +14,6 @@ import { CheckCircle } from "lucide-react";
 import {
   CheckoutPaymentDialog,
   ProcessingHandoff,
-  captureProcessingTarget,
   type ProcessingTarget,
 } from "@/components/checkout/CheckoutPaymentDialog";
 import { useSession } from "@/contexts/SessionContext";
@@ -90,18 +89,23 @@ function Observation({ entry, original: inline, onRetryAccess }: OutcomeProps) {
   const query = useSearchParams();
   const router = useRouter();
   const orderId = inline?.orderId ?? query.get("orderId");
-  const queryToken = inline ? null : query.get("token") || null;
+  const queryToken = inline
+    ? inline.source === "link"
+      ? inline.token
+      : null
+    : query.get("token") || null;
   const target = handoffContext?.target;
   const retiredOrder = handoffContext?.retiredOrder;
   // Match by intent before checking authority. A failed fence on this handoff
   // must never re-enter as a standalone secure order link.
-  const original =
+  const matched =
     inline ??
     (entry !== "cancel" &&
     target?.orderId === orderId &&
-    (!queryToken || queryToken === target.token)
+    ((target.source === "checkout" && !queryToken) || queryToken === target.token)
       ? target
       : undefined);
+  const original = matched?.source === "checkout" ? matched : undefined;
   const access = useOutcomeAccess();
   const readToken = useCallback(
     () =>
@@ -188,10 +192,10 @@ function Observation({ entry, original: inline, onRetryAccess }: OutcomeProps) {
       access.handoff.clear();
       return;
     }
-    if (original && !inline) {
+    if (matched && !inline) {
       // Processing has transferred its verified result and is waiting for success.
-      if (entry === "processing" && original.destination === "success") return;
-      if (original.destination === entry) mounted?.(original);
+      if (entry === "processing" && matched.destination === "success") return;
+      if (matched.destination === entry) mounted?.(matched);
     }
     if (retiredOriginal) return;
     const handoff = entry === "success" ? access.handoff.take(orderId, token) : null;
@@ -267,12 +271,13 @@ function Observation({ entry, original: inline, onRetryAccess }: OutcomeProps) {
           begin?.(
             original
               ? { ...original, destination: "success" }
-              : captureProcessingTarget(
+              : {
+                  source: "link",
                   orderId,
-                  session.user?.id ?? null,
-                  token,
-                  "success",
-                ),
+                  ownerId: session.user?.id ?? null,
+                  token: queryToken,
+                  destination: "success",
+                },
           );
           router.replace("/checkout/success?" + next.toString());
         } else
@@ -287,6 +292,7 @@ function Observation({ entry, original: inline, onRetryAccess }: OutcomeProps) {
     access,
     begin,
     mounted,
+    matched,
     inline,
     session.user?.id,
     retiredOriginal,

@@ -25,7 +25,8 @@ import type { ShippingAddress } from "@/lib/checkout/shipping-address-validation
 import type { ShippingAddressValidationError } from "@/lib/checkout/shipping-address-validation";
 import { stopCheckoutReplayForPayment } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/replay-controller";
 
-export type ProcessingTarget = {
+type CheckoutTarget = {
+  source: "checkout";
   orderId: string;
   ownerId: string | null;
   token: string | null;
@@ -37,15 +38,27 @@ export type ProcessingTarget = {
   deviceCurrent: () => boolean;
   destination: "processing" | "success";
 };
+// A status link can also stall while transferring a verified receipt. It
+// inherits the link's authority, never an unrelated financial attempt.
+export type ProcessingTarget =
+  | CheckoutTarget
+  | {
+      source: "link";
+      destination: "success";
+      orderId: string;
+      ownerId: string | null;
+      token: string | null;
+    };
 export function captureProcessingTarget(
   orderId: string,
   ownerId: string | null,
   token: string | null,
   destination: ProcessingTarget["destination"],
-): ProcessingTarget {
+): CheckoutTarget {
   const pair = readFinancialPair();
   let cleared: (() => boolean) | undefined;
   return {
+    source: "checkout",
     orderId,
     ownerId,
     token,
