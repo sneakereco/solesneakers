@@ -160,5 +160,9 @@
 - [x] **Step 2: Run full relevant checkout Chromium and WebKit/browser and disposable database acceptance gates.** Include owner/cart/quote changes, duplicate submissions, held responses, original-order recovery, address persistence, delayed/late provider returns and logging outage.
 - [x] **Step 3: Compare submission work counts and available staging timing with the baseline; report real Square Sandbox and native-device evidence only if actually completed.** Respect existing fixture cleanup and provider-cost boundaries.
 - [x] **Step 4: Record implementation, exact checks, migration requirements and remaining release gates in the operations document.** Mark the design approved and plan checkboxes with the actual completed status.
-- [ ] **Step 5: Commit documentation and only necessary qualification fixes, then obtain whole-branch review.** No production release or migration.
-- [ ] **Step 6: Prepare a draft PR with all changes absent from origin/main and accurate verification.** If published under the user's authorized repair scope, verify remote CI; do not merge or release without separate authorization.
+- [x] **Step 5: Commit documentation and only necessary qualification fixes, then obtain whole-branch review.** No production release or migration.
+- [x] **Step 6: Prepare a draft PR with all changes absent from origin/main and accurate verification.** If published under the user's authorized repair scope, verify remote CI; do not merge or release without separate authorization.
+
+### Controller checkpoint
+
+All five implementation tasks and the final correction review are complete. The whole-branch review and its single scoped correction review addressed all four Important and seven Minor findings. Final application qualification is recorded at `9a0731ac`; this closing checkpoint changes documentation only. The complete draft PR body is prepared with historical and current evidence separated. Publication and exact-candidate remote CI are pending at this commit and will be recorded on the PR. Merge, hosted staging, provider/native verification and production release remain separate gates.
