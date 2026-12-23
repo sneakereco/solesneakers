@@ -94,6 +94,7 @@ function fixture() {
       return Promise.resolve(Response.json({ status: "COMPLETED" }));
     }),
     reportError: jest.fn(),
+    scheduleDiagnostic: mockDiagnostic,
   };
   return { deps, events };
 }
@@ -505,3 +506,26 @@ it.each([
     expect(deps.pay).toHaveBeenCalledTimes(1);
   },
 );
+it("keeps a successful dispatch when the injected diagnostic sink throws", async () => {
+  const { deps, events } = fixture();
+  const sink = jest.fn(() => {
+    throw Error("diagnostic unavailable");
+  });
+  const response = await submitCheckoutHandler(request(), {
+    ...deps,
+    scheduleDiagnostic: sink,
+  });
+  expect(response.status).toBe(200);
+  expect((await response.json()).paymentResult).toEqual({
+    status: 200,
+    body: { status: "COMPLETED" },
+  });
+  expect(events).toEqual(["verify", "claim", "permit", "pay"]);
+  expect(deps.reportError).not.toHaveBeenCalled();
+  expect(sink).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "phase", phase: "payment" }),
+  );
+  expect(sink).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: "submission", outcome: "succeeded" }),
+  );
+});

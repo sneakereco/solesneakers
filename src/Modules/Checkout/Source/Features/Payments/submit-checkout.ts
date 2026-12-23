@@ -1,7 +1,4 @@
-import {
-  scheduleCheckoutDiagnostic,
-  type CheckoutDiagnostic,
-} from "../Operations/diagnostic-store";
+import type { CheckoutDiagnostic } from "../Operations/diagnostic-store";
 import { checkoutBrowserContext } from "../Operations/browser-context";
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -68,6 +65,7 @@ export type SubmitCheckoutDependencies = {
     request: NextRequest,
     addressRefusal: (result: AddressRefusal) => void,
   ): Promise<Response>;
+  scheduleDiagnostic?(event: Exclude<CheckoutDiagnostic, { kind: "browser" }>): void;
   reportError(error: Error): void;
 };
 
@@ -95,7 +93,7 @@ export async function submitCheckoutHandler(
     attemptId?: unknown,
   ) => {
     try {
-      scheduleCheckoutDiagnostic({
+      deps.scheduleDiagnostic?.({
         kind: "submission",
         requestId,
         phase,
@@ -115,7 +113,7 @@ export async function submitCheckoutHandler(
   const observe = <T extends Response | null>(
     stage: SubmissionEvent["phase"],
     handle: () => Promise<T>,
-  ) => observeCheckoutPhase(stage, requestId, handle, scheduleCheckoutDiagnostic);
+  ) => observeCheckoutPhase(stage, requestId, handle, deps.scheduleDiagnostic);
   const headers = new Headers(request.headers);
   headers.set(security.proxy.requestIdHeader, requestId);
   const internalRequest = (path: string, body: unknown) =>

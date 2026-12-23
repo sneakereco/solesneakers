@@ -139,6 +139,7 @@ export function POST(request: NextRequest): Promise<Response> {
               payment.validateShippingAddress,
             ),
           }),
+        scheduleDiagnostic: scheduleCheckoutDiagnostic,
         reportError: payment.reportError,
       },
       requestId,
