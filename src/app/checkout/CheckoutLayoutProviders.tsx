@@ -48,6 +48,10 @@ export function CheckoutLayoutProviders({ children }: { children: React.ReactNod
     setTarget(null);
   const active = target && target.ownerId === ownerId && session.status === "ready";
   const recovering = active && delayed === target;
+  // A verified receipt already has an authoritative result. If its route stalls,
+  // take that handoff inline without issuing a second order lookup.
+  const showOutcome =
+    recovering && (checking === target || target.destination === "success");
   function checkStatus() {
     if (
       !target ||
@@ -71,7 +75,7 @@ export function CheckoutLayoutProviders({ children }: { children: React.ReactNod
         path={path}
       >
         <ProcessingHandoff.Provider value={setTarget}>
-          {recovering && checking === target ? (
+          {showOutcome ? (
             <CheckoutOutcome entry="success" original={target} />
           ) : recovering ? (
             <CheckoutPaymentDialog

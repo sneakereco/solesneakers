@@ -552,6 +552,7 @@ export function SquarePaymentMethods({
   isGuest: boolean;
   quoteWalletShippingDestination(
     destination: WalletShippingDestination,
+    current?: () => boolean,
   ): Promise<{ quote: ExactCheckoutQuote }>;
   resolveWalletShippingContact(
     address: CheckoutPaymentAddress,
@@ -706,7 +707,11 @@ export function SquarePaymentMethods({
   const cardInputError = useRef(false);
   const turnstileTokenRef = useRef<string | null>(null);
   const turnstileTerminalError = useRef(false);
-  const walletQuote = useRef<ExactCheckoutQuote | null>(null);
+  const appleApproval = useRef<{
+    request: SquarePaymentRequest;
+    current(): boolean;
+    display(quote: ExactCheckoutQuote): void;
+  } | null>(null);
   const quoteWalletShippingDestinationRef = useRef(quoteWalletShippingDestination);
   const resolveWalletShippingContactRef = useRef(resolveWalletShippingContact);
   quoteWalletShippingDestinationRef.current = quoteWalletShippingDestination;
@@ -979,10 +984,24 @@ export function SquarePaymentMethods({
           diagnostic.stage("shipping_events");
           bindWalletShippingContact(
             request,
-            (value) => quoteWalletShippingDestinationRef.current(value),
-            (context) => {
-              walletQuote.current = context.quote;
+            async (value) => {
+              const approval = appleApproval.current;
+              const current = () =>
+                active &&
+                requests.applePay === request &&
+                approval?.request === request &&
+                appleApproval.current === approval &&
+                approval.current();
+              if (!approval || !current()) throw Error("Apple Pay approval has ended.");
+              const context = await quoteWalletShippingDestinationRef.current(
+                value,
+                current,
+              );
+              if (!current()) throw Error("Apple Pay approval has ended.");
+              approval.display(context.quote);
+              return context;
             },
+            undefined,
             fulfillment,
           );
           requests.applePay = request;
@@ -1782,10 +1801,12 @@ export function SquarePaymentMethods({
     method: PaymentMethod,
     payment: SquarePaymentMethod,
     details?: Record<string, unknown>,
+    onBegin?: (current: () => boolean) => void,
   ) {
     const approval = beginApproval(method, () => replaceRetiredMethod(method));
     if (!approval.current()) throw new CheckoutCancelled();
     try {
+      onBegin?.(approval.current);
       // Invoke Square in the trusted click stack. Abort only the local wait.
       const result = await withRequestDeadline(
         () => payment.tokenize(details),
@@ -1968,7 +1989,7 @@ export function SquarePaymentMethods({
       );
       return;
     }
-    walletQuote.current = null;
+    let displayedQuote = exactQuote;
     void runPayment(
       method,
       async () => {
@@ -1976,8 +1997,18 @@ export function SquarePaymentMethods({
         flushSync(() => setProviderActive(true));
         let result: Awaited<ReturnType<typeof wallet.tokenize>>;
         try {
-          result = await tokenizeProvider(method, wallet);
+          result = await tokenizeProvider(method, wallet, undefined, (current) => {
+            appleApproval.current = {
+              request,
+              current,
+              display: (next) => {
+                displayedQuote = next;
+              },
+            };
+          });
         } finally {
+          // Token acceptance closes this generation before any final address lookup.
+          appleApproval.current = null;
           setProviderActive(false);
         }
 
@@ -2093,10 +2124,7 @@ export function SquarePaymentMethods({
             walletShipping!,
             walletEmail,
           );
-          assertWalletTotalUnchanged(
-            walletQuote.current ?? exactQuote,
-            shippingContext.quote,
-          );
+          assertWalletTotalUnchanged(displayedQuote, shippingContext.quote);
           checkoutContext = { ...shippingContext, billingAddress: walletBilling };
         }
         await submitSource(method, sourceId, checkoutContext);

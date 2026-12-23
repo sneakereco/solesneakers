@@ -755,7 +755,109 @@ for (const method of ["applePay", "card"]) {
   );
 }
 
-async function stalledHandoff(t, hold = false) {
+for (const mismatch of [false, true]) {
+  test(
+    "Apple Pay ignores a retired shipping quote when the successor total " +
+      (mismatch ? "differs" : "matches"),
+    async (t) => {
+      const { ctx, open, calls } = await finalFixture(t);
+      const first = Promise.withResolvers();
+      let pending = false;
+      t.after(() => first.resolve());
+      await ctx.route(origin + "/api/checkout/quote", async (route) => {
+        const { items, shippingAddress } = route.request().postDataJSON();
+        const zip = shippingAddress?.postalCode;
+        if (zip === "20002") {
+          pending = true;
+          await first.promise;
+        }
+        const shippingCents = (mismatch ? zip === "20003" : zip === "20002") ? 500 : 0;
+        return route.fulfill({
+          json: {
+            ...fixtureQuotePricing(items, [shoe]),
+            completeness: "exact",
+            quoteFingerprint: "a".repeat(64),
+            totals: { ...totals, shippingCents, totalCents: 2000 + shippingCents },
+          },
+        });
+      });
+      await ctx.addInitScript(() => {
+        const create = window.Square.payments;
+        window.Square.payments = (...args) => {
+          const p = create(...args);
+          const apple = p.applePay;
+          p.applePay = async (request) => {
+            const method = await apple(request);
+            return {
+              ...method,
+              tokenize: async () => {
+                await new Promise((resolve) => (window.acceptApple = resolve));
+                return method.tokenize();
+              },
+            };
+          };
+          return p;
+        };
+      });
+      const page = await open();
+      const pay = page.getByRole("button", { name: "Pay with Apple Pay" });
+      await pay.click();
+      await page.evaluate(() => {
+        window.firstApple = window.fixtureWalletShipping;
+        window.retiredReply = window.firstApple({
+          countryCode: "US",
+          state: "DC",
+          postalCode: "20002",
+        });
+      });
+      await expect.poll(() => pending).toBe(true);
+      await page.getByRole("button", { name: "Cancel checkout" }).click();
+      await page.waitForFunction(
+        () => window.firstApple !== window.fixtureWalletShipping,
+      );
+      await page.evaluate(() => window.completeCheckoutChallenge());
+      await pay.click();
+      const current = await page.evaluate(() =>
+        window.fixtureWalletShipping({
+          countryCode: "US",
+          state: "DC",
+          postalCode: "20003",
+        }),
+      );
+      assert.equal(current.total.amount, mismatch ? "25.00" : "20.00");
+      first.resolve();
+      const late = await page.evaluate(() => window.retiredReply);
+      await page.evaluate(() => window.acceptApple());
+      if (mismatch) {
+        await page.getByText(/Your total changed/).waitFor();
+        assert.equal(calls.submissions.length, 0);
+      } else await expect.poll(() => calls.submissions.length).toBe(1);
+      assert.ok(late.error);
+    },
+  );
+}
+
+test("completed payment survives a held success navigation with one settlement", async (t) => {
+  const { open, flow, calls } = await finalFixture(t);
+  const page = await open();
+  await page.evaluate(() => (window.holdSuccess = true));
+  await afterpay(page);
+  await page.waitForFunction(() => window.nextSuccess);
+  // router.replace can run before React commits the layout's handoff timer.
+  // Exercise the real deadline instead of jumping past an unarmed timer.
+  await page.getByText("Order Confirmed!").waitFor({ timeout: 15000 });
+  await expect.poll(() => page.evaluate(() => window.cart.items.length)).toBe(0);
+  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  await expect.poll(() => page.evaluate(() => window.cart.items[0]?.quantity)).toBe(1);
+  await page.evaluate(() => window.navigate(window.nextSuccess));
+  await page.waitForTimeout(120);
+  await expect(page.getByText("Order Confirmed!")).toBeVisible();
+  assert.equal(flow.gets.length, 1);
+  assert.equal(calls.submissions.length, 1);
+  assert.equal(await page.evaluate(() => window.cart.items[0].quantity), 1);
+});
+
+async function stalledHandoff(t, hold = false, beforeClick = false) {
   const { open, calls, flow } = await finalFixture(t);
   flow.holdStatus = hold;
   const page = await open();
@@ -775,6 +877,7 @@ async function stalledHandoff(t, hold = false) {
   await page.clock.fastForward(10050);
   await expect(page.getByRole("button", { name: /Cancel/ })).not.toBeVisible();
   assert.equal(flow.gets.length, 0);
+  if (beforeClick) return { page, flow, calls };
   await page.getByRole("button", { name: "Check order status", exact: true }).click();
   await expect.poll(() => flow.gets.length).toBeGreaterThan(0);
   assert.equal(calls.submissions.length, 1);
@@ -794,6 +897,35 @@ test("stalled processing handoff checks only the original guest order", async (t
   assert.equal(calls.submissions.length, 1);
   assert.ok(JSON.stringify(flow.gets).includes("from-prepare"));
 });
+
+for (const before of [true, false]) {
+  test(
+    "a changed device blocks original order recovery " +
+      (before ? "before clicking" : "during GET"),
+    async (t) => {
+      const { page, flow, calls } = await stalledHandoff(t, true, before);
+      if (!before) await expect.poll(() => !!flow.releaseStatus).toBe(true);
+      await page.evaluate(() =>
+        sessionStorage.setItem(
+          "rdk_checkout_device_session_id",
+          "90000000-0000-4000-8000-000000000009",
+        ),
+      );
+      if (before)
+        await page
+          .getByRole("button", { name: "Check order status", exact: true })
+          .click();
+      else flow.releaseStatus();
+      await page.getByText("Order details unavailable").waitFor();
+      assert.equal(flow.gets.length, before ? 0 : 1);
+      assert.equal(calls.submissions.length, 1);
+      assert.equal(await page.evaluate(() => window.cart.items.length), 1);
+      assert.ok(
+        await page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
+      );
+    },
+  );
+}
 
 test("a retired guest credential blocks an in-flight stalled handoff receipt", async (t) => {
   const { page, flow, calls } = await stalledHandoff(t, true);
@@ -1399,8 +1531,20 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
     });
   });
 
+  await ctx.addInitScript(() => {
+    const create = window.Square.payments;
+    window.Square.payments = (...args) => {
+      const p = create(...args);
+      p.applePay = async () => ({
+        tokenize: () => new Promise(() => {}),
+        destroy: async () => true,
+      });
+      return p;
+    };
+  });
   const page = await open();
   await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+  await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
   await page.waitForFunction(() => typeof window.fixtureWalletShipping === "function");
   await page.evaluate((zips) => {
     window.fixtureOldWalletReplies = zips.map((postalCode) =>
@@ -1412,6 +1556,8 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
     );
   }, walletDestinations);
   await expect.poll(() => walletRequests.length).toBe(2);
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await page.evaluate(() => window.completeCheckoutChallenge());
 
   await page.getByLabel("ZIP code", { exact: true }).fill("20004");
   const currentPay = page.getByRole("button", { name: "Pay $23.00 now" });
@@ -1434,6 +1580,7 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
   assert.equal(validations, currentValidations);
 
   catalogUnitCents = 1250;
+  await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
   const currentReply = await page.evaluate(
     (postalCode) =>
       window.fixtureWalletShipping({ countryCode: "US", state: "DC", postalCode }),

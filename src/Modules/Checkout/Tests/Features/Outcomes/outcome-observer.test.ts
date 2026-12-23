@@ -111,6 +111,26 @@ describe("authorized outcome lifetime", () => {
       });
     },
   );
+  it("stops before another status GET if the original device changes while pending", async () => {
+    let current = true;
+    global.fetch = jest
+      .fn()
+      .mockResolvedValue(Response.json({ ...valid, status: "pending" }));
+    const onState = jest.fn();
+    observeCheckoutOutcome({
+      orderId: id,
+      credential: "bound",
+      identityGeneration: () => true,
+      deviceCurrent: () => current,
+      signal: new AbortController().signal,
+      onState,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    current = false;
+    await jest.advanceTimersByTimeAsync(500);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(onState).toHaveBeenLastCalledWith({ state: "denied" });
+  });
   it("finishes at 60 seconds even when a successful HTTP body never settles", async () => {
     const onState = jest.fn();
     global.fetch = jest

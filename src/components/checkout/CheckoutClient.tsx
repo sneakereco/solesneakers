@@ -30,10 +30,10 @@ import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolveP
 import { CheckoutContactSection } from "@/components/checkout/CheckoutContactSection";
 import { CheckoutDeliverySection } from "@/components/checkout/CheckoutDeliverySection";
 import { CheckoutHeader } from "@/components/checkout/CheckoutHeader";
-import { readFinancialPair } from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
 import {
   CheckoutPaymentDialog,
   useProcessingHandoff,
+  captureProcessingTarget,
 } from "@/components/checkout/CheckoutPaymentDialog";
 import {
   CheckoutOrderSummary,
@@ -713,6 +713,7 @@ function OwnerCheckout({
 
   async function requestWalletQuote(
     nextAddress: WalletShippingDestination | CheckoutPaymentAddress,
+    current?: () => boolean,
   ) {
     const requestId = requestSequence.current;
     const quote = await requestCheckoutQuote(
@@ -723,7 +724,7 @@ function OwnerCheckout({
       },
       items,
     ).catch((error: unknown) => {
-      if (error instanceof CheckoutCartPriceChanged)
+      if (error instanceof CheckoutCartPriceChanged && (!current || current()))
         reconcileChangedQuote(error, requestId);
       throw error;
     });
@@ -735,8 +736,12 @@ function OwnerCheckout({
     return quote;
   }
 
-  async function quoteWalletShippingDestination(nextAddress: WalletShippingDestination) {
+  async function quoteWalletShippingDestination(
+    nextAddress: WalletShippingDestination,
+    current?: () => boolean,
+  ) {
     await requireOwner();
+    if (current && !current()) throw Error("Apple Pay approval has ended.");
     if (originalRetry) {
       assertOriginalRetryCurrent();
       const originalAddress = originalRetry.payload.shippingAddress;
@@ -750,7 +755,7 @@ function OwnerCheckout({
         throw Error("Use the original shipping address for this payment.");
       return { quote: originalRetry.quote };
     }
-    const nextQuote = await requestWalletQuote(nextAddress);
+    const nextQuote = await requestWalletQuote(nextAddress, current);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate shipping for this destination.");
     }
@@ -1364,13 +1369,14 @@ function OwnerCheckout({
   function onProcessing(orderId: string, token?: string) {
     stopCheckoutReplayForPayment();
     credential.current?.(orderId, token);
-    beginHandoff?.({
-      orderId,
-      ownerId: initialData.ownerId,
-      token: token ?? (initialData.isGuest ? readGuestOrderAccess(orderId) : null),
-      pair: readFinancialPair(),
-      credentialCurrent: observeStoredGuestAccess(),
-    });
+    beginHandoff?.(
+      captureProcessingTarget(
+        orderId,
+        initialData.ownerId,
+        token ?? (initialData.isGuest ? readGuestOrderAccess(orderId) : null),
+        "processing",
+      ),
+    );
     setIsRedirecting(true);
   }
 

@@ -13,6 +13,7 @@ import { CheckCircle } from "lucide-react";
 import {
   CheckoutPaymentDialog,
   useProcessingHandoff,
+  captureProcessingTarget,
   type ProcessingTarget,
 } from "@/components/checkout/CheckoutPaymentDialog";
 import { useSession } from "@/contexts/SessionContext";
@@ -137,7 +138,8 @@ function Observation({ entry, original }: OutcomeProps) {
   const pair = useSyncExternalStore(subscribePair, currentPair, () => null);
   const retiredOriginal = Boolean(
     original &&
-      (pair !== original.pair ||
+      (!original.deviceCurrent() ||
+        pair !== original.pair ||
         token !== original.token ||
         (session.user?.id ?? null) !== original.ownerId ||
         (!original.ownerId && !original.credentialCurrent())),
@@ -168,6 +170,7 @@ function Observation({ entry, original }: OutcomeProps) {
     if (!original && entry !== "cancel") {
       acknowledge?.((target) =>
         target &&
+        target.destination === entry &&
         target.orderId === orderId &&
         target.token === token &&
         target.pair === pair
@@ -195,10 +198,15 @@ function Observation({ entry, original }: OutcomeProps) {
       orderId,
       credential: token,
       identityGeneration: access.current,
+      deviceCurrent: original?.deviceCurrent,
       signal: lifetime.signal,
       onState: ({ state, order }) => {
         const activeToken = readToken();
-        if (activeToken !== token || currentPair() !== observedPair) {
+        if (
+          (original && !original.deviceCurrent()) ||
+          activeToken !== token ||
+          currentPair() !== observedPair
+        ) {
           setRetry((n) => n + 1);
           return;
         }
@@ -235,6 +243,9 @@ function Observation({ entry, original }: OutcomeProps) {
             );
           const next = new URLSearchParams({ orderId });
           if (queryToken) next.set("token", queryToken);
+          acknowledge?.(
+            captureProcessingTarget(orderId, session.user?.id ?? null, token, "success"),
+          );
           router.replace("/checkout/success?" + next.toString());
         } else
           setResult({ observation, value: { state, order, signal: lifetime.signal } });
@@ -247,6 +258,7 @@ function Observation({ entry, original }: OutcomeProps) {
   }, [
     access,
     acknowledge,
+    session.user?.id,
     retiredOriginal,
     original,
     pair,
@@ -279,9 +291,11 @@ function Observation({ entry, original }: OutcomeProps) {
     const isCurrent = () =>
       current &&
       pair !== null &&
+      (!original || original.deviceCurrent()) &&
       access.current() &&
       currentPair() === pair &&
       readToken() === token;
+    if (!isCurrent()) return;
     void consumeConfirmedPurchase(
       order.id,
       order.purchasedLines,
@@ -289,7 +303,12 @@ function Observation({ entry, original }: OutcomeProps) {
       isCurrent,
     )
       .then((consumption) => {
-        if (current && (currentPair() !== pair || readToken() !== token)) {
+        if (
+          current &&
+          ((original && !original.deviceCurrent()) ||
+            currentPair() !== pair ||
+            readToken() !== token)
+        ) {
           setRetry((n) => n + 1);
           return;
         }
@@ -307,6 +326,7 @@ function Observation({ entry, original }: OutcomeProps) {
   }, [
     access,
     currentPair,
+    original,
     orderId,
     token,
     pair,

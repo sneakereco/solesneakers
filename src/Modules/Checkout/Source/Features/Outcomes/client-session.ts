@@ -456,6 +456,29 @@ export function finishCheckoutAttempt(
   }
 }
 
+// Observe without issuing a new device or depending on the recovery marker
+// remaining after the receipt legitimately clears its own financial pair.
+export function observeCheckoutDevice(
+  ownerId: string | null,
+  storage = getSessionStorage(),
+) {
+  try {
+    if (!storage) return () => false;
+    const expected =
+      recoveryRecord(ownerId, storage)?.deviceId ?? storage.getItem(DEVICE_SESSION_KEY);
+    if (!expected && readPair(storage, financial)) return () => false;
+    return () => {
+      try {
+        return storage.getItem(DEVICE_SESSION_KEY) === expected;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return () => false;
+  }
+}
+
 export function getOrCreateCheckoutDeviceSessionId(
   storage: Storage | null = getSessionStorage(),
   createId: () => string = generateIdempotencyKey,

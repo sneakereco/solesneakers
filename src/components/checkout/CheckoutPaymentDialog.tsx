@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  observeCheckoutDevice,
+  observeStoredGuestAccess,
+  readFinancialPair,
+} from "@/Modules/Checkout/Source/Features/Outcomes/client-session";
 import type { PaymentProgress } from "./use-payment-progress";
 import { FeedbackLink } from "@/components/ui/FeedbackLink";
 
@@ -25,7 +30,25 @@ export type ProcessingTarget = {
   token: string | null;
   pair: string | null;
   credentialCurrent: () => boolean;
+  deviceCurrent: () => boolean;
+  destination: "processing" | "success";
 };
+export function captureProcessingTarget(
+  orderId: string,
+  ownerId: string | null,
+  token: string | null,
+  destination: ProcessingTarget["destination"],
+): ProcessingTarget {
+  return {
+    orderId,
+    ownerId,
+    token,
+    destination,
+    pair: readFinancialPair(),
+    credentialCurrent: observeStoredGuestAccess(),
+    deviceCurrent: observeCheckoutDevice(ownerId),
+  };
+}
 export const ProcessingHandoff = createContext<Dispatch<
   SetStateAction<ProcessingTarget | null>
 > | null>(null);
