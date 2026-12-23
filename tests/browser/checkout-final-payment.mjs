@@ -40,7 +40,7 @@ async function finalFixture(
           },
           destroy: async () => true,
           tokenize: async () => {
-            window.approvalCount = (window.approvalCount ?? 0) + 1;
+            window.afterpayTokenizations = (window.afterpayTokenizations ?? 0) + 1;
             window.afterpayTrustedClick = window.event?.isTrusted === true;
             window.approvalStarted = true;
             if (window.holdApproval)
@@ -1351,7 +1351,7 @@ for (const scenario of ["fresh", "unknown", "resumed", "device", "grant"]) {
       await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
       await expect.poll(() => calls.submissions.length).toBe(1);
       assert.equal(calls.reviews.length, 2);
-      assert.equal(await page.evaluate(() => window.approvalCount), 2);
+      assert.equal(await page.evaluate(() => window.afterpayTokenizations), 2);
       assert.notEqual(
         calls.submissions[0].preparation.idempotencyKey,
         refused[0].preparation.idempotencyKey,
