@@ -1,3 +1,10 @@
+jest.mock("@/Modules/Checkout/Source/Features/Operations/diagnostic-store", () => ({
+  scheduleCheckoutDiagnostic: (event: unknown) => mockDiagnostic(event),
+}));
+const mockDiagnostic = jest.fn();
+beforeEach(() => {
+  mockDiagnostic.mockClear();
+});
 jest.mock("@/lib/checkout/prepare-checkout-dependencies", () => ({
   createPrepareCheckoutDependencies: jest.fn(),
 }));
@@ -416,3 +423,85 @@ it("correlates a failing dependency with its submission phase when the incoming 
     jest.useRealTimers();
   }
 });
+it("records the inner refusal despite an outer 200 without repeating payment", async () => {
+  const { deps } = fixture();
+  deps.pay.mockResolvedValueOnce(
+    Response.json({ code: "PAYMENT_NOT_SUBMITTED", error: "PRIVATE" }, { status: 409 }),
+  );
+  const response = await submitCheckoutHandler(request(), deps, order.orderId);
+  expect(response.status).toBe(200);
+  expect((await response.json()).paymentResult.status).toBe(409);
+  expect(deps.pay).toHaveBeenCalledTimes(1);
+  expect(mockDiagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "submission",
+      phase: "payment",
+      status: 409,
+      outcome: "not_submitted",
+      orderId: order.orderId,
+    }),
+  );
+  expect(JSON.stringify(mockDiagnostic.mock.calls)).not.toMatch(
+    /PRIVATE|private-|buyer@example|Main St/,
+  );
+});
+it("keeps address refusal categories without suggestion details", async () => {
+  const { deps } = fixture();
+  deps.prepare.mockResolvedValueOnce(
+    Response.json(
+      {
+        code: "SHIPPING_ADDRESS_SUGGESTION",
+        suggestedAddress: { line1: "PRIVATE" },
+        shippingConfirmation: "PRIVATE",
+      },
+      { status: 409 },
+    ),
+  );
+  expect((await submitCheckoutHandler(request(), deps)).status).toBe(409);
+  expect(deps.pay).not.toHaveBeenCalled();
+  expect(mockDiagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "submission",
+      phase: "prepare",
+      outcome: "not_submitted",
+      addressResult: "suggestion",
+    }),
+  );
+  expect(JSON.stringify(mockDiagnostic.mock.calls)).not.toContain("PRIVATE");
+});
+it("identifies a final address refusal using the validator result and never dispatches", async () => {
+  const flow = await submissionFixture("tenant-a", order.orderId);
+  flow.pay.loadOrder.mockImplementation(() =>
+    Promise.resolve({ ...flow.stored, addressDecision: null }),
+  );
+  flow.pay.validateShippingAddress.mockResolvedValue({ status: "invalid" });
+  const response = await flow.execute();
+  expect((await response.json()).paymentResult.status).toBe(409);
+  expect(flow.pay.createPayment).not.toHaveBeenCalled();
+  expect(mockDiagnostic).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "submission",
+      phase: "payment",
+      outcome: "not_submitted",
+      addressResult: "invalid",
+    }),
+  );
+});
+it.each([
+  [202, "UNKNOWN", "unknown"],
+  [202, "PENDING", "pending"],
+  [202, "COMPLETED", "succeeded"],
+  [402, "FAILED", "declined"],
+  [402, "CANCELED", "canceled"],
+] as const)(
+  "records %i %s independently of transport success",
+  async (status, state, outcome) => {
+    const { deps } = fixture();
+    deps.pay.mockResolvedValueOnce(Response.json({ status: state }, { status }));
+    await submitCheckoutHandler(request(), deps);
+    expect(mockDiagnostic).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "submission", phase: "payment", status, outcome }),
+    );
+    expect(deps.pay).toHaveBeenCalledTimes(1);
+  },
+);

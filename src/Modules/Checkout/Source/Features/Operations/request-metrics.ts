@@ -1,10 +1,25 @@
+import type { CheckoutDiagnostic } from "./diagnostic-store";
 import { log } from "@/lib/utils/log";
 import { sanitizeLifecycleEvent } from "./lifecycle-event";
+
+// The same module also summarizes sanitized logs in standalone Node jobs.
+// Keep Next's server-only sink at the route boundary.
+type TimingSink = (
+  event: Extract<CheckoutDiagnostic, { kind: "phase" | "dependency" }>,
+) => void;
+function recordTiming(sink: TimingSink | undefined, event: Parameters<TimingSink>[0]) {
+  try {
+    sink?.(event);
+  } catch {
+    /* Timings must never override the dependency result. */
+  }
+}
 
 /** Time selected external calls. Neither arguments, results nor exceptions reach the sink. */
 export function checkoutDependencyTimer(
   requestId: string,
   phase: "prepare" | "permit" | "payment",
+  sink: TimingSink,
 ) {
   return function timed<Args extends unknown[], Result>(
     dependency: "database" | "provider",
@@ -18,6 +33,15 @@ export function checkoutDependencyTimer(
         outcome = "completed";
         return result;
       } finally {
+        const latencyMs = Math.round(performance.now() - start);
+        recordTiming(sink, {
+          kind: "dependency",
+          phase,
+          requestId,
+          dependency,
+          outcome,
+          latencyMs,
+        });
         log(() => ({
           level: "info",
           layer: "api",
@@ -27,7 +51,7 @@ export function checkoutDependencyTimer(
           requestId,
           dependency,
           outcome,
-          latencyMs: Math.round(performance.now() - start),
+          latencyMs,
         }));
       }
     };
@@ -38,6 +62,7 @@ export async function observeCheckoutPhase<T extends Response | null>(
   phase: "verification" | "prepare" | "permit" | "payment",
   requestId: string,
   handle: () => Promise<T>,
+  sink?: TimingSink,
 ): Promise<T> {
   const start = performance.now();
   let status = 500;
@@ -46,6 +71,16 @@ export async function observeCheckoutPhase<T extends Response | null>(
     status = response?.status ?? 200;
     return response;
   } finally {
+    const latencyMs = Math.round(performance.now() - start);
+    const outcome = status >= 500 ? "failed" : status >= 400 ? "denied" : "completed";
+    recordTiming(sink, {
+      kind: "phase",
+      phase,
+      requestId,
+      status,
+      outcome,
+      latencyMs,
+    });
     log(() => ({
       level: "info",
       layer: "api",
@@ -54,8 +89,8 @@ export async function observeCheckoutPhase<T extends Response | null>(
       requestId,
       phase,
       status,
-      outcome: status >= 500 ? "failed" : status >= 400 ? "denied" : "completed",
-      latencyMs: Math.round(performance.now() - start),
+      outcome,
+      latencyMs,
     }));
   }
 }

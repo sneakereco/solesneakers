@@ -32,6 +32,7 @@ import type { PaymentCheckout } from "@/repositories/checkout-reservation-repo";
 
 export type CreateDirectPaymentDependencies = DispatchOperations & {
   outcome?(value: OperationalOutcome): void;
+  addressRefusal?(result: AddressRefusal): void;
   validateShippingAddress(address: ShippingAddress): Promise<ShippingValidationResult>;
   consumePermit(token: string): Promise<ConsumedPaymentPermit | null>;
   loadOrder(orderId: string): Promise<PaymentCheckout | null>;
@@ -111,7 +112,8 @@ function hasCurrentAddressDecision(
   );
 }
 
-type Invalid = { status: number; message: string };
+type AddressRefusal = Exclude<ShippingValidationResult["status"], "valid">;
+type Invalid = { status: number; message: string; addressResult?: AddressRefusal };
 const billing = checkoutBillingAddressSchema.omit({
   givenName: true,
   familyName: true,
@@ -146,8 +148,9 @@ async function validate(
   if (!access.open) return { status: 503, message: access.message };
   if (order.fulfillment === "ship") {
     const address = checkoutShippingAddressSchema.safeParse(order.shippingAddress);
-    const invalid = {
+    const invalid: Invalid = {
       status: 409,
+      addressResult: "invalid",
       message: "Shipping address needs verification. Return to checkout and review it.",
     };
     if (!address.success) return invalid;
@@ -158,13 +161,14 @@ async function validate(
     ) {
       const result = await deps
         .validateShippingAddress(address.data)
-        .catch(() => ({ status: "unavailable" }));
+        .catch(() => ({ status: "unavailable" as const }));
       if (result.status === "unavailable")
         return {
           status: 503,
+          addressResult: "unavailable",
           message: "Address verification is temporarily unavailable. Please retry.",
         };
-      if (result.status !== "valid") return invalid;
+      if (result.status !== "valid") return { ...invalid, addressResult: result.status };
     }
   }
   return null;
@@ -260,6 +264,7 @@ export async function createDirectPaymentHandler(
     }
     observation.attemptId = attempt.id;
     let failureStatus = 409;
+    let addressRefusal: AddressRefusal | undefined;
     const projection: { payment?: DirectPaymentResult; observed: PaymentAttempt } = {
       observed: attempt,
     };
@@ -323,6 +328,7 @@ export async function createDirectPaymentHandler(
           const invalid = await validate(order, permit, deps, shopperBinding);
           if (invalid) {
             failureStatus = invalid.status;
+            addressRefusal = invalid.addressResult;
             return invalid.message;
           }
           failureStatus = 503;
@@ -356,6 +362,13 @@ export async function createDirectPaymentHandler(
       return json(observation, 202);
     if (result.kind === "not_submitted") {
       const status = result.httpStatus ?? failureStatus;
+      if (addressRefusal) {
+        try {
+          deps.addressRefusal?.(addressRefusal);
+        } catch {
+          /* Optional diagnostic only. */
+        }
+      }
       report(
         "failed",
         status === 429 ? "blocked" : status === 503 ? "unavailable" : "invalid",

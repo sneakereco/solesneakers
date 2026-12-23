@@ -1,3 +1,4 @@
+import { scheduleCheckoutDiagnostic } from "@/Modules/Checkout/Source/Features/Operations/diagnostic-store";
 import type { NextRequest } from "next/server";
 import { prepareCheckoutHandler } from "@/lib/checkout/prepare-checkout";
 import { createPrepareCheckoutDependencies } from "@/lib/checkout/prepare-checkout-dependencies";
@@ -22,9 +23,21 @@ export function POST(request: NextRequest): Promise<Response> {
   const preparation = createPrepareCheckoutDependencies(requestId);
   const permit = createIssuePaymentPermitDependencies(requestId);
   const payment = createDirectPaymentDependencies(requestId);
-  const timePreparation = checkoutDependencyTimer(requestId, "prepare");
-  const timePermit = checkoutDependencyTimer(requestId, "permit");
-  const timePayment = checkoutDependencyTimer(requestId, "payment");
+  const timePreparation = checkoutDependencyTimer(
+    requestId,
+    "prepare",
+    scheduleCheckoutDiagnostic,
+  );
+  const timePermit = checkoutDependencyTimer(
+    requestId,
+    "permit",
+    scheduleCheckoutDiagnostic,
+  );
+  const timePayment = checkoutDependencyTimer(
+    requestId,
+    "payment",
+    scheduleCheckoutDiagnostic,
+  );
   const discoverTenant = timePreparation("database", preparation.findTenantId);
   let tenant: ReturnType<typeof preparation.findTenantId> | undefined;
   const findTenantId = () => (tenant ??= discoverTenant());
@@ -113,9 +126,10 @@ export function POST(request: NextRequest): Promise<Response> {
                 ? Promise.resolve(verification.verdict)
                 : originalVerify(token, ip),
           }),
-        pay: (req) =>
+        pay: (req, addressRefusal) =>
           createDirectPaymentHandler(req, {
             ...payment,
+            addressRefusal,
             getSession,
             loadOrder: timePayment("database", payment.loadOrder),
             beginDispatch: timePayment("database", payment.beginDispatch),

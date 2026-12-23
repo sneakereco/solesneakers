@@ -9,6 +9,8 @@ const events = [
   "checkout_request",
   "checkout_phase",
   "checkout_dependency",
+  "checkout_diagnostic_write_failed",
+  "checkout_diagnostic_maintenance_failed",
   "checkout_browser",
   "checkout_address_validation",
   "checkout_gateway_call",

@@ -23,6 +23,7 @@ const stock = "tests/database/checkout-hardening-acceptance.test.mjs";
 const suites = [
   ["fixture", "tests/database/checkout-hardening-fixture.test.mjs"],
   ["stock", stock],
+  ["checkout-diagnostics", "tests/database/checkout-diagnostic-events.test.mjs"],
   [
     "sales-activation",
     "src/Modules/Pricing/Tests/Features/ManageSales/activation.postgres.test.mjs",
