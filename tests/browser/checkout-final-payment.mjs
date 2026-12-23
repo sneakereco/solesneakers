@@ -183,6 +183,77 @@ test("unavailable owner verification invalidates ready Afterpay approval", async
   assert.equal(calls.submissions.length, 0);
 });
 
+for (const phase of ["create", "attach", "timeout"]) {
+  test("Afterpay waits for SDK readiness during " + phase, async (t) => {
+    const { ctx, calls } = await finalFixture(t);
+    await ctx.addInitScript((phase) => {
+      const payments = window.Square.payments;
+      window.Square.payments = (...args) => {
+        const sdk = payments(...args);
+        const create = sdk.afterpayClearpay;
+        let first = true;
+        const hold = () =>
+          new Promise((resolve) => (window.releaseAfterpayInit = resolve));
+        sdk.afterpayClearpay = async (request) => {
+          const held = first;
+          first = false;
+          if (held && phase === "create") await hold();
+          const method = await create(request);
+          return {
+            ...method,
+            async attach(...args) {
+              if (held && phase !== "create") await hold();
+              return method.attach(...args);
+            },
+            tokenize(...args) {
+              window.approvalCount = (window.approvalCount ?? 0) + 1;
+              return method.tokenize(...args);
+            },
+          };
+        };
+        return sdk;
+      };
+    }, phase);
+    const page = await ctx.newPage();
+    if (phase === "timeout") await page.clock.install();
+    await page.goto(origin + "/checkout");
+    await page.waitForFunction(() => window.releaseAfterpayInit);
+    await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+    await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
+    const action = page.getByRole("button", {
+      name: "Continue with Afterpay",
+      exact: true,
+    });
+    await action.click({ force: true });
+    assert.equal(await action.isDisabled(), true);
+    await expect(page.getByText(/Your payment method is still loading/)).toHaveCount(0);
+    if (phase === "timeout") {
+      await page.clock.fastForward(15001);
+      await expect(
+        page.getByText(/Afterpay is unavailable for this checkout/),
+      ).toBeVisible();
+      await expect(action).toBeDisabled();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(action).toBeEnabled();
+    }
+    await page.evaluate(() => window.releaseAfterpayInit());
+    await expect(action).toBeEnabled();
+    assert.equal(calls.reviews.length, 0);
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(await page.evaluate(() => window.approvalCount ?? 0), 0);
+    await action.click();
+    const approve = page.getByRole("button", { name: "Open Afterpay", exact: true });
+    await expect(approve).toBeVisible();
+    assert.equal(calls.reviews.length, 1);
+    assert.equal(await page.evaluate(() => window.approvalCount ?? 0), 0);
+    await approve.click();
+    await expect(page.getByText("Order Confirmed!")).toBeVisible();
+    assert.equal(await page.evaluate(() => window.afterpayTrustedClick), true);
+    assert.equal(await page.evaluate(() => window.approvalCount), 1);
+    assert.equal(calls.submissions.length, 1);
+  });
+}
+
 test("a provider failure is visible and reaches diagnostics before financial submission", async (t) => {
   const { open, calls, ctx } = await finalFixture(t);
   await ctx.addInitScript(() => {

@@ -2542,7 +2542,7 @@ export function SquarePaymentMethods({
             (!!originalRetry && originalRetry.method !== selectedMethod) ||
             (isGuest && !turnstileToken) ||
             !quoteReady ||
-            (selectedMethod === "card" && !card)
+            (selectedMethod !== "cashAppPay" && !selectedPayment)
           }
           cashAppCanPay={!cashAppDisabled}
           payLabel={selectedMethod === "afterpay" ? "Continue with Afterpay" : payLabel}
