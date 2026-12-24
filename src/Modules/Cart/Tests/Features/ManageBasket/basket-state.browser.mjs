@@ -71,7 +71,15 @@ async function open(
           value: undefined,
         });
       if (lockMode === "failed")
-        navigator.locks.request = () => Promise.reject(Error("blocked"));
+        Object.defineProperty(navigator, "locks", {
+          configurable: true,
+          value: {
+            request() {
+              window.rejectedFixtureLocks = (window.rejectedFixtureLocks ?? 0) + 1;
+              return Promise.reject(Error("blocked"));
+            },
+          },
+        });
       const fetch = window.fetch.bind(window);
       window.fetch = async (path, init) => {
         if (path === "/api/cart/validate")
@@ -354,6 +362,26 @@ test("an authoritative legacy removal retains the unavailable row", async (t) =>
 // Stop the writing renderer after its final read. The other tab can attempt a real
 // Cart operation while the browser still holds the first tab's exclusive lock.
 async function pauseBasketRead(page) {
+  if (page.context().browser().browserType().name() === "webkit") {
+    // Intercepted synchronous XHR throws NetworkError in WebKit. A native
+    // modal pauses this renderer after the read, still holding its Web Lock.
+    const reached = page.waitForEvent("dialog", {
+      predicate: (dialog) => dialog.message() === "basket read barrier",
+      timeout: 5000,
+    });
+    await page.evaluate(() => {
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        const raw = read.call(this, key);
+        if (this === localStorage && key === "rdk_cart_user_a") {
+          Storage.prototype.getItem = read;
+          window.alert("basket read barrier");
+        }
+        return raw;
+      };
+    });
+    return { reached, resume: () => reached.then((dialog) => dialog.accept()) };
+  }
   let resume;
   const reached = page.waitForRequest("**/basket-read-barrier", { timeout: 5000 });
   const gate = new Promise((resolve) => (resume = resolve));
@@ -423,7 +451,7 @@ for (const first of ["validation", "edit"])
       }
       queued = await waitForQueuedOrCompleted(other);
     } finally {
-      barrier.resume();
+      await barrier.resume();
     }
     await firstOperation;
     const expected = [first === "validation" ? repriced("a") : line("a"), line("added")];
@@ -453,7 +481,7 @@ test("two tabs adding to the same existing line both increment it", async (t) =>
     await two;
     await waitForQueuedOrCompleted(other);
   } finally {
-    barrier.resume();
+    await barrier.resume();
   }
   assert.deepEqual(await one, { status: "saved" });
   assert.deepEqual(await other.evaluate(() => window.result), { status: "saved" });
@@ -489,6 +517,8 @@ for (const lockMode of ["missing", "failed"])
     const product = page.locator("[data-product-detail]");
     const retry = product.getByRole("button", { name: "Retry loading cart" });
     await expect(retry).toBeVisible({ timeout: 1800 });
+    if (lockMode === "failed")
+      assert.ok(await page.evaluate(() => window.rejectedFixtureLocks > 0));
     assert.equal(
       (await page.evaluate((item) => window.testCart.addItem(item), line("blocked")))
         .status,
@@ -497,7 +527,6 @@ for (const lockMode of ["missing", "failed"])
     assert.deepEqual(await stored(page, account("a")), [line("a")]);
     assert.deepEqual(await stored(page, guest), [line("guest")]);
     await page.evaluate(() => {
-      delete navigator.locks?.request;
       delete navigator.locks;
     });
     await retry.click();
@@ -802,6 +831,11 @@ for (const form of ["password", "otp"])
         await other.getByRole("button", { name: "Sign in", exact: true }).click();
       }
       await expect.poll(() => held.length, { timeout: 2200 }).toBeGreaterThanOrEqual(2);
+      // Session requests can reach the test before this tab's React effect
+      // publishes its checking observation. Keep all responses held meanwhile.
+      await page.waitForFunction(() => window.testSession.status === "checking", null, {
+        timeout: 2200,
+      });
       assert.deepEqual(await page.evaluate(() => window.testCart.items), []);
       assert.equal(await page.evaluate(() => window.testCart.access), "checking");
     } finally {
@@ -1038,6 +1072,14 @@ for (const [reason, raw] of [
           (value) => localStorage.setItem("rdk_cart_user_a", value),
           raw,
         );
+        // WebKit can grant the waiting lock before this raw storage write
+        // reaches the other renderer. Exercise refusal with the oversized
+        // bytes actually visible, while clearCart is still queued.
+        if (page.context().browser().browserType().name() === "webkit")
+          await page.waitForFunction(
+            (expected) => localStorage.getItem("rdk_cart_user_a") === expected,
+            raw,
+          );
       } finally {
         await other.evaluate(() => window.releaseLock());
       }
@@ -1484,8 +1526,11 @@ async function checkoutOwnershipFixture(
         release();
       };
     },
+    changeServerQuote() {
+      fingerprint = "b".repeat(64);
+    },
     deferQuote(changed) {
-      if (changed) fingerprint = "b".repeat(64);
+      if (changed) this.changeServerQuote();
       let release;
       holdQuote = new Promise((resolve) => {
         release = resolve;
@@ -1695,7 +1740,8 @@ for (const scenario of [
   "owner changed",
   "quantity changed",
   "quantity changed without re-verification",
-  "changed quote",
+  "server changed quote",
+  "client received changed quote",
 ]) {
   test("last-unit Afterpay approval before final claim: " + scenario, async (t) => {
     const f = await checkoutOwnershipFixture(t, {
@@ -1733,8 +1779,11 @@ for (const scenario of [
           scenario === "price changed",
         );
       if (scenario === "owner changed") f.changeOwner("b");
-      if (scenario !== "quantity changed without re-verification") {
-        const releaseQuote = f.deferQuote(scenario === "changed quote"),
+      if (scenario === "server changed quote") {
+        // The reviewed browser quote is still current locally when the token returns.
+        f.changeServerQuote();
+      } else if (scenario !== "quantity changed without re-verification") {
+        const releaseQuote = f.deferQuote(scenario === "client received changed quote"),
           releaseSession = f.deferSession();
         await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
         await expect
@@ -1744,10 +1793,21 @@ for (const scenario of [
         releaseQuote();
         await page.waitForFunction(() => window.testCart.isReady);
         if (scenario === "owner changed") await visible(page, [checkoutLine("b")]);
+        if (scenario === "client received changed quote")
+          await expect(
+            page
+              .getByRole("dialog")
+              .getByText(
+                "Your checkout changed. Review your checkout before continuing.",
+                { exact: true },
+              ),
+          ).toBeVisible();
       }
       await page.evaluate(() => window.releaseAfterpayToken());
       if (
-        ["continue", "stock lost", "failed prepare", "changed quote"].includes(scenario)
+        ["continue", "stock lost", "failed prepare", "server changed quote"].includes(
+          scenario,
+        )
       ) {
         await expect.poll(() => f.requests.prepares.length).toBe(1);
         if (scenario === "continue") {
@@ -1764,7 +1824,7 @@ for (const scenario of [
               .getByText(
                 scenario === "stock lost"
                   ? "Fixture last unit was sold"
-                  : scenario === "changed quote"
+                  : scenario === "server changed quote"
                     ? "Fixture totals changed"
                     : "Fixture preparation was unavailable",
                 { exact: true },

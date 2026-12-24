@@ -1,17 +1,26 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
-import { mountCheckoutBrowser } from "../../../../../../tests/browser/fixtures/checkout-hardening.mjs";
+import { createServer } from "node:https";
+import { dirname, join } from "node:path";
+import { chromium, webkit } from "@playwright/test";
 
 const require = createRequire(import.meta.url);
 require("tsx/cjs");
+// Reuse the pinned Playwright runtime's ephemeral TLS certificate for loopback.
+const { generateSelfSignedCertificate } = require(
+  join(
+    dirname(require.resolve("playwright-core/package.json")),
+    "lib/server/utils/crypto.js",
+  ),
+);
 const { checkoutQuoteHandler } = require("../../../../../lib/checkout/checkout-quote.ts");
 const {
   prepareCheckoutHandler,
 } = require("../../../../../lib/checkout/prepare-checkout.ts");
 
 test(
-  "overlapping first quotes in two Chromium tabs preserve a lost preparation after the second Set-Cookie arrives",
+  "overlapping first quotes in two browser tabs preserve a lost preparation after the second Set-Cookie arrives",
   { timeout: 45000 },
   async () => {
     const secret = "browser-fixture-signing-secret-for-task7";
@@ -124,45 +133,91 @@ test(
         throw e;
       },
     };
-    let browser;
-    try {
-      browser = await mountCheckoutBrowser({
-        route: async (route, url) => {
-          const req = route.request();
-          if (url.pathname === "/api/cart/validate")
-            return route.fulfill({ json: { items: [] } });
-          const headers = await req.allHeaders();
-          const input = new Request(url, {
+    // WebKit's intercepted request headers omit HttpOnly cookies. Exercise the
+    // browser's actual HTTPS cookie transport at both quote and prepare boundaries.
+    const runtime = process.env.CHECKOUT_TEST_BROWSER === "webkit" ? webkit : chromium;
+    const errors = [];
+    const emittedProofNames = new Set();
+    const serverFailure = Promise.withResolvers();
+    // Observe the error even if both quote barriers have already completed.
+    void serverFailure.promise.catch(() => {});
+    let origin, browser, pendingQuote;
+    const server = createServer(
+      generateSelfSignedCertificate(),
+      async (incoming, outgoing) => {
+        try {
+          if (incoming.method === "GET" && incoming.url === "/") {
+            outgoing.writeHead(200, { "content-type": "text/html" });
+            outgoing.end('<!doctype html><link rel="icon" href="data:,">');
+            return;
+          }
+          assert.equal(incoming.method, "POST");
+          const chunks = [];
+          for await (const chunk of incoming) chunks.push(chunk);
+          const input = new Request(origin + incoming.url, {
             method: "POST",
-            headers,
-            body: req.postData(),
+            headers: incoming.headers,
+            body: Buffer.concat(chunks),
           });
           let response;
-          if (url.pathname === "/api/checkout/quote") {
+          if (incoming.url === "/api/checkout/quote") {
             const idx = quotes++;
-            assert.equal(headers.cookie, undefined);
+            assert.equal(incoming.headers.cookie, undefined);
             response = await checkoutQuoteHandler(input, deps);
             assert.equal(response.status, 200);
             starts[idx].resolve();
             await send[idx].promise;
           } else {
-            assert.equal(url.pathname, "/api/checkout/prepare");
+            assert.equal(incoming.url, "/api/checkout/prepare");
             response = await prepareCheckoutHandler(input, deps);
             if (!lost) {
               assert.equal(response.status, 201);
               lost = true;
-              return route.abort("connectionreset");
+              // Send response headers before dropping the body. Chromium can replay a
+              // request when a reused connection dies before any bytes arrive.
+              outgoing.writeHead(201, {
+                "content-type": "application/json",
+                "content-length": "256",
+              });
+              outgoing.write("{", () => outgoing.destroy());
+              return;
             }
           }
-          return route.fulfill({
-            status: response.status,
-            headers: Object.fromEntries(response.headers),
-            body: await response.text(),
-          });
-        },
-      });
-      const other = await browser.context.newPage();
-      await other.goto(browser.page.url());
+          const headers = Object.fromEntries(response.headers);
+          const cookies = response.headers.getSetCookie();
+          for (const cookie of cookies) {
+            const [pair, ...attributes] = cookie.split(";").map((part) => part.trim());
+            const name = pair.split("=", 1)[0];
+            if (name.startsWith("__Host-checkout-context")) {
+              for (const expected of ["Secure", "HttpOnly", "Path=/", "SameSite=Lax"])
+                assert.ok(
+                  attributes.includes(expected),
+                  `Missing proof cookie attribute ${expected}`,
+                );
+              emittedProofNames.add(name);
+            }
+          }
+          if (cookies.length) headers["set-cookie"] = cookies;
+          outgoing.writeHead(response.status, headers);
+          outgoing.end(await response.text());
+        } catch (error) {
+          errors.push(error);
+          serverFailure.reject(error);
+          outgoing.writeHead(500);
+          outgoing.end();
+        }
+      },
+    );
+    try {
+      await new Promise((resolve, reject) =>
+        server.once("error", reject).listen(0, "127.0.0.1", resolve),
+      );
+      origin = "https://127.0.0.1:" + server.address().port;
+      browser = await runtime.launch();
+      const context = await browser.newContext({ ignoreHTTPSErrors: true });
+      const firstPage = await context.newPage();
+      const other = await context.newPage();
+      await Promise.all([firstPage.goto(origin), other.goto(origin)]);
       const post = (page, path, body) =>
         page.evaluate(
           async ({ path, body }) => {
@@ -179,32 +234,40 @@ test(
           },
           { path, body },
         );
-      const first = post(browser.page, "/api/checkout/quote", quoteBody);
-      await starts[0].promise;
-      const delayed = post(other, "/api/checkout/quote", quoteBody);
-      await starts[1].promise;
+      const first = post(firstPage, "/api/checkout/quote", quoteBody);
+      await Promise.race([starts[0].promise, serverFailure.promise]);
+      pendingQuote = post(other, "/api/checkout/quote", quoteBody);
+      // Preserve the original assertion if a held request rejects during teardown.
+      void pendingQuote.catch(() => {});
+      await Promise.race([starts[1].promise, serverFailure.promise]);
       send[0].resolve();
       const quote = await first;
+      assert.equal(quote.status, 200);
       const body = { ...prepareBody, quoteFingerprint: quote.body.quoteFingerprint };
-      assert.equal((await post(browser.page, "/api/checkout/prepare", body)).status, 0);
+      assert.equal((await post(firstPage, "/api/checkout/prepare", body)).status, 0);
       assert.ok(lost);
       send[1].resolve();
-      assert.equal((await delayed).status, 200);
-      const retry = await post(browser.page, "/api/checkout/prepare", body);
+      assert.equal((await pendingQuote).status, 200);
+      const retry = await post(firstPage, "/api/checkout/prepare", body);
       assert.equal(retry.status, 200);
       assert.equal(retry.body.orderId, orderId);
       assert.equal(retry.body.reused, true);
-      assert.equal((await post(other, "/api/checkout/prepare", body)).status, 200);
+      const second = await post(other, "/api/checkout/prepare", body);
+      assert.equal(second.status, 200);
+      assert.equal(second.body.orderId, orderId);
+      assert.equal(second.body.reused, true);
       assert.equal(allocations, 1);
-      const proofs = (await browser.context.cookies()).filter((c) =>
+      const proofs = (await context.cookies()).filter((c) =>
         c.name.startsWith("__Host-checkout-context"),
       );
       assert.equal(proofs.length, 2);
+      assert.deepEqual(new Set(proofs.map((proof) => proof.name)), emittedProofNames);
       assert.ok(
-        proofs.every(
-          (c) => c.secure && c.httpOnly && c.sameSite === "Lax" && c.path === "/",
-        ),
+        proofs.every((proof) => proof.secure && proof.httpOnly && proof.path === "/"),
       );
+      // Windows WebKit reports None even for the explicit Lax headers checked above.
+      if (runtime !== webkit || process.platform !== "win32")
+        assert.ok(proofs.every((proof) => proof.sameSite === "Lax"));
       assert.ok(
         !(await other.evaluate(() => document.cookie)).includes(
           "__Host-checkout-context",
@@ -212,9 +275,16 @@ test(
       );
     } finally {
       for (const handle of send) handle.resolve();
-      if (browser) await browser.close();
+      try {
+        await browser?.close();
+        await Promise.allSettled([pendingQuote]);
+      } finally {
+        server.closeAllConnections();
+        if (server.listening) await new Promise((resolve) => server.close(resolve));
+      }
       if (prior === undefined) delete process.env.CHECKOUT_IDENTITY_HMAC_SECRET;
       else process.env.CHECKOUT_IDENTITY_HMAC_SECRET = prior;
+      if (errors.length) throw errors[0];
     }
   },
 );

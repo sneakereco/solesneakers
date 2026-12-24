@@ -40,7 +40,12 @@ const bundle = await build({
       paymentRequest: (input) => ({ input, listeners: {}, addEventListener(name, callback) { this.listeners[name] = callback; }, update(value) { Object.assign(this.input, value); return true; } }),
       applePay: async (request) => ({ tokenize: async () => { window.test.walletTokenizations = (window.test.walletTokenizations || 0) + 1; window.test.walletQuote = await request.listeners.shippingcontactchanged({countryCode:'US',state:original.state,postalCode:original.postalCode}); return ({ status: 'OK', token: 'test', details: { billing: { givenName: 'Test', familyName: 'Buyer', email: 'buyer@example.com', addressLines: ['2 Billing St'], city: 'Washington', state: 'DC', postalCode: '20001', countryCode: 'US' }, shipping: { contact: { givenName: 'Test', familyName: 'Buyer', phone: window.test.omitShippingPhone ? undefined : '2025550100', addressLines: [original.line1], city: original.city, state: original.state, postalCode: original.postalCode, countryCode: 'US' } } } }); } }),
       afterpayClearpay: async (request) => ({ attach: async () => {}, tokenize: async () => { window.test.afterpayRequest = request.input; return { status: 'OK', token: 'afterpay-test', details: { shipping: { contact: window.test.mismatchedAfterpay ? {...request.input.shippingContact,postalCode:"90210"} : request.input.shippingContact } } }; } }),
-      cashAppPay: async (request) => { if(window.test.holdReapproval && request.input.total.amount==="111.00") await new Promise(resolve=>window.test.releaseReapproval=resolve);let listener; return { attach: async (selector) => { const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Cash test'; button.onclick = () => { window.test.cashTotal = request.input.total.amount; listener({ detail: { tokenResult: { status: 'OK', token: 'cash-' + request.input.total.amount } } }); }; document.querySelector(selector).append(button); }, addEventListener(event, callback) { listener = callback; if(request.input.total.amount==="111.00")window.test.updatedCashCallback=callback; }, destroy: async () => true }; },
+      cashAppPay: async (request, options) => { if(window.test.holdReapproval && request.input.total.amount==="111.00") await new Promise(resolve=>window.test.releaseReapproval=resolve);let listener; return { attach: async (selector) => { const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Cash test'; button.onclick = () => { if (!options.shouldTokenize()) return; if (request.input.total.amount === "111.00" && window.test.holdUpdatedToken) { window.test.updatedApprovalStarted = true; return; } window.test.cashTotal = request.input.total.amount; listener({ detail: { tokenResult: { status: 'OK', token: 'cash-' + request.input.total.amount } } }); }; document.querySelector(selector).append(button); }, addEventListener(event, callback) { listener = callback; if(request.input.total.amount==="111.00")window.test.updatedCashCallback=callback; }, destroy: async () => {
+        if(request.input.total.amount==="111.00" && window.test.falseUpdatedCleanup){window.test.failedCleanup=true;return false;}
+        if(request.input.total.amount==="111.00" && window.test.stuckUpdatedCleanup)
+          return new Promise(resolve=>window.test.completeUpdatedCleanup=resolve);
+        return true;
+      } }; },
     }) };
     createRoot(document.getElementById('root')).render(<CheckoutPaymentProvider><CheckoutClient initialData={{ ownerId:'fixture-buyer',isGuest: false, customer: { email: 'buyer@example.com', address: original }, paymentConfig: { applicationId: 'test', locationId: 'test', environment: 'sandbox' } }} /></CheckoutPaymentProvider>);
   `,
@@ -378,6 +383,9 @@ try {
     [false, false, false],
   );
   await load();
+  await page.evaluate(() => {
+    window.test.falseUpdatedCleanup = true;
+  });
   await page.getByRole("radio", { name: "Cash App Pay", exact: true }).click();
   await page.getByRole("button", { name: "Cash test" }).click();
   await page.getByRole("button", { name: "Accept suggested address" }).click();
@@ -385,6 +393,8 @@ try {
   await page.getByRole("dialog").getByRole("button", { name: "Cash test" }).click();
   await expect.poll(() => Boolean(releasePay)).toBe(true);
   assert.equal(paymentBody.sourceId, "cash-111.00");
+  assert.equal(await page.evaluate(() => window.test.failedCleanup), true);
+  await expect(page.getByRole("button", { name: "Reload checkout" })).not.toBeVisible();
   assert.equal(payCalls, 1);
   await finishPayment();
   await load();
@@ -401,22 +411,35 @@ try {
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Cash App");
   await page.evaluate(() => window.test.releaseReapproval());
   assert.equal(payCalls, 0);
-  // A fully attached updated-total approval is also bounded; its late token is retired.
+  // A started updated-total approval is bounded; its late token is retired.
   await load();
+  await page.evaluate(() => {
+    window.test.holdUpdatedToken = true;
+    window.test.stuckUpdatedCleanup = true;
+  });
   await page.getByRole("radio", { name: "Cash App Pay", exact: true }).click();
   await page.getByRole("button", { name: "Cash test" }).click();
   await page.getByRole("button", { name: "Accept suggested address" }).click();
   await page.getByRole("button", { name: "Confirm $111.00 and continue" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Cash test" }).waitFor();
+  const updated = page.getByRole("dialog");
+  await expect(updated.getByRole("button", { name: "Cancel checkout" })).toBeVisible();
+  await updated.getByRole("button", { name: "Cash test" }).click();
+  await page.waitForFunction(() => window.test.updatedApprovalStarted === true);
   await page.clock.fastForward(301000);
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
-    "Cash App Pay approval timed out",
+    "Payment approval timed out. Return to checkout and try again.",
   );
   await page.evaluate(() =>
     window.test.updatedCashCallback({
       detail: { tokenResult: { status: "OK", token: "late-cash" } },
     }),
   );
+  assert.equal(payCalls, 0);
+  await page.waitForFunction(() => window.test.completeUpdatedCleanup);
+  await page.getByRole("button", { name: "Return to checkout" }).click();
+  await page.clock.fastForward(3100);
+  await page.getByRole("button", { name: "Reload checkout" }).waitFor();
+  await page.evaluate(() => window.test.completeUpdatedCleanup(true));
   assert.equal(payCalls, 0);
   // Wallet details remain private to this attempt while the processing overlay stays open.
   await load();

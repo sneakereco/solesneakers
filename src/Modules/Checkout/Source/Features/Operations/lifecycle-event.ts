@@ -8,6 +8,9 @@ const events = [
   "application_error",
   "checkout_request",
   "checkout_phase",
+  "checkout_dependency",
+  "checkout_diagnostic_write_failed",
+  "checkout_diagnostic_maintenance_failed",
   "checkout_browser",
   "checkout_address_validation",
   "checkout_gateway_call",
@@ -202,6 +205,9 @@ const outcomes = [
   "completed",
   "degraded",
   "observed",
+  "delayed",
+  "timed_out",
+  "retired",
   "recovery_fallback",
   "canceled",
 ] as const;
@@ -338,6 +344,10 @@ function safeFields(v: Record<string, unknown>) {
       v.alert,
     ),
     phase: member(diagnosticPhases, v.phase),
+    dependency:
+      event === "checkout_dependency"
+        ? member(["database", "provider"] as const, v.dependency)
+        : undefined,
     errorType: member(errorTypes, v.errorType),
     errorCode: member(errorCodes, v.errorCode),
     sdkStage: member(sdkStages, v.sdkStage),

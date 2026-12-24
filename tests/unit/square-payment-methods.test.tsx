@@ -1,5 +1,6 @@
 jest.mock("next/navigation", () => ({ useRouter: () => ({ replace: jest.fn() }) }));
 
+import { CheckoutPaymentDialog } from "@/components/checkout/CheckoutPaymentDialog";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
@@ -37,6 +38,30 @@ const merchandiseQuote = {
 };
 
 describe("SquarePaymentMethods", () => {
+  it("offers local cancellation only before submission, even when confirmation is delayed", () => {
+    const waiting = renderToStaticMarkup(
+      <CheckoutPaymentDialog
+        open
+        progress={{
+          stage: "awaiting_customer_approval",
+          provider: "Afterpay",
+          delayed: true,
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(waiting).toContain("Still waiting for Afterpay approval");
+    expect(waiting).toContain("Cancel approval");
+    const submitting = renderToStaticMarkup(
+      <CheckoutPaymentDialog
+        open
+        progress={{ stage: "submitting" }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(submitting).not.toContain("Cancel");
+    expect(submitting).toContain("Don't submit".replace("'", "&#x27;"));
+  });
   it("does not register shipping callbacks for pickup wallets", () => {
     const request = { addEventListener: jest.fn() };
     bindWalletShippingContact(request, jest.fn(), undefined, "pickup");

@@ -2878,6 +2878,7 @@ export type Database = {
         Args: { p_limit?: number; p_page?: number; p_status?: string }
         Returns: Json
       }
+      maintain_checkout_diagnostic_events: { Args: never; Returns: string }
       mark_checkout_expiry: { Args: { p_order_id: string }; Returns: Json }
       oldest_checkout_recovery_due_ms: { Args: never; Returns: number }
       preview_inventory_sale: {
@@ -2967,6 +2968,7 @@ export type Database = {
         }
         Returns: string
       }
+      record_checkout_diagnostic_event: { Args: { p_event: Json }; Returns: boolean }
       record_checkout_payment_outcome: {
         Args: {
           p_attempt_id: string

@@ -47,6 +47,7 @@ export async function runCheckoutBrowserChecks(gate, flags = []) {
         [3, "ux-checkout"],
         [3, "ux-receipt-authority"],
         [4, "ux-account-auth"],
+        [4, "checkout-next-handoff"],
       ].map(([shard, name]) => [shard, name, ["tests/browser/" + name + ".mjs"]]),
     ],
     flags,

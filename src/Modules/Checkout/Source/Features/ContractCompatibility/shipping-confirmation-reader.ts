@@ -13,19 +13,19 @@ export type ShippingConfirmationScope = {
   address: ShippingAddress;
 };
 
-export function verifyCompatibleShippingConfirmation(
+export function readShippingConfirmationExpiry(
   token: string,
   scope: ShippingConfirmationScope,
   secret: string,
   now: Date,
-): boolean {
+): Date | null {
   const match = /^(?:(v2)\.)?(\d{13})\.([a-f0-9]{64})$/.exec(token);
   if (!match) {
-    return false;
+    return null;
   }
   const expires = Number(match[2]);
   if (expires <= now.getTime() || expires > now.getTime() + 10 * 60 * 1000) {
-    return false;
+    return null;
   }
   if (!secret) {
     throw new Error("shipping_confirmation_secret_missing");
@@ -45,5 +45,16 @@ export function verifyCompatibleShippingConfirmation(
       ]),
     )
     .digest();
-  return timingSafeEqual(Buffer.from(match[3], "hex"), signature);
+  return timingSafeEqual(Buffer.from(match[3], "hex"), signature)
+    ? new Date(expires)
+    : null;
+}
+
+export function verifyCompatibleShippingConfirmation(
+  token: string,
+  scope: ShippingConfirmationScope,
+  secret: string,
+  now: Date,
+): boolean {
+  return readShippingConfirmationExpiry(token, scope, secret, now) !== null;
 }

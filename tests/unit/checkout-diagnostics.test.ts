@@ -1,4 +1,12 @@
-import { NextRequest } from "next/server";
+jest.mock("next/server", () => ({
+  ...jest.requireActual("next/server"),
+  after: jest.fn(),
+}));
+jest.mock("@/lib/supabase/service-role", () => ({
+  createSupabaseAdminClient: () => ({ rpc: mockRpc }),
+}));
+const mockRpc = jest.fn();
+import { NextRequest, after } from "next/server";
 import { POST } from "@/app/api/checkout/diagnostics/route";
 import {
   createCheckoutDiagnostics,
@@ -107,10 +115,42 @@ it("retains phase and cancellation evidence once per interaction", () => {
     ["identity", "observed"],
     ["identity", "completed"],
     ["review", "completed"],
+    ["tokenize", "observed"],
     ["tokenize", "canceled"],
   ]);
   expect(new Set(rows.map((row) => row.interactionId)).size).toBe(1);
 });
+
+it.each(["timed_out", "retired"] as const)(
+  "retains %s through the endpoint and sink",
+  async (outcome) => {
+    const fetcher = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const info = jest.spyOn(console, "info").mockImplementation(() => {});
+    const tracker = createCheckoutDiagnostics("cashAppPay");
+    tracker.phase("tokenize");
+    tracker.delayed();
+    tracker.finish(outcome);
+    for (const [index, expected] of ["observed", "delayed", outcome].entries()) {
+      const body = fetcher.mock.calls[index + 2][1]!.body as string;
+      expect(
+        (
+          await POST(
+            new NextRequest("https://shop.test/api/checkout/diagnostics", {
+              method: "POST",
+              body,
+            }),
+          )
+        ).status,
+      ).toBe(204);
+      expect(JSON.parse(info.mock.calls.at(-1)![0])).toMatchObject({
+        phase: "tokenize",
+        outcome: expected,
+      });
+    }
+  },
+);
 
 it("records bounded address choices and reserves a terminal event after repeated reviews", () => {
   const fetcher = jest
@@ -399,3 +439,100 @@ it.each([
     expect(JSON.stringify(info.mock.calls)).not.toContain("PRIVATE_MARKER");
   },
 );
+
+it("drops untrusted outcome claims, availability starts and floods before durable work", async () => {
+  jest.spyOn(Date, "now").mockReturnValue(180000);
+  const enqueue = jest.mocked(after);
+  enqueue.mockClear();
+  const send = (extra: object = {}, ip = "203.0.113.40") =>
+    POST(
+      new NextRequest("https://shop.test/api/checkout/diagnostics", {
+        method: "POST",
+        headers: { "x-vercel-forwarded-for": ip },
+        body: JSON.stringify({
+          ...observation,
+          interactionId: crypto.randomUUID(),
+          ...extra,
+        }),
+      }),
+    );
+  expect((await send({ kind: "submission", outcome: "succeeded" })).status).toBe(400);
+  expect((await send({ phase: "create", outcome: "observed" })).status).toBe(204);
+  expect((await send({}, "")).status).toBe(204);
+  expect(enqueue).not.toHaveBeenCalled();
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  for (let i = 0; i < 60; i++) expect((await send()).status).toBe(204);
+  expect(enqueue).toHaveBeenCalledTimes(24);
+  expect((await send({}, "203.0.113.41")).status).toBe(204);
+  expect(enqueue).toHaveBeenCalledTimes(25);
+});
+it("bounds a stalled body read even when cancellation stalls", async () => {
+  jest.useFakeTimers();
+  try {
+    const cancel = jest.fn(() => new Promise<void>(() => {}));
+    const req = {
+      body: new ReadableStream({ cancel }),
+      headers: new Headers(),
+    } as NextRequest;
+    const result = POST(req);
+    await jest.advanceTimersByTimeAsync(1100);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect((await result).status).toBe(408);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it("persists browser evidence only as an observation without raw headers or supplied authority", async () => {
+  jest.mocked(after).mockClear();
+  jest.spyOn(console, "warn").mockImplementation(() => {});
+  const interactionId = crypto.randomUUID();
+  const body = {
+    ...observation,
+    interactionId,
+    sdkStage: "tokenize",
+    addressResult: "suggestion",
+    addressAction: "accepted_suggestion",
+  };
+  mockRpc.mockReturnValue({
+    abortSignal: () => Promise.resolve({ data: true, error: null }),
+  });
+  const response = await POST(
+    new NextRequest("https://shop.test/api/checkout/diagnostics", {
+      method: "POST",
+      headers: {
+        "x-vercel-forwarded-for": "203.0.113.86",
+        "user-agent": "Safari/18 Instagram PRIVATE",
+        cookie: "PRIVATE",
+      },
+      body: JSON.stringify(body),
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(mockRpc).not.toHaveBeenCalled();
+  await (jest.mocked(after).mock.calls[0][0] as () => Promise<void>)();
+  expect(mockRpc).toHaveBeenCalledWith("record_checkout_diagnostic_event", {
+    p_event: expect.objectContaining({
+      ...body,
+      kind: "browser",
+      browserFamily: "safari",
+      browserContainer: "instagram",
+    }),
+  });
+  expect(JSON.stringify(mockRpc.mock.calls)).not.toMatch(
+    /PRIVATE|203\.0\.113|orderId|attemptId/,
+  );
+});
+it("bounds runtime-only evidence when interaction IDs or trusted IPs are missing", async () => {
+  jest.spyOn(Date, "now").mockReturnValue(240000);
+  const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  for (let i = 0; i < 60; i++) {
+    const result = await POST(
+      new NextRequest("https://shop.test/api/checkout/diagnostics", {
+        method: "POST",
+        body: JSON.stringify(observation),
+      }),
+    );
+    expect(result.status).toBe(204);
+  }
+  expect(warn).toHaveBeenCalledTimes(24);
+});

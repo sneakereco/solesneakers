@@ -1,3 +1,4 @@
+import { scheduleDiagnosticMaintenance } from "@/Modules/Checkout/Source/Features/Operations/diagnostic-maintenance";
 import { recordWorkerHeartbeat } from "@/Modules/Checkout/Source/Features/Operations/health-snapshot";
 import { scheduleAnalyticsDrain } from "@/Modules/Analytics/Source/Features/EventDelivery/delivery-runtime";
 import type { NextRequest } from "next/server";
@@ -31,6 +32,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       recoverySettings,
       createCheckoutRecoveryDependencies(db),
     );
+    scheduleDiagnosticMaintenance();
     if (result.done > 0) scheduleAnalyticsDrain();
     await recordWorkerHeartbeat(db, "recovery");
     return Response.json(

@@ -33,7 +33,11 @@ const result = await build({
               host.replaceChildren(button);
             }
           },
-          async destroy() { if (name === 'applePay' && test.appleCleanupFailure) throw Object.assign(new Error('PRIVATE_CLEANUP'), { name: 'PaymentMethodAlreadyDestroyedError' }); host?.replaceChildren(); return true; },
+          async destroy() {if(name==='cashAppPay'&&test.cashCleanup){
+            test.cashDestroyed=true;
+            if(test.cashCleanup==="false")return false;
+            return new Promise(resolve=>test.resolveCashDestroy=resolve);
+          } if(name==='applePay'&&test.stuckCleanup)return new Promise(()=>{}); if (name === 'applePay' && test.appleCleanupFailure) throw Object.assign(new Error('PRIVATE_CLEANUP'), { name: 'PaymentMethodAlreadyDestroyedError' }); host?.replaceChildren(); return true; },
           addEventListener(event, listener) { if (name === "cashAppPay") { test.cashCallback = listener; test.cashOptions = options; } },
           async tokenize() { test.tokenizeCalls = (test.tokenizeCalls || 0) + 1; test.lastTokenized = name; test.lastRequest = request?.options; if (test.holdToken) return new Promise(resolve => test.resolveToken = resolve); return test.tokenResult ?? { status: 'CANCEL' }; },
         };
@@ -201,6 +205,13 @@ try {
   assert.equal(counts.cashAppPay, 1);
   await page.getByRole("radio", { name: "Cash App Pay", exact: true }).click();
   await page.getByRole("button", { name: "cashAppPay", exact: true }).waitFor();
+  await change({ recoveryRequired: true });
+  assert.equal(
+    await page.evaluate(() => window.paymentTest.cashOptions.shouldTokenize()),
+    false,
+    "An unresolved submission must not permit another Cash App approval",
+  );
+  await change({ recoveryRequired: false });
   await page.getByText("Use a different billing address", { exact: true }).click();
   assert.equal(
     await page.evaluate(() => window.paymentTest.cashOptions.shouldTokenize()),
@@ -211,7 +222,8 @@ try {
       detail: { tokenResult: { status: "OK", token: "test" } },
     }),
   );
-  await page.getByRole("alert").first().waitFor();
+  // An unsolicited SDK callback cannot start an interaction or open a payment error.
+  assert.equal(await page.getByRole("dialog").isVisible(), false);
   assert.equal(await page.evaluate(() => window.paymentTest.prepareCalls), 0);
   await page.getByText("Same as shipping address", { exact: true }).click();
   assert.equal(
@@ -582,6 +594,59 @@ try {
   assert.equal(await page.evaluate(() => window.paymentTest.tokenizeCalls || 0), 0);
   assert.equal(await page.getByRole("button", { name: "Open Afterpay" }).count(), 0);
 
+  // A quote change retires even a never-settling SDK, and broken cleanup
+  // must not enable another approval on the unresolved Apple Pay instance.
+  await page.goto("http://checkout.test/checkout");
+  await page.addScriptTag({ content: result.outputFiles[0].text });
+  await page.getByText("Secure card fields", { exact: true }).waitFor();
+  await change({ quote: exact, shippingAddress: address });
+  await page.evaluate(() => {
+    window.paymentTest.holdToken = true;
+    window.paymentTest.stuckCleanup = true;
+  });
+  await page.clock.install();
+  await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
+  await page.waitForFunction(() => window.paymentTest.resolveToken);
+  await change({ quote: { ...exact, quoteFingerprint: "d".repeat(64) } });
+  await page.getByRole("button", { name: "Return to checkout" }).click();
+  await page.clock.fastForward(3100);
+  await page.getByRole("button", { name: "Reload checkout" }).waitFor();
+  await page.evaluate(() =>
+    window.paymentTest.resolveToken({ status: "OK", token: "late" }),
+  );
+  assert.equal(await page.evaluate(() => window.paymentTest.prepareCalls), 0);
+  assert.equal(await page.evaluate(() => window.paymentTest.counts.applePay), 1);
+
+  for (const cleanup of ["false", "pending"]) {
+    await page.goto("http://checkout.test/checkout");
+    await page.addScriptTag({ content: result.outputFiles[0].text });
+    await page.getByText("Secure card fields", { exact: true }).waitFor();
+    await change({ quote: exact, shippingAddress: address });
+    await page.getByRole("radio", { name: "Cash App Pay", exact: true }).click();
+    await page.getByRole("button", { name: "cashAppPay", exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate((cleanup) => {
+        const test = window.paymentTest;
+        test.cashCleanup = cleanup;
+        test.oldCallback = test.cashCallback;
+        return test.cashOptions.shouldTokenize();
+      }, cleanup),
+      true,
+    );
+    await change({ quote: { ...exact, quoteFingerprint: "d".repeat(64) } });
+    await page.waitForFunction(() => window.paymentTest.cashDestroyed);
+    await page.getByRole("button", { name: "Return to checkout" }).click();
+    await page.clock.fastForward(3100);
+    await page.getByRole("button", { name: "Reload checkout" }).waitFor();
+    await page.evaluate(() => {
+      window.paymentTest.resolveCashDestroy?.(true);
+      window.paymentTest.oldCallback({
+        detail: { tokenResult: { status: "OK", token: "retired" } },
+      });
+    });
+    assert.equal(await page.evaluate(() => window.paymentTest.prepareCalls), 0);
+  }
+
   // Cash App remains loading until its authorized token is submitted for payment.
   const cashAppPayment = Promise.withResolvers();
   await page.route("**/api/checkout/pay", cashAppPayment.resolve);
@@ -720,10 +785,9 @@ try {
       true,
     );
     await applePage.evaluate(() => window.paymentTest.change({ recoveryRequired: true }));
-    assert.equal(
-      await applePage.getByRole("button", { name: "Retry Apple Pay" }).isDisabled(),
-      true,
-    );
+    await expect(
+      applePage.getByRole("button", { name: "Retry Apple Pay" }),
+    ).toBeDisabled();
     assert.equal(
       await applePage.getByRole("button", { name: "Copy store link" }).count(),
       0,

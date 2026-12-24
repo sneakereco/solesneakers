@@ -906,6 +906,9 @@ async function copiedCheckout(f, missingOriginal) {
 const cases = {
   async lostPayment(f) {
     for (const mode of ["drop", "headers", "body", "unreadable"]) {
+      const readsBefore = f.statusCalls;
+      const permitsBefore = f.permitCalls;
+      const paysBefore = f.payCalls;
       f.orderHold = gate();
       const p = await controlledPost(f, "submit", mode);
       await p.clock.fastForward(16000);
@@ -914,11 +917,12 @@ const cases = {
       await expect(p).toHaveURL(
         /checkout\/processing\?orderId=71111111-1111-4111-8111-111111111111/,
       );
-      await expect.poll(() => f.statusQueries?.length ?? 0).toBeGreaterThan(0);
+      await expect.poll(() => f.statusCalls - readsBefore).toBe(1);
       const key = await p.evaluate(() =>
         sessionStorage.getItem("checkout_idempotency_key"),
       );
       assert.ok(key);
+      assert.equal(key, f.prepareCalls.at(-1).idempotencyKey);
       await p.clock.fastForward(61000);
       await expect(p.getByText(/before paying again/)).toBeVisible();
       await p.evaluate(() => window.releasePost?.());
@@ -928,7 +932,20 @@ const cases = {
         );
       await p.getByRole("button", { name: "Check order status" }).click();
       f.orderHold.resolve();
-      await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toBeVisible();
+      if (mode === "body") {
+        await expect(
+          p.getByRole("heading", { name: "Order details unavailable" }),
+        ).toBeVisible();
+        await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toHaveCount(0);
+        assert.equal(await p.evaluate(() => window.cart.itemCount), 1);
+        assert.equal(f.statusCalls - readsBefore, 1);
+      } else {
+        await expect(p.getByRole("heading", { name: "Order Confirmed!" })).toBeVisible();
+        await expect.poll(() => p.evaluate(() => window.cart.itemCount)).toBe(0);
+        assert.equal(f.statusCalls - readsBefore, 2);
+      }
+      assert.equal(f.permitCalls - permitsBefore, 1);
+      assert.equal(f.payCalls - paysBefore, 1);
       assert.equal(
         await p.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
         mode === "body" ? "new-attempt" : null,
@@ -999,8 +1016,14 @@ const cases = {
         await p.waitForFunction(() => window.postCount === 1);
         await p.clock.runFor(16001);
         await expect(p.getByRole("dialog").getByRole("alert")).toContainText(
-          /try again|original order/i,
+          stage === "submit"
+            ? /check your order status before paying again/i
+            : /try again/i,
         );
+        if (stage === "submit")
+          await expect(
+            p.getByRole("button", { name: "Check order status" }),
+          ).toBeVisible();
         await p.evaluate(() => window.releasePost());
         assert.equal(
           await p.evaluate(() => window.tokenCalls || 0),
@@ -1011,8 +1034,16 @@ const cases = {
           await p.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
           key,
         );
-        await p.getByRole("dialog").getByRole("button").last().click();
+        await p.getByRole("button", { name: "Return to checkout" }).click();
         await expect(p.getByLabel("Name on card")).toHaveValue("Buyer");
+        if (stage === "submit") {
+          const reads = f.statusCalls;
+          await p.getByRole("button", { name: "Check original order" }).click();
+          await expect.poll(() => f.statusCalls).toBeGreaterThan(reads);
+          await expect(p).toHaveURL(/orderId=71111111-1111-4111-8111-111111111111/);
+          assert.equal(f.payCalls - beforePay, 1);
+          assert.equal(await p.evaluate(() => window.postCount), 1);
+        }
         await p.close();
       }
   },
@@ -1467,11 +1498,12 @@ const cases = {
       () =>
         !document.querySelector("aside dl")?.getAttribute("aria-busy")?.includes("true"),
     );
-    assert.equal(await p.evaluate(() => Boolean(window.cashMethods[0].destroyed)), false);
-    assert.equal(
-      await p.evaluate(() => document.querySelector("dialog").matches(":modal")),
-      false,
+    await p.waitForFunction(() => window.cashMethods[0].destroyed);
+    await expect(p.getByRole("dialog").getByRole("alert")).toContainText(
+      /checkout changed/i,
     );
+    assert.equal(f.prepareCalls.length, 0);
+    assert.equal(f.payCalls, 0);
     await p.evaluate(() =>
       window.cashMethods[0].complete({
         detail: { tokenResult: { status: "OK", token: "expired-approval" } },

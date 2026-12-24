@@ -291,7 +291,15 @@ test("explicit reset creates new units and preserves the bound association for r
   await page.getByRole("button", { name: "Reset this saved cart" }).click();
   await page.getByRole("button", { name: "Confirm reset" }).click();
   await expect(page.getByRole("heading", { name: "Your cart is empty" })).toBeVisible();
+  await page.waitForFunction(() => window.testCart.items.length === 0);
   await page.evaluate((row) => window.testCart.addItem(row), other);
+  await page.waitForFunction(
+    (row) =>
+      window.testCart.items.some(
+        (item) => item.variantId === row.variantId && item.quantity === row.quantity,
+      ),
+    other,
+  );
   await expect(page.getByRole("heading", { name: "Court" })).toBeVisible();
   const outcome = await page.evaluate(async ({ attemptKey, orderId, expectedItems }) => {
     const cart = window.testCart;
@@ -334,7 +342,15 @@ test("reset retires an unbound start, refuses its late bind and permits a fresh 
   await page.getByRole("button", { name: "Reset this saved cart" }).click();
   await page.getByRole("button", { name: "Confirm reset" }).click();
   await expect(page.getByRole("heading", { name: "Your cart is empty" })).toBeVisible();
+  await page.waitForFunction(() => window.testCart.items.length === 0);
   await page.evaluate((row) => window.testCart.addItem(row), other);
+  await page.waitForFunction(
+    (row) =>
+      window.testCart.items.some(
+        (item) => item.variantId === row.variantId && item.quantity === row.quantity,
+      ),
+    other,
+  );
   await expect(page.getByRole("heading", { name: "Court" })).toBeVisible();
   const result = await page.evaluate(async ({ attemptKey, expectedItems, captureId }) => {
     const cart = window.testCart;

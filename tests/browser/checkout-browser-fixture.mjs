@@ -74,7 +74,7 @@ before(async () => {
  import Receipt from "./src/app/checkout/success/page";
  import Cancel from "./src/app/checkout/cancel/page";
  import {usePathname} from "next/navigation";
- function App(){const path=usePathname();const cart=useCart();useLayoutEffect(()=>{window.cart=cart});return <Layout><ObserveGrant/>{path.endsWith("processing")?<Processing/>:path.endsWith("success")?<Receipt/>:path.endsWith("cancel")?<Cancel/>:<CheckoutClient initialData={{ownerId:window.fixtureOwner??null,isGuest:!window.fixtureOwner,customer:{email:sessionStorage.getItem("fixtureEmail")??"buyer@example.test",address:${JSON.stringify(address)}},paymentConfig:{applicationId:"test",locationId:"test",environment:"sandbox"}}}/>}</Layout>}
+ function App(){const path=usePathname();const cart=useCart();window.observeFixtureCart?.(cart);useLayoutEffect(()=>{window.cart=cart});return <Layout><ObserveGrant/>{path.endsWith("processing")?<Processing/>:path.endsWith("success")?<Receipt/>:path.endsWith("cancel")?<Cancel/>:<CheckoutClient initialData={{ownerId:window.fixtureOwner??null,isGuest:!window.fixtureOwner,customer:{email:sessionStorage.getItem("fixtureEmail")??"buyer@example.test",address:${JSON.stringify(address)}},paymentConfig:{applicationId:"test",locationId:"test",environment:"sandbox"}}}/>}</Layout>}
  const user=window.fixtureOwner?{id:window.fixtureOwner,email:"buyer@example.test"}:null;
  createRoot(document.getElementById("root")).render(<SessionProvider initialUser={user} initialRole={user?"customer":null}><CartProvider userId={user?.id}><App/></CartProvider></SessionProvider>);
  `,

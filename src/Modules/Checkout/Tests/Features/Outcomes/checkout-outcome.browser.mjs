@@ -12,6 +12,17 @@ import {
   receipt,
 } from "../../../../../../tests/browser/checkout-browser-fixture.mjs";
 
+async function checkOriginalFromReadyCheckout(page) {
+  // This setup expects a healthy cart. Its startup recovery notice is replaced by
+  // the ready form, which must receive exactly one keyboard action.
+  const recover = page
+    .locator("[data-checkout]")
+    .getByRole("button", { name: "Check original order" });
+  await expect(recover).toBeVisible();
+  await recover.press("Enter");
+  return recover;
+}
+
 test("actual submit retains original capture and dialog through an unresolved payment and authorized receipt", async (t) => {
   const { flow, open } = await fixture(t);
   flow.holdPay = true;
@@ -163,6 +174,52 @@ test("receipt denial and newly supplied guest token isolate separate tabs and pr
   assert.equal(await page.getByText("Order Details", { exact: true }).count(), 0);
   assert.deepEqual([flow.prepares.length, flow.permits, flow.pays], [0, 0, 0]);
 });
+for (const unreadable of [false, true]) {
+  test(
+    "standalone processing link preserves independent authorization with " +
+      (unreadable ? "unreadable storage" : "an unrelated checkout"),
+    async (t) => {
+      const { ctx, open, flow } = await fixture(t, {
+        owner: null,
+        initialStatus: (url) =>
+          url.searchParams.get("token") === "historical" ? receipt : 403,
+      });
+      await ctx.addInitScript((unreadable) => {
+        sessionStorage.setItem("checkout_idempotency_key", "new-attempt");
+        sessionStorage.setItem("checkout_cart_fingerprint", "new-cart");
+        sessionStorage.setItem("rdk_guest_order_id", "newer");
+        sessionStorage.setItem("rdk_guest_order_token", "keep-me");
+        if (unreadable) {
+          const get = Storage.prototype.getItem;
+          Storage.prototype.getItem = function (key) {
+            if (this === sessionStorage && key === "checkout_idempotency_key")
+              throw new Error("storage unavailable");
+            return get.call(this, key);
+          };
+          window.restoreFinancialRead = () => {
+            Storage.prototype.getItem = get;
+          };
+        }
+      }, unreadable);
+      const page = await open(
+        "/checkout/processing?orderId=" + order + "&token=historical",
+      );
+      await page.waitForURL("**/checkout/success?**");
+      await expect(page.getByText("Order Confirmed!")).toBeVisible();
+      await page.waitForFunction(() => window.cart?.isReady);
+      await page.evaluate(() => window.restoreFinancialRead?.());
+      assert.deepEqual(flow.gets, ["?token=historical"]);
+      assert.deepEqual([flow.prepares.length, flow.permits, flow.pays], [0, 0, 0]);
+      const saved = await state(page);
+      assert.equal(saved.key, "new-attempt");
+      assert.equal(saved.fingerprint, "new-cart");
+      assert.equal(saved.token, "keep-me");
+      assert.equal(saved.device, null);
+      assert.deepEqual(saved.items, [2]);
+    },
+  );
+}
+
 test("receipt on changing account ignores an old GET and clears order facts for invalid new replies", async (t) => {
   const { open, flow } = await fixture(t);
   flow.holdStatus = true;
@@ -290,8 +347,22 @@ for (const missing of [false, true])
           localStorage.removeItem("rdk_cart_user_buyer:purchase-v1"),
         );
       await page.reload();
-      await page.getByRole("button", { name: "Check original order" }).press("Enter");
-      await page.getByText("Order Confirmed!").waitFor();
+      const recover = await checkOriginalFromReadyCheckout(page);
+      try {
+        await page.getByText("Order Confirmed!").waitFor();
+      } catch (cause) {
+        t.diagnostic(
+          JSON.stringify({
+            path: new URL(page.url()).pathname,
+            prepares: flow.prepares.length,
+            reads: flow.gets.length,
+            permits: flow.permits,
+            payments: flow.pays,
+            originalActionPresent: await recover.isVisible(),
+          }),
+        );
+        throw cause;
+      }
       assert.deepEqual(
         flow.prepares.map((p) => p.idempotencyKey),
         [key, key],
@@ -724,11 +795,11 @@ test("actual withdrawn stored guest access retires the original in-flight status
   flow.holdStatus = false;
   await replaceStoredGuest(page);
   flow.releaseStatus();
-  await expect.poll(() => flow.gets.length).toBe(2);
+  // This was a live guest handoff. Revocation cannot silently switch authority.
   await page.getByText("Order details unavailable").waitFor();
   assert.deepEqual(
     flow.gets.map((query) => new URLSearchParams(query).get("token")),
-    ["from-prepare", null],
+    ["from-prepare"],
   );
   assert.equal(await page.getByText("Order Confirmed!").count(), 0);
   assert.deepEqual(await state(page), { ...initial, token: "new-token" });
@@ -762,6 +833,10 @@ test("receipt withdrawn stored guest access revokes queued account Cart consumpt
   flow.status = 401;
   await replaceStoredGuest(page);
   await expect.poll(() => flow.gets.length).toBe(2);
+  assert.deepEqual(
+    flow.gets.map((query) => new URLSearchParams(query).get("token")),
+    ["from-prepare", null],
+  );
   await page.getByText("Order details unavailable").waitFor();
   await releaseCartLock(page);
   assert.deepEqual(await state(page), { ...initial, token: "new-token" });
@@ -844,7 +919,10 @@ test("actual transient guest access retires when its stored replacement is withd
   await replaceStoredGuest(page);
   flow.releaseStatus();
   await page.getByText("Order details unavailable").waitFor();
-  assert.equal(new URLSearchParams(flow.gets.at(-1)).get("token"), null);
+  assert.deepEqual(
+    flow.gets.map((query) => new URLSearchParams(query).get("token")),
+    ["from-prepare"],
+  );
   assert.deepEqual((await state(page)).items, [2]);
   assert.equal((await state(page)).key, flow.prepares[0].idempotencyKey);
 });
@@ -1003,7 +1081,8 @@ for (const missing of [false, true])
         );
       await page.reload();
       flow.prepareFailure = 409;
-      await submit(page);
+      await checkOriginalFromReadyCheckout(page);
+      await expect.poll(() => flow.prepares.length).toBe(2);
       await page.getByText(/We could not find your original order/).waitFor();
       assert.equal((await state(page)).key, key);
       await expect(
@@ -1180,8 +1259,23 @@ for (const missing of [false, true])
         );
       await page.reload();
       flow.terminalOriginal = true;
-      await submit(page);
-      await page.getByText("Order Confirmed!").waitFor();
+      await checkOriginalFromReadyCheckout(page);
+      try {
+        await page.getByText("Order Confirmed!").waitFor();
+      } catch (cause) {
+        const observations = {
+          path: new URL(page.url()).pathname,
+          prepares: flow.prepares.length,
+          reads: flow.gets.length,
+          permits: flow.permits,
+          payments: flow.pays,
+          alerts: await page.getByRole("alert").allTextContents(),
+        };
+        throw new Error(
+          `Original receipt did not appear: ${JSON.stringify(observations)}`,
+          { cause },
+        );
+      }
       assert.deepEqual(
         flow.prepares.map((p) => p.idempotencyKey),
         [key, key],
@@ -1190,7 +1284,22 @@ for (const missing of [false, true])
         [flow.reservations.size, flow.gets.length, flow.permits, flow.pays],
         [1, 1, 0, 0],
       );
-      assert.deepEqual((await state(page)).items, missing ? [2] : []);
+      // Verified receipt display precedes asynchronous Cart consumption. Observe
+      // the durable receipt and the rendered cart without triggering another action.
+      const receiptRecorded = () =>
+        page.evaluate((id) => {
+          const proofs = JSON.parse(
+            localStorage.getItem("rdk_cart_user_buyer:purchase-v1") ?? "[]",
+          );
+          return proofs.some(
+            (proof) => proof.orderId === id && proof.stage === "receipt",
+          );
+        }, order);
+      if (missing) assert.equal(await receiptRecorded(), false);
+      else await expect.poll(receiptRecorded).toBe(true);
+      await expect
+        .poll(async () => (await state(page)).items)
+        .toEqual(missing ? [2] : []);
     },
   );
 
@@ -1308,17 +1417,32 @@ for (const change of ["replace", "withdraw", "ABA", "read ABA"]) {
       });
       flow.holdStatus = true;
       const page = await open();
+      await page.evaluate(() => {
+        const held = Promise.withResolvers();
+        const wrappers = new WeakMap();
+        // The provider publishes a new context object on each render. Hold the
+        // actual consumer callback for every published object until the grant changes.
+        window.observeFixtureCart = (cart) => {
+          const consume = cart.consumeConfirmedPurchase;
+          if (!wrappers.has(consume)) {
+            const wrapped = async (...args) => {
+              window.releaseGuestConsume = held.resolve;
+              await held.promise;
+              return consume(...args);
+            };
+            wrappers.set(consume, wrapped);
+            wrappers.set(wrapped, wrapped);
+          }
+          cart.consumeConfirmedPurchase = wrappers.get(consume);
+        };
+        if (window.cart) window.observeFixtureCart(window.cart);
+      });
       await denyFreshGuestGrant(page);
       await submit(page);
       await expect.poll(() => !!flow.releaseStatus).toBe(true);
-      const prior = await page.evaluate(() => {
-        const consume = window.cart.consumeConfirmedPurchase;
-        window.cart.consumeConfirmedPurchase = async (...args) => {
-          await new Promise((resolve) => (window.releaseGuestConsume = resolve));
-          return consume(...args);
-        };
-        return sessionStorage.getItem("rdk_cart_session:purchase-v1");
-      });
+      const prior = await page.evaluate(() =>
+        sessionStorage.getItem("rdk_cart_session:purchase-v1"),
+      );
       flow.holdStatus = false;
       flow.releaseStatus();
       await page.getByText("Order Confirmed!").waitFor();
@@ -1333,7 +1457,7 @@ for (const change of ["replace", "withdraw", "ABA", "read ABA"]) {
       assert.equal(await page.getByText("Order Confirmed!").count(), 0);
       assert.deepEqual(
         flow.gets.map((q) => new URLSearchParams(q).get("token")),
-        ["from-prepare", null],
+        ["from-prepare"],
       );
     },
   );

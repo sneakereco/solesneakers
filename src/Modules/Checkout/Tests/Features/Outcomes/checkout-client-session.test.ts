@@ -1,6 +1,7 @@
 import {
   getOrCreateCheckoutDeviceSessionId,
   observeStoredGuestAccess,
+  observeCheckoutDevice,
   resolveCheckoutAttempt,
   readGuestOrderAccess,
   readPreparedScope,
@@ -70,6 +71,34 @@ describe("checkout client session", () => {
     expect(createId).toHaveBeenCalledTimes(2);
   });
 
+  it("binds the device recorded at dispatch even if storage changes before handoff", () => {
+    const storage = memoryStorage();
+    const initial = getOrCreateCheckoutDeviceSessionId(
+      storage,
+      () => "55555555-5555-4555-8555-555555555555",
+    );
+    const attempt = resolveCheckoutAttempt(
+      "cart",
+      storage,
+      () => "33333333-3333-4333-8333-333333333333",
+    );
+    attempt.commit(null);
+    attempt.requireRecovery(null, "44444444-4444-4444-8444-444444444444");
+    const current = observeCheckoutDevice(null, storage);
+    expect(current()).toBe(true);
+    storage.setItem(
+      "rdk_checkout_device_session_id",
+      "66666666-6666-4666-8666-666666666666",
+    );
+    expect(current()).toBe(false);
+    expect(observeCheckoutDevice(null, storage)()).toBe(false);
+    storage.setItem("rdk_checkout_device_session_id", initial);
+    storage.removeItem("checkout_original_recovery_v1");
+    expect(current()).toBe(true);
+    storage.removeItem("rdk_checkout_device_session_id");
+    expect(current()).toBe(false);
+    expect(storage.getItem("rdk_checkout_device_session_id")).toBeNull();
+  });
   it("keeps one opaque device identifier for the browser session", () => {
     const storage = memoryStorage();
     const createId = jest.fn().mockReturnValue("55555555-5555-4555-8555-555555555555");

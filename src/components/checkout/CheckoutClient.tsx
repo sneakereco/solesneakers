@@ -30,7 +30,11 @@ import { summarizeMerchandise } from "@/Modules/Pricing/Source/Features/ResolveP
 import { CheckoutContactSection } from "@/components/checkout/CheckoutContactSection";
 import { CheckoutDeliverySection } from "@/components/checkout/CheckoutDeliverySection";
 import { CheckoutHeader } from "@/components/checkout/CheckoutHeader";
-import { CheckoutPaymentDialog } from "@/components/checkout/CheckoutPaymentDialog";
+import {
+  CheckoutPaymentDialog,
+  useProcessingHandoff,
+  captureProcessingTarget,
+} from "@/components/checkout/CheckoutPaymentDialog";
 import {
   CheckoutOrderSummary,
   type CheckoutQuoteState,
@@ -38,6 +42,7 @@ import {
 import {
   SquarePaymentMethods,
   CheckoutCartUnavailable,
+  CheckoutConfirmationDelayed,
   type CheckoutPreparationContext,
   type CheckoutPaymentAddress,
   type PaymentMethod,
@@ -75,7 +80,10 @@ import type {
   CheckoutAddressForm,
   CheckoutPageData,
 } from "@/lib/checkout/checkout-page-data";
-import { ShippingAddressValidationError } from "@/lib/checkout/shipping-address-validation";
+import {
+  ShippingAddressValidationError,
+  shippingUnavailableBeforeReservation,
+} from "@/lib/checkout/shipping-address-validation";
 import { z } from "zod";
 import { getCheckoutTrackingContext } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/client";
 import { useCheckoutStart } from "@/Modules/Analytics/Source/Features/VisitorMeasurement/use-checkout-start";
@@ -307,6 +315,7 @@ function OwnerCheckout({
   const router = useRouter();
   const scopes = useCheckoutRegistration();
   const remember = useProcessingCredential();
+  const beginHandoff = useProcessingHandoff();
   const credential = useRef(remember);
   useLayoutEffect(() => {
     credential.current = remember;
@@ -337,7 +346,7 @@ function OwnerCheckout({
       readyScopeAction.current = null;
     };
   }, [isReady, scopeValidationToOrder, initialData.ownerId, scopes]);
-  const { isCurrent } = useSession();
+  const { isCurrent, status } = useSession();
   const [hasOpened, setHasOpened] = useState(false);
   if (isReady && items.length && !hasOpened) setHasOpened(true);
   const [isRedirecting, setIsRedirecting] = useState(false);
@@ -707,6 +716,7 @@ function OwnerCheckout({
 
   async function requestWalletQuote(
     nextAddress: WalletShippingDestination | CheckoutPaymentAddress,
+    current?: () => boolean,
   ) {
     const requestId = requestSequence.current;
     const quote = await requestCheckoutQuote(
@@ -717,7 +727,7 @@ function OwnerCheckout({
       },
       items,
     ).catch((error: unknown) => {
-      if (error instanceof CheckoutCartPriceChanged)
+      if (error instanceof CheckoutCartPriceChanged && (!current || current()))
         reconcileChangedQuote(error, requestId);
       throw error;
     });
@@ -729,8 +739,12 @@ function OwnerCheckout({
     return quote;
   }
 
-  async function quoteWalletShippingDestination(nextAddress: WalletShippingDestination) {
+  async function quoteWalletShippingDestination(
+    nextAddress: WalletShippingDestination,
+    current?: () => boolean,
+  ) {
     await requireOwner();
+    if (current && !current()) throw Error("Apple Pay approval has ended.");
     if (originalRetry) {
       assertOriginalRetryCurrent();
       const originalAddress = originalRetry.payload.shippingAddress;
@@ -744,7 +758,7 @@ function OwnerCheckout({
         throw Error("Use the original shipping address for this payment.");
       return { quote: originalRetry.quote };
     }
-    const nextQuote = await requestWalletQuote(nextAddress);
+    const nextQuote = await requestWalletQuote(nextAddress, current);
     if (nextQuote.completeness !== "exact") {
       throw new Error("Unable to calculate shipping for this destination.");
     }
@@ -1070,6 +1084,7 @@ function OwnerCheckout({
       }
       setNeedsRecovery(true);
     }
+    const dispatchStarted = Date.now();
     const { response, data } = await postCheckoutJson(
       context?.sourceId && !attempt.recoveryOnly
         ? "/api/checkout/submit"
@@ -1084,9 +1099,7 @@ function OwnerCheckout({
     ).catch(() => {
       attempt.requireRecovery();
       setNeedsRecovery(true);
-      throw Error(
-        "Payment confirmation is taking longer than expected. Check your original order status before trying another payment.",
-      );
+      throw new CheckoutConfirmationDelayed(Date.now() - dispatchStarted >= 15_000);
     });
     await requireOwner();
     if (
@@ -1198,7 +1211,21 @@ function OwnerCheckout({
           "SHIPPING_ADDRESS_UNAVAILABLE",
         ].includes(data?.code)
       ) {
-        if (response.status === 422 && !attempt.resumed) rejectUnsubmitted();
+        if (!attempt.resumed && response.status === 422) rejectUnsubmitted();
+        if (
+          !attempt.resumed &&
+          context?.sourceId &&
+          response.status === 503 &&
+          data.code === shippingUnavailableBeforeReservation.code &&
+          data.paymentState === shippingUnavailableBeforeReservation.paymentState &&
+          data.orderId === undefined &&
+          data.paymentResult === undefined &&
+          !reverified &&
+          currentRetryForm.current === retryFormKey &&
+          (!initialData.isGuest || submittedGrantCurrent()) &&
+          attempt.clearRecovery(null)
+        )
+          rejectUnsubmitted();
         const suggestion = checkoutShippingAddressSchema.safeParse(
           data?.suggestedAddress,
         );
@@ -1359,6 +1386,14 @@ function OwnerCheckout({
   function onProcessing(orderId: string, token?: string) {
     stopCheckoutReplayForPayment();
     credential.current?.(orderId, token);
+    beginHandoff?.(
+      captureProcessingTarget(
+        orderId,
+        initialData.ownerId,
+        token ?? (initialData.isGuest ? readGuestOrderAccess(orderId) : null),
+        "processing",
+      ),
+    );
     setIsRedirecting(true);
   }
 
@@ -1413,7 +1448,10 @@ function OwnerCheckout({
       {canCheckOriginalOrder && checkoutNotice}
     </>
   );
-  if (isRedirecting) return <CheckoutPaymentDialog open={verified} />;
+  if (isRedirecting)
+    return (
+      <CheckoutPaymentDialog open={verified} progress={{ stage: "observing_order" }} />
+    );
   if (isReady && items.length === 0 && !needsRecovery)
     return (
       <main className="mx-auto max-w-2xl px-5 py-16">
@@ -1509,7 +1547,18 @@ function OwnerCheckout({
                   checkoutNotice
                 ))}
               <SquarePaymentMethods
-                reviewOwner={{ verified, isCurrent }}
+                reviewOwner={{
+                  verified,
+                  isCurrent,
+                  ownerId: initialData.ownerId,
+                  checking: status === "checking",
+                  refreshing:
+                    quotePending &&
+                    !stockBlocked &&
+                    !cart.writePending &&
+                    cart.validationStatus !== "error",
+                  basketKey: verified && cartReady ? basketKey : undefined,
+                }}
                 accessSuspended={!isReady}
                 recoveryRequired={needsRecovery}
                 requireOwner={requireOwner}
@@ -1541,6 +1590,7 @@ function OwnerCheckout({
                   if (pending) stopCheckoutReplayForPayment();
                 }}
                 onProcessing={onProcessing}
+                onCheckStatus={checkOriginalOrder}
               >
                 <CheckoutContactSection
                   email={email}

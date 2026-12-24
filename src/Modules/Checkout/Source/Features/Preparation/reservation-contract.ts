@@ -21,5 +21,6 @@ export const reserved = z
 export type ReservationDecision =
   | z.infer<typeof reserved>
   | { kind: "conflict"; conflicts: InventoryConflict[] };
+export class AddressDecisionExpired extends Error {}
 export class PreparationChanged extends Error {}
 export class PreparationRecoveryRequired extends Error {}

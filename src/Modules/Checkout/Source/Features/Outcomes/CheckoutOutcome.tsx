@@ -2,6 +2,7 @@
 import {
   Suspense,
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,7 +11,11 @@ import {
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CheckCircle } from "lucide-react";
-import { CheckoutPaymentDialog } from "@/components/checkout/CheckoutPaymentDialog";
+import {
+  CheckoutPaymentDialog,
+  ProcessingHandoff,
+  type ProcessingTarget,
+} from "@/components/checkout/CheckoutPaymentDialog";
 import { useSession } from "@/contexts/SessionContext";
 import { useCart } from "@/Modules/Cart/Source/Client";
 import { INSTAGRAM_HANDLE, INSTAGRAM_URL } from "@/config/constants/contact";
@@ -32,6 +37,7 @@ type State = {
   signal?: AbortSignal;
 };
 const waiting: State = { state: "waiting" };
+const denied: State = { state: "denied" };
 function subscribe(notify: () => void) {
   window.addEventListener("storage", notify);
   window.addEventListener("checkout-guest-access", notify);
@@ -70,19 +76,50 @@ const messages = {
     "Check your order status or contact support before trying another payment.",
   ],
 };
-function Observation({ entry }: { entry: Entry }) {
+type OutcomeProps = {
+  entry: Entry;
+  original?: ProcessingTarget;
+  onRetryAccess?: () => void;
+};
+function Observation({ entry, original: inline, onRetryAccess }: OutcomeProps) {
+  const handoffContext = useContext(ProcessingHandoff);
+  const begin = handoffContext?.begin;
+  const mounted = handoffContext?.mounted;
   const session = useSession();
   const query = useSearchParams();
   const router = useRouter();
-  const orderId = query.get("orderId");
-  const queryToken = query.get("token") || null;
+  const orderId = inline?.orderId ?? query.get("orderId");
+  const queryToken = inline
+    ? inline.source === "link"
+      ? inline.token
+      : null
+    : query.get("token") || null;
+  const target = handoffContext?.target;
+  const retiredOrder = handoffContext?.retiredOrder;
+  // Match by intent before checking authority. A failed fence on this handoff
+  // must never re-enter as a standalone secure order link.
+  const matched =
+    inline ??
+    (entry !== "cancel" &&
+    target?.orderId === orderId &&
+    ((target.source === "checkout" && !queryToken) || queryToken === target.token)
+      ? target
+      : undefined);
+  const original = matched?.source === "checkout" ? matched : undefined;
   const access = useOutcomeAccess();
   const readToken = useCallback(
     () =>
-      queryToken ??
-      access.credential.read(orderId) ??
-      (orderId ? readGuestOrderAccess(orderId) : null),
-    [queryToken, access, orderId],
+      original
+        ? original.credentialCurrent()
+          ? (original.token ??
+            (original.ownerId ? readGuestOrderAccess(original.orderId) : null))
+          : null
+        : (queryToken ??
+          (retiredOrder === orderId
+            ? null
+            : (access.credential.read(orderId) ??
+              (orderId ? readGuestOrderAccess(orderId) : null)))),
+    [original, queryToken, access, orderId, retiredOrder],
   );
   const token = useSyncExternalStore(
     useCallback(
@@ -103,7 +140,7 @@ function Observation({ entry }: { entry: Entry }) {
     pair: string | null;
   } | null>(null);
   const currentPair = useCallback(() => {
-    const raw = readFinancialPair();
+    const raw = original ? original.currentPair() : readFinancialPair();
     const completed = ownClear.current;
     if (
       completed &&
@@ -114,7 +151,7 @@ function Observation({ entry }: { entry: Entry }) {
     )
       return completed.pair;
     return raw;
-  }, [access, orderId, token]);
+  }, [access, orderId, token, original]);
   const subscribePair = useCallback(
     (notify: () => void) =>
       subscribe(() => {
@@ -124,6 +161,15 @@ function Observation({ entry }: { entry: Entry }) {
     [],
   );
   const pair = useSyncExternalStore(subscribePair, currentPair, () => null);
+  const retiredOriginal = Boolean(
+    original &&
+      (pair === null ||
+        !original.deviceCurrent() ||
+        pair !== original.pair ||
+        ((!original.ownerId || original.token !== null) && token !== original.token) ||
+        (session.user?.id ?? null) !== original.ownerId ||
+        (!original.ownerId && !original.credentialCurrent())),
+  );
   const [retry, setRetry] = useState(0);
   const observation = useMemo(
     () => ({ entry, orderId, token, access, retry, pair }),
@@ -146,6 +192,12 @@ function Observation({ entry }: { entry: Entry }) {
       access.handoff.clear();
       return;
     }
+    if (matched && !inline) {
+      // Processing has transferred its verified result and is waiting for success.
+      if (entry === "processing" && matched.destination === "success") return;
+      if (matched.destination === entry) mounted?.(matched);
+    }
+    if (retiredOriginal) return;
     const handoff = entry === "success" ? access.handoff.take(orderId, token) : null;
     if (entry !== "success") access.handoff.clear();
     const lifetime = handoff?.lifetime ?? new AbortController();
@@ -166,10 +218,20 @@ function Observation({ entry }: { entry: Entry }) {
       orderId,
       credential: token,
       identityGeneration: access.current,
+      deviceCurrent: original
+        ? () =>
+            original.deviceCurrent() &&
+            currentPair() === observedPair &&
+            readToken() === token
+        : undefined,
       signal: lifetime.signal,
       onState: ({ state, order }) => {
         const activeToken = readToken();
-        if (activeToken !== token || currentPair() !== observedPair) {
+        if (
+          (original && !original.deviceCurrent()) ||
+          activeToken !== token ||
+          currentPair() !== observedPair
+        ) {
           setRetry((n) => n + 1);
           return;
         }
@@ -206,6 +268,17 @@ function Observation({ entry }: { entry: Entry }) {
             );
           const next = new URLSearchParams({ orderId });
           if (queryToken) next.set("token", queryToken);
+          begin?.(
+            original
+              ? { ...original, destination: "success" }
+              : {
+                  source: "link",
+                  orderId,
+                  ownerId: session.user?.id ?? null,
+                  token: queryToken,
+                  destination: "success",
+                },
+          );
           router.replace("/checkout/success?" + next.toString());
         } else
           setResult({ observation, value: { state, order, signal: lifetime.signal } });
@@ -217,6 +290,14 @@ function Observation({ entry }: { entry: Entry }) {
     };
   }, [
     access,
+    begin,
+    mounted,
+    matched,
+    inline,
+    session.user?.id,
+    retiredOriginal,
+    original,
+    pair,
     currentPair,
     entry,
     observation,
@@ -226,7 +307,11 @@ function Observation({ entry }: { entry: Entry }) {
     router,
     token,
   ]);
-  const visible = result?.observation === observation ? result.value : waiting;
+  const visible: State = retiredOriginal
+    ? denied
+    : result?.observation === observation
+      ? result.value
+      : waiting;
   const {
     isReady,
     access: cartAccess,
@@ -237,14 +322,22 @@ function Observation({ entry }: { entry: Entry }) {
   const [cartFailure, setCartFailure] = useState<typeof observation>();
   useLayoutEffect(() => {
     const order = visible.order;
-    if (!isReady || visible.state !== "confirmed" || !order?.purchasedLines) return;
+    if (
+      !isReady ||
+      visible.state !== "confirmed" ||
+      !order?.purchasedLines ||
+      original?.settled()
+    )
+      return;
     let current = true;
     const isCurrent = () =>
       current &&
       pair !== null &&
+      (!original || original.deviceCurrent()) &&
       access.current() &&
       currentPair() === pair &&
       readToken() === token;
+    if (!isCurrent()) return;
     void consumeConfirmedPurchase(
       order.id,
       order.purchasedLines,
@@ -252,7 +345,12 @@ function Observation({ entry }: { entry: Entry }) {
       isCurrent,
     )
       .then((consumption) => {
-        if (current && (currentPair() !== pair || readToken() !== token)) {
+        if (
+          current &&
+          ((original && !original.deviceCurrent()) ||
+            currentPair() !== pair ||
+            readToken() !== token)
+        ) {
           setRetry((n) => n + 1);
           return;
         }
@@ -260,7 +358,8 @@ function Observation({ entry }: { entry: Entry }) {
           setCartFailure(consumption.status === "unavailable" ? observation : undefined);
         if (isCurrent() && !visible.signal?.aborted && consumption.status === "matched")
           finishCheckoutAttempt(order.id, consumption.attemptKey, undefined, () => {
-            ownClear.current = { access, orderId, token, pair };
+            if (original) original.acknowledgeSettlement();
+            else ownClear.current = { access, orderId, token, pair };
           });
       })
       .catch(() => {});
@@ -270,6 +369,7 @@ function Observation({ entry }: { entry: Entry }) {
   }, [
     access,
     currentPair,
+    original,
     orderId,
     token,
     pair,
@@ -280,16 +380,26 @@ function Observation({ entry }: { entry: Entry }) {
     observation,
     retryCart,
   ]);
+  if (session.status === "checking")
+    return <CheckoutPaymentDialog open progress={{ stage: "observing_order" }} />;
   if (session.status === "unavailable" || session.status === "denied")
     return (
       <main className="mx-auto max-w-2xl px-4 py-20 text-center">
         <CheckoutPaymentDialog open={false} />
         <h1>Order access unavailable</h1>
         <p>Open your secure order link or check your session before paying again.</p>
-        <button onClick={() => void session.refreshSession()}>Check order status</button>
+        <button
+          onClick={() => {
+            onRetryAccess?.();
+            void session.refreshSession();
+          }}
+        >
+          Check order status
+        </button>
       </main>
     );
-  if (orderId && visible.state === "waiting") return <CheckoutPaymentDialog open />;
+  if (orderId && visible.state === "waiting")
+    return <CheckoutPaymentDialog open progress={{ stage: "observing_order" }} />;
   if (orderId && visible.order && visible.state === "confirmed")
     return (
       <Receipt
@@ -344,10 +454,10 @@ function Observation({ entry }: { entry: Entry }) {
     </main>
   );
 }
-export function CheckoutOutcome({ entry }: { entry: Entry }) {
+export function CheckoutOutcome(props: OutcomeProps) {
   return (
     <Suspense fallback={<CheckoutPaymentDialog open />}>
-      <Observation entry={entry} />
+      <Observation {...props} />
     </Suspense>
   );
 }

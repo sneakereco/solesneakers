@@ -5,7 +5,7 @@ import { withRequestDeadline } from "@/lib/http/request-deadline";
 // Attach each generation to its own host. An abandoned SDK call may still
 // allocate resources when it eventually settles.
 export function createSquareMethodLifecycle<
-  T extends { destroy?(): Promise<boolean> },
+  T extends { destroy?(): Promise<boolean | void> },
 >() {
   let release: (() => Promise<void>) | undefined;
 
@@ -25,7 +25,7 @@ export function createSquareMethodLifecycle<
     let method: T | undefined;
     const destroy = async (instance?: T) => {
       try {
-        await instance?.destroy?.();
+        if ((await instance?.destroy?.()) === false) throw Error("square_cleanup_failed");
       } catch (error) {
         try {
           onCleanupFailure?.(error);

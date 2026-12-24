@@ -5,6 +5,7 @@ export function pollOrder(
   credential: string | null,
   signal: AbortSignal,
   publish: (state: Outcome) => void,
+  deviceCurrent?: () => boolean,
 ) {
   const request = new AbortController();
   const expires = Date.now() + 60_000;
@@ -35,6 +36,7 @@ export function pollOrder(
   async function poll() {
     if (request.signal.aborted) return;
     if (Date.now() >= expires) return finish({ state: "delayed" });
+    if (deviceCurrent && !deviceCurrent()) return finish({ state: "denied" });
     calls++;
     inFlight = true;
     try {

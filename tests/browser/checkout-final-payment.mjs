@@ -5,12 +5,15 @@ import { expect } from "@playwright/test";
 import { fixture, origin, order, totals, receipt } from "./checkout-browser-fixture.mjs";
 import { shoe } from "./checkout-browser-fixture.mjs";
 
+const checkoutCalls = new WeakMap();
+
 async function finalFixture(
   t,
   { suggestAddress = false, revalidate = false, browserContext = {} } = {},
 ) {
   const f = await fixture(t, { owner: null, browserContext });
-  const calls = { reviews: [], submissions: [], diagnostics: [] };
+  const calls = { quotes: 0, reviews: [], submissions: [], diagnostics: [] };
+  checkoutCalls.set(f.ctx, calls);
   await f.ctx.route(origin + "/api/checkout/diagnostics", async (route) => {
     calls.diagnostics.push(route.request().postDataJSON());
     return route.fulfill({ status: 204 });
@@ -29,24 +32,32 @@ async function finalFixture(
           return true;
         },
       });
-      p.afterpayClearpay = async (request) => ({
-        attach: async () => {},
-        destroy: async () => true,
-        tokenize: async () => {
-          window.afterpayTrustedClick = window.event?.isTrusted === true;
-          window.approvalStarted = true;
-          if (window.holdApproval) await new Promise((r) => (window.releaseApproval = r));
-          return {
-            status: "OK",
-            token: "afterpay-source",
-            details: { shipping: { contact: request.input.shippingContact } },
-          };
-        },
-      });
+      p.afterpayClearpay = async (request) => {
+        window.fixtureAfterpayCreated = (window.fixtureAfterpayCreated ?? 0) + 1;
+        return {
+          attach: async () => {
+            window.fixtureAfterpayAttached = (window.fixtureAfterpayAttached ?? 0) + 1;
+          },
+          destroy: async () => true,
+          tokenize: async () => {
+            window.afterpayTokenizations = (window.afterpayTokenizations ?? 0) + 1;
+            window.afterpayTrustedClick = window.event?.isTrusted === true;
+            window.approvalStarted = true;
+            if (window.holdApproval)
+              await new Promise((r) => (window.releaseApproval = r));
+            return {
+              status: "OK",
+              token: "afterpay-source",
+              details: { shipping: { contact: request.input.shippingContact } },
+            };
+          },
+        };
+      };
       return p;
     };
   });
   await f.ctx.route(origin + "/api/checkout/quote", (route) => {
+    calls.quotes++;
     const body = route.request().postDataJSON();
     return route.fulfill({
       json: {
@@ -113,8 +124,26 @@ async function finalFixture(
 async function afterpay(page, { reviewOnly = false } = {}) {
   await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
   await page.getByRole("button", { name: "Continue with Afterpay", exact: true }).click();
-  if (!reviewOnly)
+  if (reviewOnly) return;
+  try {
     await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
+  } catch (cause) {
+    const setup = await page.evaluate(() => {
+      return {
+        created: window.fixtureAfterpayCreated ?? 0,
+        attached: window.fixtureAfterpayAttached ?? 0,
+        session: window.fixtureSessionStatus,
+        cart: window.cart?.access,
+        validation: window.cart?.validationStatus,
+        alert: document.querySelector("dialog [role=alert]")?.textContent,
+      };
+    });
+    const calls = checkoutCalls.get(page.context());
+    throw new Error(
+      `Afterpay fixture could not open approval: ${JSON.stringify({ ...setup, quotes: calls.quotes, reviews: calls.reviews.length })}`,
+      { cause },
+    );
+  }
 }
 
 test("Afterpay opens only from a fresh trusted click after checkout review", async (t) => {
@@ -182,6 +211,77 @@ test("unavailable owner verification invalidates ready Afterpay approval", async
   assert.equal(await page.evaluate(() => Boolean(window.approvalStarted)), false);
   assert.equal(calls.submissions.length, 0);
 });
+
+for (const phase of ["create", "attach", "timeout"]) {
+  test("Afterpay waits for SDK readiness during " + phase, async (t) => {
+    const { ctx, calls } = await finalFixture(t);
+    await ctx.addInitScript((phase) => {
+      const payments = window.Square.payments;
+      window.Square.payments = (...args) => {
+        const sdk = payments(...args);
+        const create = sdk.afterpayClearpay;
+        let first = true;
+        const hold = () =>
+          new Promise((resolve) => (window.releaseAfterpayInit = resolve));
+        sdk.afterpayClearpay = async (request) => {
+          const held = first;
+          first = false;
+          if (held && phase === "create") await hold();
+          const method = await create(request);
+          return {
+            ...method,
+            async attach(...args) {
+              if (held && phase !== "create") await hold();
+              return method.attach(...args);
+            },
+            tokenize(...args) {
+              window.approvalCount = (window.approvalCount ?? 0) + 1;
+              return method.tokenize(...args);
+            },
+          };
+        };
+        return sdk;
+      };
+    }, phase);
+    const page = await ctx.newPage();
+    if (phase === "timeout") await page.clock.install();
+    await page.goto(origin + "/checkout");
+    await page.waitForFunction(() => window.releaseAfterpayInit);
+    await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+    await page.getByRole("radio", { name: "Afterpay", exact: true }).click();
+    const action = page.getByRole("button", {
+      name: "Continue with Afterpay",
+      exact: true,
+    });
+    await action.click({ force: true });
+    assert.equal(await action.isDisabled(), true);
+    await expect(page.getByText(/Your payment method is still loading/)).toHaveCount(0);
+    if (phase === "timeout") {
+      await page.clock.fastForward(15001);
+      await expect(
+        page.getByText(/Afterpay is unavailable for this checkout/),
+      ).toBeVisible();
+      await expect(action).toBeDisabled();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(action).toBeEnabled();
+    }
+    await page.evaluate(() => window.releaseAfterpayInit());
+    await expect(action).toBeEnabled();
+    assert.equal(calls.reviews.length, 0);
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(await page.evaluate(() => window.approvalCount ?? 0), 0);
+    await action.click();
+    const approve = page.getByRole("button", { name: "Open Afterpay", exact: true });
+    await expect(approve).toBeVisible();
+    assert.equal(calls.reviews.length, 1);
+    assert.equal(await page.evaluate(() => window.approvalCount ?? 0), 0);
+    await approve.click();
+    await expect(page.getByText("Order Confirmed!")).toBeVisible();
+    assert.equal(await page.evaluate(() => window.afterpayTrustedClick), true);
+    assert.equal(await page.evaluate(() => window.approvalCount), 1);
+    assert.equal(calls.submissions.length, 1);
+  });
+}
 
 test("a provider failure is visible and reaches diagnostics before financial submission", async (t) => {
   const { open, calls, ctx } = await finalFixture(t);
@@ -392,10 +492,20 @@ test("original-order recovery settles only captured units after a lost response 
   const page = await open();
   await afterpay(page);
   await expect.poll(() => !!flow.releaseSubmission).toBe(true);
-  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  assert.equal(
+    (await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe)).status,
+    "saved",
+  );
   await page.reload();
-  await page.getByRole("button", { name: "Check original order" }).press("Enter");
+  const recover = page
+    .locator("[data-checkout]")
+    .getByRole("button", { name: "Check original order" });
+  await expect(recover).toBeVisible();
+  await recover.press("Enter");
   await page.getByText("Order Confirmed!").waitFor();
+  assert.equal(flow.prepares.length, 1);
+  assert.equal(flow.prepares[0].recoveryOnly, true);
+  assert.equal(flow.gets.length, 1);
   await expect
     .poll(() => page.evaluate(() => window.cart.items.map((row) => row.quantity)))
     .toEqual([1]);
@@ -586,7 +696,12 @@ test("long Afterpay approval holds no stock and submits only after a usable sour
   assert.equal(calls.submissions.length, 0);
   assert.equal(flow.permits, 0);
   assert.equal(flow.prepares.length, 0);
-  await page.clock.fastForward(121000);
+  await page.clock.fastForward(15_100);
+  await expect(
+    page.getByRole("status").filter({ hasText: "Still waiting for Afterpay approval" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel approval" })).toBeVisible();
+  await page.clock.fastForward(118_000);
   assert.equal(calls.submissions.length, 0);
   await page.evaluate(() => window.releaseApproval());
   await expect.poll(() => calls.submissions.length).toBe(1);
@@ -616,6 +731,656 @@ for (const cancel of [true, false])
       assert.equal(calls.submissions.length, 0);
     },
   );
+
+for (const replaceDevice of [false, true])
+  test(
+    "Afterpay token during a guest recheck " +
+      (replaceDevice ? "rejects a replaced device" : "waits for fresh access"),
+    async (t) => {
+      const { open, calls, ctx } = await finalFixture(t);
+      const page = await open();
+      await page.evaluate(() => (window.holdApproval = true));
+      await afterpay(page);
+      await page.waitForFunction(() => window.releaseApproval);
+      const gate = Promise.withResolvers();
+      await ctx.route(origin + "/api/auth/session", async (route) => {
+        await gate.promise;
+        await route.fallback();
+      });
+      try {
+        await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+        await page.waitForFunction(() => window.fixtureSessionStatus === "checking");
+        await page.evaluate(() => window.releaseApproval());
+        assert.equal(calls.submissions.length, 0);
+        if (replaceDevice)
+          await page.evaluate(() =>
+            sessionStorage.setItem(
+              "rdk_checkout_device_session_id",
+              "90000000-0000-4000-8000-000000000009",
+            ),
+          );
+        gate.resolve();
+        if (replaceDevice) {
+          await expect(
+            page.getByRole("button", { name: "Return to checkout" }),
+          ).toBeVisible();
+          assert.equal(calls.submissions.length, 0);
+        } else {
+          await page.getByText("Order Confirmed!").waitFor();
+          assert.equal(calls.submissions.length, 1);
+          assert.equal(calls.submissions[0].sourceId, "afterpay-source");
+        }
+      } finally {
+        gate.resolve();
+      }
+    },
+  );
+
+for (const trigger of ["pageshow", "visibilitychange", "token", "owner", "basket"]) {
+  test("retire suspended Afterpay approval on " + trigger, async (t) => {
+    const { open, calls, flow } = await finalFixture(t);
+    const page = await open();
+    await page.evaluate(() => (window.holdApproval = true));
+    await page.clock.install();
+    await afterpay(page);
+    await page.waitForFunction(() => window.approvalStarted);
+    if (trigger === "owner") {
+      flow.user = "replacement";
+      await page.evaluate(() => window.dispatchEvent(new Event("sessionUpdate")));
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+    } else if (trigger === "basket") {
+      await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+      await expect(
+        page.getByRole("button", { name: "Return to checkout" }),
+      ).toBeVisible();
+    } else {
+      await page.clock.setFixedTime(new Date(Date.now() + 301000));
+      if (trigger !== "token") {
+        await page.evaluate(
+          (type) =>
+            (type === "pageshow" ? window : document).dispatchEvent(new Event(type)),
+          trigger,
+        );
+        await expect(
+          page.getByRole("alert").filter({ hasText: "timed out" }),
+        ).toBeVisible();
+      }
+    }
+    await page.evaluate(() => window.releaseApproval());
+    if (trigger === "token")
+      await expect(
+        page.getByRole("alert").filter({ hasText: "timed out" }),
+      ).toBeVisible();
+    await page.waitForTimeout(60);
+    assert.equal(calls.submissions.length, 0);
+  });
+}
+
+test("expired guest challenge retires a suspended Afterpay approval", async (t) => {
+  const { open, ctx, calls } = await finalFixture(t);
+  await ctx.addInitScript(() => {
+    const render = window.turnstile.render;
+    window.turnstile.render = (el, options) => {
+      window.expireChallenge = options["expired-callback"];
+      return render(el, options);
+    };
+  });
+  const page = await open();
+  await page.evaluate(() => (window.holdApproval = true));
+  await afterpay(page);
+  await page.waitForFunction(() => window.approvalStarted);
+  await page.evaluate(() => {
+    window.expireChallenge();
+    window.releaseApproval();
+  });
+  await page.getByRole("button", { name: "Return to checkout" }).waitFor();
+  assert.equal(calls.submissions.length, 0);
+});
+
+test("lost submission response offers only original-order recovery", async (t) => {
+  const { open, calls, flow } = await finalFixture(t);
+  flow.holdSubmission = true;
+  const page = await open();
+  await page.clock.install();
+  await afterpay(page);
+  await expect.poll(() => !!flow.releaseSubmission).toBe(true);
+  await expect(page.getByRole("button", { name: /Cancel/ })).not.toBeVisible();
+  await page.clock.fastForward(15100);
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Checking your original payment" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Check order status" }).click();
+  await page.getByText("Order Confirmed!").waitFor();
+  assert.equal(flow.prepares.length, 1);
+  assert.equal(flow.prepares[0].recoveryOnly, true);
+  assert.equal(
+    flow.prepares[0].idempotencyKey,
+    calls.submissions[0].preparation.idempotencyKey,
+  );
+  assert.equal(calls.submissions.length, 1);
+  flow.releaseSubmission();
+});
+
+for (const method of ["applePay", "card"]) {
+  test(
+    method + " cancellation retires the SDK instance and ignores late tokens",
+    async (t) => {
+      const { open, calls, ctx } = await finalFixture(t);
+      await ctx.addInitScript((method) => {
+        const create = window.Square.payments;
+        window.Square.payments = (...args) => {
+          const payments = create(...args);
+          const original = payments[method];
+          payments[method] = async (...args) => {
+            const instance = await original(...args);
+            window.instances = (window.instances ?? 0) + 1;
+            return {
+              ...instance,
+              tokenize: async () => {
+                await new Promise((resolve) => (window.resumeToken = resolve));
+                return instance.tokenize();
+              },
+              destroy: async () => {
+                window.destroyed = true;
+                return true;
+              },
+            };
+          };
+          return payments;
+        };
+      }, method);
+      const page = await open();
+      await page.clock.install();
+      if (method === "card") {
+        await page.getByLabel("Name on card", { exact: true }).fill("Test Buyer");
+        await page.getByRole("button", { name: "Pay $20.00 now" }).click();
+      } else await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
+      await page.waitForFunction(() => window.resumeToken);
+      const count = await page.evaluate(() => window.instances);
+      await page.clock.fastForward(15001);
+      await page.getByRole("button", { name: "Cancel approval" }).click();
+      await page.waitForFunction((n) => window.instances > n && window.destroyed, count);
+      await page.evaluate(() => window.resumeToken());
+      await page.waitForTimeout(80);
+      assert.equal(calls.submissions.length, 0);
+      await expect(page.getByRole("dialog")).not.toBeVisible();
+    },
+  );
+}
+
+for (const mismatch of [false, true]) {
+  test(
+    "Apple Pay ignores a retired shipping quote when the successor total " +
+      (mismatch ? "differs" : "matches"),
+    async (t) => {
+      const { ctx, open, calls } = await finalFixture(t);
+      const first = Promise.withResolvers();
+      let pending = false;
+      t.after(() => first.resolve());
+      await ctx.route(origin + "/api/checkout/quote", async (route) => {
+        const { items, shippingAddress } = route.request().postDataJSON();
+        const zip = shippingAddress?.postalCode;
+        if (zip === "20002") {
+          pending = true;
+          await first.promise;
+        }
+        const shippingCents = (mismatch ? zip === "20003" : zip === "20002") ? 500 : 0;
+        return route.fulfill({
+          json: {
+            ...fixtureQuotePricing(items, [shoe]),
+            completeness: "exact",
+            quoteFingerprint: "a".repeat(64),
+            totals: { ...totals, shippingCents, totalCents: 2000 + shippingCents },
+          },
+        });
+      });
+      await ctx.addInitScript(() => {
+        const create = window.Square.payments;
+        window.Square.payments = (...args) => {
+          const p = create(...args);
+          const apple = p.applePay;
+          p.applePay = async (request) => {
+            const method = await apple(request);
+            return {
+              ...method,
+              tokenize: async () => {
+                await new Promise((resolve) => (window.acceptApple = resolve));
+                return method.tokenize();
+              },
+            };
+          };
+          return p;
+        };
+      });
+      const page = await open();
+      const pay = page.getByRole("button", { name: "Pay with Apple Pay" });
+      await pay.click();
+      await page.evaluate(() => {
+        window.firstApple = window.fixtureWalletShipping;
+        window.retiredReply = window.firstApple({
+          countryCode: "US",
+          state: "DC",
+          postalCode: "20002",
+        });
+      });
+      await expect.poll(() => pending).toBe(true);
+      await page.getByRole("button", { name: "Cancel checkout" }).click();
+      await page.waitForFunction(
+        () => window.firstApple !== window.fixtureWalletShipping,
+      );
+      await page.evaluate(() => window.completeCheckoutChallenge());
+      await pay.click();
+      const current = await page.evaluate(() =>
+        window.fixtureWalletShipping({
+          countryCode: "US",
+          state: "DC",
+          postalCode: "20003",
+        }),
+      );
+      assert.equal(current.total.amount, mismatch ? "25.00" : "20.00");
+      first.resolve();
+      const late = await page.evaluate(() => window.retiredReply);
+      await page.evaluate(() => window.acceptApple());
+      if (mismatch) {
+        await page.getByText(/Your total changed/).waitFor();
+        assert.equal(calls.submissions.length, 0);
+      } else await expect.poll(() => calls.submissions.length).toBe(1);
+      assert.ok(late.error);
+    },
+  );
+}
+
+async function countSettlements(page) {
+  await page.evaluate((orderId) => {
+    // A read of an existing Cart receipt also returns "matched". Count the
+    // actual purchase journal commit, not idempotent observations of it.
+    const set = Storage.prototype.setItem;
+    window.matchedSettlements = 0;
+    Storage.prototype.setItem = function (key, value) {
+      set.call(this, key, value);
+      if (
+        this === sessionStorage &&
+        key === "rdk_cart_session:purchase-v1" &&
+        JSON.parse(value).some((r) => r.orderId === orderId && r.stage === "receipt")
+      )
+        window.matchedSettlements++;
+    };
+  }, order);
+}
+
+test("completed payment survives a held success navigation with one settlement", async (t) => {
+  const { open, flow, calls } = await finalFixture(t);
+  const page = await open();
+  await countSettlements(page);
+  await page.evaluate(() => (window.holdSuccess = true));
+  await afterpay(page);
+  await page.waitForFunction(() => window.nextSuccess);
+  // router.replace can run before React commits the layout's handoff timer.
+  // Exercise the real deadline instead of jumping past an unarmed timer.
+  await page.getByText("Order Confirmed!").waitFor({ timeout: 15000 });
+  await expect.poll(() => page.evaluate(() => window.cart.items.length)).toBe(0);
+  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  await expect.poll(() => page.evaluate(() => window.cart.items[0]?.quantity)).toBe(1);
+  await page.evaluate(() => window.navigate(window.nextSuccess));
+  await page.waitForTimeout(120);
+  await expect(page.getByText("Order Confirmed!")).toBeVisible();
+  assert.equal(flow.gets.length, 1);
+  assert.equal(calls.submissions.length, 1);
+  assert.equal(await page.evaluate(() => window.cart.items[0].quantity), 1);
+  await reverifySettledReceipt(page, flow, calls);
+});
+
+async function reverifySettledReceipt(page, flow, calls) {
+  const key = () =>
+    page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key"));
+  await expect.poll(key).toBe(null);
+  assert.equal(await page.evaluate(() => window.matchedSettlements), 1);
+  const session = Promise.withResolvers();
+  const checking = Promise.withResolvers();
+  await page.route(
+    origin + "/api/auth/session",
+    async (route) => {
+      checking.resolve();
+      await session.promise;
+      await route.fulfill({ json: { user: null, role: null } });
+    },
+    { times: 1 },
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await checking.promise;
+  await expect(page.getByText("Order Confirmed!")).not.toBeVisible();
+  await expect(page.getByText(order, { exact: true })).not.toBeVisible();
+  session.resolve();
+  await expect(page.getByText("Order Confirmed!")).toBeVisible();
+  assert.equal(await key(), null);
+  assert.equal(calls.submissions.length, 1);
+  assert.equal(await page.evaluate(() => window.cart.items[0].quantity), 1);
+  assert.equal(await page.evaluate(() => window.matchedSettlements), 1);
+  assert.equal(flow.gets.length, 2);
+  assert.ok(flow.gets.every((read) => read.includes("from-prepare")));
+}
+
+async function stalledHandoff(t, hold = false, beforeClick = false, fast = false) {
+  const { open, calls, flow } = await finalFixture(t);
+  flow.holdStatus = hold;
+  const page = await open();
+  await page.clock.install();
+  await page.evaluate(() => {
+    // The router records its destination before React commits the layout timer.
+    // The financial request timer is cleared before navigating to processing.
+    const timers = new Set();
+    const schedule = window.setTimeout.bind(window);
+    const cancel = window.clearTimeout.bind(window);
+    window.setTimeout = (callback, delay, ...args) => {
+      const id = schedule(callback, delay, ...args);
+      if (delay === 10_000) timers.add(id);
+      return id;
+    };
+    window.clearTimeout = (id) => {
+      timers.delete(id);
+      cancel(id);
+    };
+    window.fixtureHandoffArmed = () => Boolean(window.heldProcessing && timers.size);
+    const navigate = window.navigate;
+    window.navigate = (url) => {
+      if (url.startsWith("/checkout/processing") && !window.heldProcessing) {
+        window.heldProcessing = url;
+        return;
+      }
+      navigate(url);
+    };
+  });
+  await afterpay(page);
+  await page.waitForFunction(() => window.fixtureHandoffArmed());
+  await countSettlements(page);
+  if (fast) return { page, flow, calls };
+  await page.clock.fastForward(10050);
+  await expect(page.getByRole("button", { name: /Cancel/ })).not.toBeVisible();
+  assert.equal(flow.gets.length, 0);
+  if (beforeClick) return { page, flow, calls };
+  await page.getByRole("button", { name: "Check order status", exact: true }).click();
+  await expect.poll(() => flow.gets.length).toBeGreaterThan(0);
+  assert.equal(calls.submissions.length, 1);
+  assert.ok((await page.evaluate(() => window.heldProcessing)).includes(order));
+  return { page, flow, calls };
+}
+
+test("stalled processing handoff checks only the original guest order", async (t) => {
+  const { page, flow, calls } = await stalledHandoff(t);
+  await page.getByText("Order Confirmed!").waitFor();
+  await expect.poll(() => page.evaluate(() => window.cart.items.length)).toBe(0);
+  const reads = flow.gets.length;
+  await page.evaluate(() => window.navigate(window.heldProcessing));
+  await page.waitForTimeout(100);
+  assert.equal(flow.gets.length, reads);
+  await expect(page.getByText("Order Confirmed!")).toBeVisible();
+  assert.equal(calls.submissions.length, 1);
+  assert.ok(JSON.stringify(flow.gets).includes("from-prepare"));
+  await page.evaluate(async (shoe) => window.cart.addItem(shoe), shoe);
+  await expect.poll(() => page.evaluate(() => window.cart.items[0]?.quantity)).toBe(1);
+  await reverifySettledReceipt(page, flow, calls);
+});
+
+test("a new account cannot inherit a settled guest handoff grant", async (t) => {
+  const { open, flow, calls } = await finalFixture(t);
+  const page = await open();
+  await afterpay(page);
+  await page.getByText("Order Confirmed!").waitFor();
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")))
+    .toBe(null);
+  flow.user = "other";
+  flow.status = 403;
+  await page.evaluate(() => window.dispatchEvent(new Event("sessionUpdate")));
+  await page.getByText("Order details unavailable").waitFor();
+  assert.deepEqual(
+    flow.gets.map((q) => new URLSearchParams(q).get("token")),
+    ["from-prepare", null],
+  );
+  assert.equal(calls.submissions.length, 1);
+});
+
+for (const change of ["pair", "cleared replacement", "grant", "owner"]) {
+  test("settled fallback retires on a different " + change, async (t) => {
+    const { page, flow, calls } = await stalledHandoff(t);
+    await page.getByText("Order Confirmed!").waitFor();
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")))
+      .toBe(null);
+    if (change === "owner") flow.user = "other";
+    await page.evaluate((change) => {
+      if (change === "pair" || change === "cleared replacement") {
+        sessionStorage.setItem(
+          "checkout_idempotency_key",
+          "90000000-0000-4000-8000-000000000008",
+        );
+        sessionStorage.setItem("checkout_cart_fingerprint", "replacement");
+        window.dispatchEvent(new Event("checkout-financial-pair"));
+        if (change === "cleared replacement") {
+          sessionStorage.removeItem("checkout_idempotency_key");
+          sessionStorage.removeItem("checkout_cart_fingerprint");
+          window.dispatchEvent(new Event("checkout-financial-pair"));
+        }
+      } else if (change === "grant") {
+        const old = sessionStorage.getItem("rdk_guest_order_token");
+        sessionStorage.setItem("rdk_guest_order_token", "superseded");
+        window.dispatchEvent(new Event("checkout-guest-access"));
+        sessionStorage.setItem("rdk_guest_order_token", old);
+        window.dispatchEvent(new Event("checkout-guest-access"));
+      }
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, change);
+    await expect(page.getByText("Order Confirmed!")).not.toBeVisible();
+    if (change !== "owner") await page.getByText("Order details unavailable").waitFor();
+    else await page.waitForFunction(() => window.fixtureSessionStatus === "ready");
+    assert.equal(flow.gets.length, 1);
+    assert.equal(calls.submissions.length, 1);
+    if (change === "pair")
+      assert.equal(
+        await page.evaluate(() => sessionStorage.getItem("checkout_cart_fingerprint")),
+        "replacement",
+      );
+  });
+}
+
+for (const status of [403, 503]) {
+  test("held processing retries masked access after " + status, async (t) => {
+    const { page, flow, calls } = await stalledHandoff(t, false, false, true);
+    await page.route(
+      origin + "/api/auth/session",
+      (route) => route.fulfill({ status, json: {} }),
+      { times: 1 },
+    );
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForFunction(() =>
+      ["unavailable", "denied"].includes(window.fixtureSessionStatus),
+    );
+    await page.clock.fastForward(10050);
+    await expect(page.getByText("Order access unavailable")).toBeVisible();
+    assert.equal(flow.gets.length, 0);
+    assert.equal(calls.submissions.length, 1);
+    assert.ok(!(await page.locator("body").innerText()).includes(order));
+    await page.getByRole("button", { name: "Check order status", exact: true }).click();
+    await page.getByText("Order Confirmed!").waitFor();
+    assert.equal(flow.gets.length, 1);
+    assert.ok(JSON.stringify(flow.gets).includes("from-prepare"));
+    assert.equal(calls.submissions.length, 1);
+  });
+}
+
+for (const before of [true, false]) {
+  test(
+    "fast processing refuses device replacement " +
+      (before ? "before mount" : "during GET"),
+    async (t) => {
+      const { page, flow, calls } = await stalledHandoff(t, true, false, true);
+      const replace = () =>
+        page.evaluate(() =>
+          sessionStorage.setItem(
+            "rdk_checkout_device_session_id",
+            "90000000-0000-4000-8000-000000000009",
+          ),
+        );
+      const key = () =>
+        page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key"));
+      const original = await key();
+      assert.ok(original);
+      if (before) await replace();
+      await page.evaluate(() => window.navigate(window.heldProcessing));
+      if (!before) {
+        await expect.poll(() => !!flow.releaseStatus).toBe(true);
+        await replace();
+        flow.releaseStatus();
+      }
+      await expect(page.getByText("Order details unavailable")).toBeVisible();
+      assert.equal(flow.gets.length, before ? 0 : 1);
+      assert.equal(calls.submissions.length, 1);
+      assert.equal(await page.evaluate(() => window.cart.items.length), 1);
+      assert.equal(await key(), original);
+    },
+  );
+}
+
+for (const before of [true, false]) {
+  test(
+    "a changed device blocks original order recovery " +
+      (before ? "before clicking" : "during GET"),
+    async (t) => {
+      const { page, flow, calls } = await stalledHandoff(t, true, before);
+      if (!before) await expect.poll(() => !!flow.releaseStatus).toBe(true);
+      await page.evaluate(() =>
+        sessionStorage.setItem(
+          "rdk_checkout_device_session_id",
+          "90000000-0000-4000-8000-000000000009",
+        ),
+      );
+      if (before)
+        await page
+          .getByRole("button", { name: "Check order status", exact: true })
+          .click();
+      else flow.releaseStatus();
+      await page.getByText("Order details unavailable").waitFor();
+      assert.equal(flow.gets.length, before ? 0 : 1);
+      assert.equal(calls.submissions.length, 1);
+      assert.equal(await page.evaluate(() => window.cart.items.length), 1);
+      assert.ok(
+        await page.evaluate(() => sessionStorage.getItem("checkout_idempotency_key")),
+      );
+    },
+  );
+}
+
+test("a retired guest credential blocks an in-flight stalled handoff receipt", async (t) => {
+  const { page, flow, calls } = await stalledHandoff(t, true);
+  await expect.poll(() => !!flow.releaseStatus).toBe(true);
+  await page.evaluate(() => {
+    sessionStorage.removeItem("rdk_guest_order_token");
+    sessionStorage.removeItem("rdk_guest_order_id");
+    window.dispatchEvent(new Event("checkout-guest-access"));
+  });
+  flow.releaseStatus();
+  await page.getByText("Order details unavailable").waitFor();
+  assert.equal(calls.submissions.length, 1);
+  assert.equal(await page.evaluate(() => window.cart.items.length), 1);
+  assert.equal(flow.gets.length, 1);
+});
+
+for (const scenario of ["fresh", "unknown", "resumed", "device", "grant"]) {
+  test("final shipping outage after review " + scenario, async (t) => {
+    const { open, ctx, calls, flow } = await finalFixture(t);
+    const refused = [];
+    await ctx.route(
+      origin + "/api/checkout/submit",
+      async (route) => {
+        const page = route.request().frame().page();
+        refused.push(route.request().postDataJSON());
+        if (scenario === "device")
+          await page.evaluate(() =>
+            sessionStorage.setItem(
+              "rdk_checkout_device_session_id",
+              "90000000-0000-4000-8000-000000000009",
+            ),
+          );
+        if (scenario === "grant")
+          await page.evaluate(() => {
+            sessionStorage.setItem(
+              "rdk_guest_order_id",
+              "90000000-0000-4000-8000-000000000009",
+            );
+            sessionStorage.setItem("rdk_guest_order_token", "other");
+            window.dispatchEvent(new Event("checkout-guest-access"));
+          });
+        return route.fulfill({
+          status: 503,
+          json: {
+            code: "SHIPPING_ADDRESS_UNAVAILABLE",
+            error: "Address verification is temporarily unavailable.",
+            ...(scenario === "unknown" || (scenario === "resumed" && refused.length === 1)
+              ? {}
+              : { paymentState: "not_submitted" }),
+          },
+        });
+      },
+      { times: scenario === "resumed" ? 2 : 1 },
+    );
+    const page = await open();
+    const attempt = () =>
+      page.evaluate(() => [
+        sessionStorage.getItem("checkout_idempotency_key"),
+        sessionStorage.getItem("checkout_cart_fingerprint"),
+      ]);
+    await afterpay(page);
+    await page.getByRole("button", { name: "Return to checkout" }).waitFor();
+    assert.equal(calls.reviews.length, 1);
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(flow.reservations.size, 0);
+    if (scenario === "fresh") {
+      await expect.poll(attempt).toEqual([null, null]);
+      assert.equal(
+        await page.evaluate(() =>
+          sessionStorage.getItem("checkout_original_recovery_v1"),
+        ),
+        null,
+      );
+      await page.getByRole("button", { name: "Return to checkout" }).click();
+      await page.evaluate(() => window.completeCheckoutChallenge());
+      await afterpay(page, { reviewOnly: true });
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).waitFor();
+      assert.equal(calls.submissions.length, 0);
+      await page.getByRole("button", { name: "Open Afterpay", exact: true }).click();
+      await expect.poll(() => calls.submissions.length).toBe(1);
+      assert.equal(calls.reviews.length, 2);
+      assert.equal(await page.evaluate(() => window.afterpayTokenizations), 2);
+      assert.notEqual(
+        calls.submissions[0].preparation.idempotencyKey,
+        refused[0].preparation.idempotencyKey,
+      );
+      return;
+    }
+    if (scenario === "resumed") {
+      // Model a prior captured attempt with its financial pair but no durable
+      // submission marker. The next response must not retire the earlier pair.
+      await page.evaluate(() =>
+        sessionStorage.removeItem("checkout_original_recovery_v1"),
+      );
+      await page.reload();
+      await afterpay(page);
+      await page.getByRole("button", { name: "Return to checkout" }).waitFor();
+      assert.equal(refused.length, 2);
+      assert.equal(
+        refused[0].preparation.idempotencyKey,
+        refused[1].preparation.idempotencyKey,
+      );
+    }
+    assert.equal((await attempt())[0], refused[0].preparation.idempotencyKey);
+    assert.ok(
+      await page.evaluate(() => sessionStorage.getItem("checkout_original_recovery_v1")),
+    );
+    assert.equal(calls.submissions.length, 0);
+    assert.equal(flow.reservations.size, 0);
+  });
+}
 
 test("invalid addresses explain the rejection and require a correction before rechecking", async (t) => {
   const { open, ctx, calls } = await finalFixture(t);
@@ -1206,8 +1971,20 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
     });
   });
 
+  await ctx.addInitScript(() => {
+    const create = window.Square.payments;
+    window.Square.payments = (...args) => {
+      const p = create(...args);
+      p.applePay = async () => ({
+        tokenize: () => new Promise(() => {}),
+        destroy: async () => true,
+      });
+      return p;
+    };
+  });
   const page = await open();
   await expect(page.getByRole("button", { name: "Pay $20.00 now" })).toBeEnabled();
+  await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
   await page.waitForFunction(() => typeof window.fixtureWalletShipping === "function");
   await page.evaluate((zips) => {
     window.fixtureOldWalletReplies = zips.map((postalCode) =>
@@ -1219,6 +1996,8 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
     );
   }, walletDestinations);
   await expect.poll(() => walletRequests.length).toBe(2);
+  await page.getByRole("button", { name: "Cancel checkout" }).click();
+  await page.evaluate(() => window.completeCheckoutChallenge());
 
   await page.getByLabel("ZIP code", { exact: true }).fill("20004");
   const currentPay = page.getByRole("button", { name: "Pay $23.00 now" });
@@ -1241,6 +2020,7 @@ test("delayed wallet price mismatches leave the newer address quote payable", as
   assert.equal(validations, currentValidations);
 
   catalogUnitCents = 1250;
+  await page.getByRole("button", { name: "Pay with Apple Pay" }).click();
   const currentReply = await page.evaluate(
     (postalCode) =>
       window.fixtureWalletShipping({ countryCode: "US", state: "DC", postalCode }),
