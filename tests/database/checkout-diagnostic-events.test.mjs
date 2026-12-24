@@ -241,3 +241,91 @@ run(
     );
   },
 );
+
+run(
+  "retention RPC preserves bounded cleanup through hosted safe-update sessions",
+  async ({ admin, withPostgrest }) => {
+    const {
+      rows: [{ database }],
+    } = await admin.query("select current_database() as database");
+    assert.match(database, /^checkout_hardening_test_[0-9a-f]+$/);
+    const ordersBefore = await admin.query("select count(*) from public.orders");
+    await admin.query(
+      "update checkout_diagnostics.maintenance set last_seen_at=null,completed_day=null,last_deleted=0 where singleton=true",
+    );
+    assert.equal(await record(admin, browser), true);
+    await admin.query(
+      "insert into checkout_diagnostics.events(lane,payload,created_at) select 'browser',$1::jsonb,now()-interval '8 days' from generate_series(1,1002)",
+      [browser],
+    );
+    await admin.query(
+      "update checkout_diagnostics.budgets set retained=1003 where lane='browser'",
+    );
+    await admin.query(`
+      create function public.checkout_diagnostic_unguarded_probe() returns void
+      language sql security definer set search_path = '' as $probe$
+        update checkout_diagnostics.maintenance set last_deleted=last_deleted;
+      $probe$;
+      revoke all on function public.checkout_diagnostic_unguarded_probe() from public,anon,authenticated;
+      grant execute on function public.checkout_diagnostic_unguarded_probe() to service_role;
+    `);
+
+    try {
+      await withPostgrest(
+        async (api) => {
+          const blocked = await api.rpc("checkout_diagnostic_unguarded_probe");
+          assert.equal(
+            blocked.error?.code,
+            "21000",
+            "hosted safe-update guard must be active",
+          );
+          assert.match(blocked.error.message, /UPDATE requires a WHERE clause/i);
+          const status = async () =>
+            (
+              await admin.query(
+                "select last_seen_at is not null as seen,completed_day is not null as complete,last_deleted from checkout_diagnostics.maintenance",
+              )
+            ).rows[0];
+          const first = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(first.error, null);
+          assert.equal(first.data, "backlog");
+          assert.deepEqual(await status(), {
+            seen: true,
+            complete: false,
+            last_deleted: 1000,
+          });
+          const second = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(second.error, null);
+          assert.equal(second.data, "complete");
+          assert.deepEqual(await status(), {
+            seen: true,
+            complete: true,
+            last_deleted: 2,
+          });
+          const third = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(third.error, null);
+          assert.equal(third.data, "skipped");
+        },
+        { safeUpdates: true },
+      );
+    } finally {
+      await admin.query("drop function public.checkout_diagnostic_unguarded_probe()");
+    }
+    assert.equal(
+      (await admin.query("select payload from checkout_diagnostics.events")).rowCount,
+      1,
+    );
+    assert.equal(
+      (
+        await admin.query(
+          "select retained from checkout_diagnostics.budgets where lane='browser'",
+        )
+      ).rows[0].retained,
+      1,
+    );
+    assert.deepEqual(
+      (await admin.query("select count(*) from public.orders")).rows,
+      ordersBefore.rows,
+    );
+  },
+);

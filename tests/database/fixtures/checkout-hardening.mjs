@@ -1054,7 +1054,7 @@ async function withAttachedFixture(lease, runTest) {
       seedOrder: (options) => seedOrder(admin, options),
       barrier,
       populated: lease.populated,
-      withPostgrest: (work) => withPostgrest(lease, work),
+      withPostgrest: (work, options) => withPostgrest(lease, work, options),
     });
   } finally {
     await Promise.all(clients.map((client) => client.end()));
