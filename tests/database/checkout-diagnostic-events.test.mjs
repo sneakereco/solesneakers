@@ -269,44 +269,46 @@ run(
       revoke all on function public.checkout_diagnostic_unguarded_probe() from public,anon,authenticated;
       grant execute on function public.checkout_diagnostic_unguarded_probe() to service_role;
     `);
-    await admin.query(
-      `alter role authenticator in database "${database}" set session_preload_libraries='safeupdate'`,
-    );
+
     try {
-      await withPostgrest(async (api) => {
-        const blocked = await api.rpc("checkout_diagnostic_unguarded_probe");
-        assert.equal(
-          blocked.error?.code,
-          "21000",
-          "hosted safe-update guard must be active",
-        );
-        assert.match(blocked.error.message, /UPDATE requires a WHERE clause/i);
-        const status = async () =>
-          (
-            await admin.query(
-              "select last_seen_at is not null as seen,completed_day is not null as complete,last_deleted from checkout_diagnostics.maintenance",
-            )
-          ).rows[0];
-        const first = await api.rpc("maintain_checkout_diagnostic_events");
-        assert.equal(first.error, null);
-        assert.equal(first.data, "backlog");
-        assert.deepEqual(await status(), {
-          seen: true,
-          complete: false,
-          last_deleted: 1000,
-        });
-        const second = await api.rpc("maintain_checkout_diagnostic_events");
-        assert.equal(second.error, null);
-        assert.equal(second.data, "complete");
-        assert.deepEqual(await status(), { seen: true, complete: true, last_deleted: 2 });
-        const third = await api.rpc("maintain_checkout_diagnostic_events");
-        assert.equal(third.error, null);
-        assert.equal(third.data, "skipped");
-      });
-    } finally {
-      await admin.query(
-        `alter role authenticator in database "${database}" reset session_preload_libraries`,
+      await withPostgrest(
+        async (api) => {
+          const blocked = await api.rpc("checkout_diagnostic_unguarded_probe");
+          assert.equal(
+            blocked.error?.code,
+            "21000",
+            "hosted safe-update guard must be active",
+          );
+          assert.match(blocked.error.message, /UPDATE requires a WHERE clause/i);
+          const status = async () =>
+            (
+              await admin.query(
+                "select last_seen_at is not null as seen,completed_day is not null as complete,last_deleted from checkout_diagnostics.maintenance",
+              )
+            ).rows[0];
+          const first = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(first.error, null);
+          assert.equal(first.data, "backlog");
+          assert.deepEqual(await status(), {
+            seen: true,
+            complete: false,
+            last_deleted: 1000,
+          });
+          const second = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(second.error, null);
+          assert.equal(second.data, "complete");
+          assert.deepEqual(await status(), {
+            seen: true,
+            complete: true,
+            last_deleted: 2,
+          });
+          const third = await api.rpc("maintain_checkout_diagnostic_events");
+          assert.equal(third.error, null);
+          assert.equal(third.data, "skipped");
+        },
+        { safeUpdates: true },
       );
+    } finally {
       await admin.query("drop function public.checkout_diagnostic_unguarded_probe()");
     }
     assert.equal(

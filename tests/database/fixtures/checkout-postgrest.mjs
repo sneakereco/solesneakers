@@ -21,7 +21,7 @@ async function docker(args, env = process.env) {
 
 // The caller has already checked the live database container, ownership token
 // and database name over SQL. Resolve the isolated network by immutable ID.
-export async function withPostgrest(lease, work) {
+export async function withPostgrest(lease, work, { safeUpdates = false } = {}) {
   const { projectId } = lease.ownership;
   assert.match(projectId, /^checkout-hardening-test-[0-9a-f]{14}$/);
   assert.equal(lease.database, projectId.replaceAll("-", "_"));
@@ -71,7 +71,31 @@ export async function withPostgrest(lease, work) {
     env,
   );
   assert.match(id, /^[0-9a-f]{64}$/);
+  let safeUpdatesConfigured = false;
+  const configureSafeUpdates = (setting) =>
+    docker([
+      "exec",
+      lease.containerId,
+      "psql",
+      "-X",
+      "--no-password",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-U",
+      "supabase_admin",
+      "-d",
+      lease.database,
+      "-Atq",
+      "-c",
+      `alter role authenticator in database "${lease.database}" ${setting}`,
+    ]);
   try {
+    if (safeUpdates) {
+      // Database-scoped configuration on the verified owned fixture only.
+      // The platform postgres role cannot set this superuser-only parameter.
+      await configureSafeUpdates("set session_preload_libraries='safeupdate'");
+      safeUpdatesConfigured = true;
+    }
     await docker(["start", id]);
     const published = await docker(["port", id, "3000/tcp"]);
     assert.match(published, /^127\.0\.0\.1:\d+$/);
@@ -94,14 +118,19 @@ export async function withPostgrest(lease, work) {
     }
     throw Error("PostgREST fixture did not serve the owned orders relation");
   } finally {
-    const identity = await docker([
-      "inspect",
-      "--format",
-      '{{.Id}} {{.Name}} {{index .Config.Labels "checkout.http.owner"}}',
-      id,
-    ]);
-    assert.equal(identity, id + " /" + name + " " + owner);
-    await docker(["rm", "--force", id]);
-    assert.equal(await docker(["ps", "--all", "--quiet", "--filter", "id=" + id]), "");
+    try {
+      const identity = await docker([
+        "inspect",
+        "--format",
+        '{{.Id}} {{.Name}} {{index .Config.Labels "checkout.http.owner"}}',
+        id,
+      ]);
+      assert.equal(identity, id + " /" + name + " " + owner);
+      await docker(["rm", "--force", id]);
+      assert.equal(await docker(["ps", "--all", "--quiet", "--filter", "id=" + id]), "");
+    } finally {
+      if (safeUpdatesConfigured)
+        await configureSafeUpdates("reset session_preload_libraries");
+    }
   }
 }
