@@ -76,7 +76,7 @@ export function getHomepageCategories(
     },
     {
       label: "Clothing",
-      image: "clothing_1.jpg",
+      image: "clothing-flatlay.jpg",
       href: "/store?category=clothing",
       objectPosition: "50% 50%",
       featured: false,
