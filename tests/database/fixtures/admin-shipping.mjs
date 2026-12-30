@@ -14,7 +14,7 @@ export const fixtureAddress = {
 export async function seedAdminShipping({ admin }, { orders = 1 } = {}) {
   const { actor, owner } = await seedActor(admin);
   await admin.query(
-    "insert into public.profiles(id,email,role,tenant_id) values($1,'staff@example.invalid','admin',$2) on conflict(id) do update set role='admin',tenant_id=excluded.tenant_id",
+    "insert into public.profiles(id,email,role,tenant_id) values($1::uuid,$1::uuid::text||'@staff.example.invalid','admin',$2) on conflict(id) do update set role='admin',tenant_id=excluded.tenant_id",
     [actor, owner],
   );
   await admin.query(

@@ -112,6 +112,11 @@ begin
  if exists(select 1 from public.admin_shipping_label_attempts a where a.order_id=o.id
    and a.state in ('submitting','unknown','purchased')) then attention:=array_append(attention,'label_purchase_requires_review'); end if;
  if o.status is distinct from 'paid' then attention:=array_append(attention,'order_not_paid'); end if;
+ if not exists(select 1 from public.order_shipping where order_id=o.id and square_synced_at is not null) then
+   attention:=array_append(attention,'shipping_address_not_square_synced'); end if;
+ if o.fulfillment is distinct from 'ship' or o.label_created_at is not null or o.label_url is not null
+   or o.tracking_number is not null or coalesce(o.fulfillment_status,'') in ('ready_to_ship','shipped','delivered') then
+   attention:=array_append(attention,'label_already_created_or_not_shipping'); end if;
  return jsonb_build_object('primaryOrderId',o.id,'orderIds',jsonb_build_array(o.id),'revision',o.shipping_revision,
    'original',original,'recipient',coalesce(effective,original),
    'origin',coalesce(origin,admin_shipping_private.address('{}'::jsonb,true)),

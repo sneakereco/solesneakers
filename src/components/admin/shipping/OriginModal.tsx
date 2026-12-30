@@ -16,6 +16,8 @@ type OriginModalProps = {
   originMessage: string;
   originFieldErrors?: OriginErrors;
   savingOrigin: boolean;
+  suggestion?: ShippingOrigin | null;
+  onUseSuggestion?: () => void;
   onClose: () => void;
   onChange: (field: keyof ShippingOrigin, value: string) => void;
   onSave: () => void;
@@ -30,6 +32,8 @@ export function OriginModal({
   originMessage,
   originFieldErrors,
   savingOrigin,
+  suggestion,
+  onUseSuggestion,
   onClose,
   onChange,
   onSave,
@@ -69,7 +73,7 @@ export function OriginModal({
 
         <div className="grid grid-cols-2 gap-2 text-[11px] sm:gap-4 sm:text-sm md:grid-cols-2">
           <div className="col-span-2 text-[10px] text-zinc-400 sm:text-xs">
-            Provide a contact name or company name. Phone number is optional.
+            Provide a contact name or company name and a complete US phone number.
           </div>
           <div>
             <label htmlFor={`${id}-name`} className="mb-0.5 block text-gray-400">
@@ -117,7 +121,7 @@ export function OriginModal({
           </div>
           <div>
             <label htmlFor={`${id}-phone`} className="mb-0.5 block text-gray-400">
-              Phone (optional)
+              Phone
             </label>
             <input
               disabled={savingOrigin}
@@ -276,6 +280,26 @@ export function OriginModal({
           </div>
         </div>
 
+        {suggestion && (
+          <div
+            className="mt-4 border border-zinc-600 p-3 text-sm text-white"
+            role="status"
+          >
+            <p>
+              Suggested origin: {suggestion.line1}, {suggestion.line2} {suggestion.city},{" "}
+              {suggestion.state} {suggestion.postal_code}
+            </p>
+            <button
+              type="button"
+              className="mt-2 underline"
+              onClick={onUseSuggestion}
+              disabled={savingOrigin}
+            >
+              Use suggested origin
+            </button>
+            <p>Review it, then select Save origin to validate and save.</p>
+          </div>
+        )}
         {(originError || originMessage) && (
           <div
             className={`mt-4 text-sm ${originError ? "text-red-400" : "text-green-400"}`}

@@ -19,6 +19,7 @@ import {
 } from "@/lib/shipping/carriers";
 
 import { ModalPortal } from "@/components/ui/ModalPortal";
+import type { LabelAddress } from "@/lib/shipping/admin/contracts";
 
 const SHIPPING_CATEGORIES = [
   { key: "sneakers", label: "Sneakers" },
@@ -160,6 +161,7 @@ function ShippingSettings({
   const [message, setMessage] = useState("");
   const [originMessage, setOriginMessage] = useState("");
   const [originError, setOriginError] = useState("");
+  const [originSuggestion, setOriginSuggestion] = useState<LabelAddress | null>(null);
   const [originErrors, setOriginErrors] = useState<OriginErrors>({});
   const [carriersMessage, setCarriersMessage] = useState("");
   const [isDefaultsModalOpen, setIsDefaultsModalOpen] = useState(false);
@@ -395,6 +397,7 @@ function ShippingSettings({
   };
 
   const saveOrigin = async () => {
+    setOriginSuggestion(null);
     setIsSavingOrigin(true);
     setOriginMessage("");
     setOriginError("");
@@ -411,6 +414,7 @@ function ShippingSettings({
     try {
       const { response, data } = await adminCommand<{
         origin?: ShippingOriginAddress;
+        suggestedAddress?: LabelAddress;
         error?: string;
         issues?: Record<string, { _errors?: string[] }>;
       }>("/api/admin/shipping/origin", {
@@ -423,6 +427,7 @@ function ShippingSettings({
         setIsOriginModalOpen(false);
         setOriginMessage("Shipping origin address saved.");
       } else {
+        if (data?.suggestedAddress) setOriginSuggestion(data.suggestedAddress);
         const fieldErrors = extractOriginErrors(data?.issues);
         if (Object.keys(fieldErrors).length > 0) {
           setOriginErrors(fieldErrors);
@@ -806,7 +811,8 @@ function ShippingSettings({
 
             <div className="grid grid-cols-2 gap-2 text-[11px] sm:gap-4 sm:text-sm md:grid-cols-2">
               <div className="col-span-2 text-[10px] text-zinc-400 sm:text-xs">
-                Provide a contact name or company name. Phone number is optional.
+                Provide a contact name or company name. A complete US phone number is
+                required.
               </div>
               <div>
                 <label htmlFor={`${id}-name`} className="mb-0.5 block text-gray-400">
@@ -859,7 +865,7 @@ function ShippingSettings({
               </div>
               <div>
                 <label htmlFor={`${id}-phone`} className="mb-0.5 block text-gray-400">
-                  Phone number (optional)
+                  Phone number
                 </label>
                 <input
                   disabled={isSavingDefaults || isSavingOrigin}
@@ -1026,6 +1032,41 @@ function ShippingSettings({
               </div>
             </div>
 
+            {originSuggestion && (
+              <div
+                role="status"
+                className="mt-4 border border-zinc-600 p-3 text-sm text-white"
+              >
+                <p>
+                  Suggested origin: {originSuggestion.line1}, {originSuggestion.line2}{" "}
+                  {originSuggestion.city}, {originSuggestion.state}{" "}
+                  {originSuggestion.postalCode}
+                </p>
+                <button
+                  type="button"
+                  className="mt-2 underline"
+                  disabled={isSavingOrigin}
+                  onClick={() => {
+                    setOriginDraft({
+                      name: originSuggestion.name,
+                      company: originSuggestion.company ?? "",
+                      phone: originSuggestion.phone,
+                      line1: originSuggestion.line1,
+                      line2: originSuggestion.line2 ?? "",
+                      city: originSuggestion.city,
+                      state: originSuggestion.state,
+                      postal_code: originSuggestion.postalCode,
+                      country: originSuggestion.country,
+                    });
+                    setOriginSuggestion(null);
+                    setOriginError("");
+                  }}
+                >
+                  Use suggested origin
+                </button>
+                <p>Review it, then select Save origin to validate and save.</p>
+              </div>
+            )}
             {(originError || originMessage) && (
               <div
                 className={`mt-4 text-sm ${

@@ -24,6 +24,7 @@ import { CreateLabelForm } from "@/components/admin/shipping/CreateLabelForm";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 import { OriginModal } from "@/components/admin/shipping/OriginModal";
+import type { LabelAddress } from "@/lib/shipping/admin/contracts";
 import type {
   ShippingAddress,
   ShippingDefault,
@@ -304,6 +305,7 @@ export default function ShippingPage() {
   const [originModalOpen, setOriginModalOpen] = useState(false);
   const [originMessage, setOriginMessage] = useState("");
   const [originError, setOriginError] = useState("");
+  const [originSuggestion, setOriginSuggestion] = useState<LabelAddress | null>(null);
   const [originFieldErrors, setOriginFieldErrors] = useState<OriginErrors>({});
 
   const [labelOrder, setLabelOrder] = useState<ShippingOrder | null>(null);
@@ -466,6 +468,7 @@ export default function ShippingPage() {
     if (!canEditOrigin()) return;
     const payload = originDraft ?? EMPTY_ORIGIN;
     setOriginError("");
+    setOriginSuggestion(null);
     setOriginMessage("");
     setOriginFieldErrors({});
 
@@ -479,6 +482,7 @@ export default function ShippingPage() {
     try {
       const { response, data } = await adminCommand<{
         origin?: ShippingOrigin;
+        suggestedAddress?: LabelAddress;
         error?: string;
         issues?: Record<string, { _errors?: string[] }>;
       }>("/api/admin/shipping/origin", {
@@ -488,6 +492,7 @@ export default function ShippingPage() {
       });
       if (!canEditOrigin()) return;
       if (!response.ok) {
+        if (data?.suggestedAddress) setOriginSuggestion(data.suggestedAddress);
         const fieldErrors = extractOriginErrors(data?.issues);
         if (Object.keys(fieldErrors).length > 0) {
           setOriginFieldErrors(fieldErrors);
@@ -1231,6 +1236,20 @@ export default function ShippingPage() {
         originMessage={originMessage}
         originFieldErrors={originFieldErrors}
         savingOrigin={originAction.pending}
+        suggestion={
+          originSuggestion
+            ? { ...originSuggestion, postal_code: originSuggestion.postalCode }
+            : null
+        }
+        onUseSuggestion={() => {
+          if (!originSuggestion || !canEditOrigin()) return;
+          setOriginAddress({
+            ...originSuggestion,
+            postal_code: originSuggestion.postalCode,
+          });
+          setOriginSuggestion(null);
+          setOriginError("");
+        }}
         onClose={() => {
           if (!originAction.pending) setOriginModalOpen(false);
         }}
