@@ -83,7 +83,10 @@ begin
  select exists(select 1 from public.admin_shipping_label_attempts where order_id=(context->>'primaryOrderId')::uuid and state in ('submitting','unknown','purchased','succeeded'))
    or exists(select 1 from public.orders where id=(context->>'primaryOrderId')::uuid and (label_created_at is not null or tracking_number is not null)) into frozen;
  return jsonb_build_object('primaryOrderId',context->'primaryOrderId','orderIds',context->'orderIds',
-   'revision',own_revision,'canRestore',not frozen and p_order_id<>(context->>'primaryOrderId')::uuid,'attention',context->'attention');
+   'revision',own_revision,'canRestore',not frozen and p_order_id<>(context->>'primaryOrderId')::uuid,'attention',context->'attention',
+   'items',(select coalesce(jsonb_agg(jsonb_build_object('orderId',i.order_id,'name',coalesce(nullif(i.product_name,''),'Item'),
+     'quantity',i.quantity,'sizeLabel',i.size_label) order by i.order_id,i.id),'[]') from public.order_items i
+     where i.order_id=any(admin_shipping_private.member_ids((context->>'primaryOrderId')::uuid))));
 end;
 $$;
 create function public.attach_admin_shipping_companion(p_order_id uuid,p_primary_order_id uuid,p_actor_id uuid,p_expected_revision bigint)

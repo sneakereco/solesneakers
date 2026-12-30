@@ -56,6 +56,16 @@ const groupSchema = z.object({
   revision: z.number().int().nonnegative(),
   canRestore: z.boolean(),
   attention: z.array(z.string()),
+  items: z
+    .array(
+      z.object({
+        orderId: z.uuid(),
+        name: z.string(),
+        quantity: z.number(),
+        sizeLabel: z.string().nullable(),
+      }),
+    )
+    .optional(),
 });
 const candidateSchema = z.object({
   orderId: z.uuid(),

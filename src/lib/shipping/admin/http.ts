@@ -6,6 +6,14 @@ import { logError } from "@/lib/utils/log";
 
 export const shippingNoStore = { "Cache-Control": "no-store" };
 const messages: Record<string, string> = {
+  shipping_group_changed:
+    "Shipping details changed. Refresh the queue and select the order again.",
+  shipping_group_frozen:
+    "Label purchase has started for this package. Its shipping links cannot be changed.",
+  shipping_group_not_ready:
+    "An included order needs payment, address or label review. Repair its shipping link before purchasing.",
+  shipping_destination_mismatch:
+    "These orders must have the same customer email, recipient and complete address, including unit.",
   shipping_recovery_mismatch:
     "This Shippo transaction does not match this label attempt. Check its adminlabel reference and transaction ID.",
   shipping_context_changed:

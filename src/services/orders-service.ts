@@ -216,6 +216,7 @@ export class OrdersService {
     page?: number;
     incomplete?: boolean;
     includeAll?: boolean;
+    shippingQueue?: "individual" | "companions";
   }) {
     const result = await this.ordersRepo.listOrdersPaged(params);
     return { ...result, orders: await hydrateStaffOrderCosts(result.orders, this.costs) };

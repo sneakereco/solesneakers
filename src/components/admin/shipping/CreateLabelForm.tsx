@@ -2,6 +2,7 @@
 "use client";
 import type { QueueAccess } from "../useAdminOrderQueue";
 import { LabelRecovery } from "./LabelRecovery";
+import { ShippingCompanions } from "./ShippingCompanions";
 import { useAsyncAction } from "@/components/ui/useAsyncAction";
 import {
   adminCommand,
@@ -655,6 +656,7 @@ export function CreateLabelForm({
         <div className="grid grid-cols-1 gap-0 lg:grid-cols-2">
           {/* LEFT: details */}
           <div className="space-y-6 border-b border-zinc-800/70 p-5 lg:border-b-0 lg:border-r">
+            <ShippingCompanions orderId={orderId} allowActions={false} />
             <div className="space-y-1">
               <div className="text-xs uppercase tracking-wide text-zinc-500">
                 Shipping from

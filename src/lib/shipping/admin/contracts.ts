@@ -64,6 +64,12 @@ export type ShippingGroupSummary = {
   revision: number;
   canRestore: boolean;
   attention: string[];
+  items?: Array<{
+    orderId: string;
+    name: string;
+    quantity: number;
+    sizeLabel: string | null;
+  }>;
 };
 export type ShippingMilestone =
   | "label_created"

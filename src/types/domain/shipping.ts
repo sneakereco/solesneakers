@@ -30,4 +30,4 @@ export type ShippingOrigin = {
   country: string;
 };
 
-export type TabKey = "label" | "ready" | "shipped" | "delivered";
+export type TabKey = "label" | "ready" | "shipped" | "delivered" | "companions";
