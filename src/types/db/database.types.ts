@@ -3123,6 +3123,10 @@ export type Database = {
         }
         Returns: Json
       }
+      prune_admin_shipping_diagnostics: {
+        Args: { p_limit?: number }
+        Returns: Json
+      }
       read_admin_shipping_context: {
         Args: { p_actor_id: string; p_order_id: string }
         Returns: Json

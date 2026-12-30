@@ -45,6 +45,9 @@ const suites = [
     "src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs",
   ],
   ["reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
+  ["shipping-addresses", "tests/database/admin-shipping-addresses.test.mjs"],
+  ["shipping-purchases", "tests/database/admin-shipping-purchases.test.mjs"],
+  ["shipping-retention", "tests/database/admin-shipping-retention.test.mjs"],
   [
     "authority",
     "src/Modules/Orders/Tests/Features/TrustedMutations/authority.postgres.test.mjs",

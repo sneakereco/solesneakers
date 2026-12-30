@@ -308,6 +308,9 @@ export async function runCheckoutDatabaseChecks(gate, flags = []) {
         "src/Modules/Pricing/Tests/Features/ResolvePrices/catalog-prices.postgres.test.mjs",
       ],
       [2, 3, "reseller-mail", "tests/database/reseller-order-notifications.test.mjs"],
+      [1, 2, "shipping-addresses", "tests/database/admin-shipping-addresses.test.mjs"],
+      [2, 3, "shipping-purchases", "tests/database/admin-shipping-purchases.test.mjs"],
+      [3, 4, "shipping-retention", "tests/database/admin-shipping-retention.test.mjs"],
       [
         3,
         4,
