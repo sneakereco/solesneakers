@@ -9,6 +9,8 @@ import {
 
 import { env } from "@/config/env";
 import { logError } from "@/lib/utils/log";
+import { classifyShippoFailure } from "@/lib/shipping/admin/provider-errors";
+import type { ShippingIssue } from "@/lib/shipping/admin/contracts";
 
 const shippo = new Shippo({
   apiKeyHeader: env.SHIPPO_API_TOKEN,
@@ -17,7 +19,10 @@ const shippo = new Shippo({
 type ShippoClient = {
   shipments: { create(input: unknown): Promise<unknown> };
   rates: { get(rateId: string): Promise<unknown> };
-  transactions: { create(input: unknown): Promise<unknown> };
+  transactions: {
+    create(input: unknown): Promise<unknown>;
+    get?(id: string): Promise<unknown>;
+  };
 };
 
 interface IAddress {
@@ -55,6 +60,9 @@ export interface NormalizedShipment {
 }
 
 export interface NormalizedTransaction {
+  id: string | null;
+  rateId: string | null;
+  metadata: string | null;
   status: string;
   carrier: string | null;
   trackingNumber: string | null;
@@ -62,7 +70,7 @@ export interface NormalizedTransaction {
   labelUrl: string | null;
   rate: string | null;
   currency: string | null;
-  messages: Array<{ text: string }>;
+  issues: ShippingIssue[];
 }
 
 // Type definitions for Shippo API responses
@@ -90,12 +98,19 @@ interface ShippoShipment {
 }
 
 interface ShippoTransaction {
+  objectId?: string;
+  object_id?: string;
+  metadata?: string;
   status?: string;
-  rate?: {
-    provider?: string;
-    amount?: string | number;
-    currency?: string;
-  };
+  rate?:
+    | string
+    | {
+        objectId?: string;
+        object_id?: string;
+        provider?: string;
+        amount?: string | number;
+        currency?: string;
+      };
   provider?: string;
   amount?: string | number;
   currency?: string;
@@ -105,7 +120,7 @@ interface ShippoTransaction {
   tracking_url_provider?: string;
   labelUrl?: string;
   label_url?: string;
-  messages?: Array<{ text: string }>;
+  messages?: Array<{ text?: string; code?: string }>;
 }
 
 export class ShippoService {
@@ -211,15 +226,11 @@ export class ShippoService {
         rates: normalizedRates,
       };
     } catch (error) {
-      const err = error as Error & { message?: string };
-      logError(err, {
+      logError(new Error("Shippo shipment request failed"), {
         layer: "service",
         event: "shippo_create_shipment_failed",
-        errorMessage: err?.message,
       });
-      throw new Error(
-        `Shippo shipment creation failed: ${err?.message ?? "unknown error"}`,
-      );
+      throw error;
     }
   }
 
@@ -232,38 +243,51 @@ export class ShippoService {
     return normalized;
   }
 
-  async purchaseLabel(rateId: string): Promise<NormalizedTransaction> {
+  private normalizeTransaction(txn: ShippoTransaction): NormalizedTransaction {
+    const expanded = typeof txn.rate === "object" ? txn.rate : null;
+    const amount = expanded?.amount ?? txn.amount ?? null;
+    return {
+      id: txn.objectId ?? txn.object_id ?? null,
+      rateId:
+        typeof txn.rate === "string"
+          ? txn.rate
+          : (expanded?.objectId ?? expanded?.object_id ?? null),
+      metadata: txn.metadata ?? null,
+      status: String(txn.status ?? "").toUpperCase(),
+      carrier: expanded?.provider ?? txn.provider ?? null,
+      trackingNumber: txn.trackingNumber ?? txn.tracking_number ?? null,
+      trackingUrl: txn.trackingUrlProvider ?? txn.tracking_url_provider ?? null,
+      labelUrl: txn.labelUrl ?? txn.label_url ?? null,
+      rate: amount === null ? null : String(amount),
+      currency: expanded?.currency ?? txn.currency ?? null,
+      issues: txn.status?.toUpperCase() === "SUCCESS" ? [] : classifyShippoFailure(txn),
+    };
+  }
+  async getTransaction(transactionId: string): Promise<NormalizedTransaction> {
+    if (!this.client.transactions.get)
+      throw new Error("Shippo transaction lookup unavailable");
+    return this.normalizeTransaction(
+      (await this.client.transactions.get(transactionId)) as ShippoTransaction,
+    );
+  }
+  async purchaseLabel(rateId: string, metadata?: string): Promise<NormalizedTransaction> {
     try {
       const transaction = await this.client.transactions.create({
         rate: rateId,
         labelFileType: LabelFileTypeEnum.Pdf,
         async: false,
+        ...(metadata ? { metadata } : {}),
       });
 
       const txn = transaction as unknown as ShippoTransaction;
 
-      // Extract rate information from the transaction
-      const rate = txn?.rate?.amount ?? txn?.amount ?? null;
-      const currency = txn?.rate?.currency ?? txn?.currency ?? null;
-
-      return {
-        status: String(txn?.status ?? "").toUpperCase(),
-        carrier: txn?.rate?.provider ?? txn?.provider ?? null,
-        trackingNumber: txn?.trackingNumber ?? txn?.tracking_number ?? null,
-        trackingUrl: txn?.trackingUrlProvider ?? txn?.tracking_url_provider ?? null,
-        labelUrl: txn?.labelUrl ?? txn?.label_url ?? null,
-        rate: rate !== null && rate !== undefined ? String(rate) : null,
-        currency: currency ? String(currency) : null,
-        messages: Array.isArray(txn?.messages) ? txn.messages : [],
-      };
+      return this.normalizeTransaction(txn);
     } catch (error) {
-      const err = error as Error & { message?: string };
-      logError(err, {
+      logError(new Error("Shippo label submission outcome unknown"), {
         layer: "service",
         event: "shippo_purchase_label_failed",
-        errorMessage: err?.message,
       });
-      throw new Error(`Shippo label purchase failed: ${err?.message ?? "unknown error"}`);
+      throw error;
     }
   }
 }

@@ -34,6 +34,8 @@ create table public.admin_shipping_label_attempts (
 create unique index admin_shipping_one_purchase on public.admin_shipping_label_attempts(order_id)
   where state in ('submitting','unknown','purchased','succeeded');
 create index admin_shipping_attempt_quote on public.admin_shipping_label_attempts(quote_id);
+create unique index admin_shipping_transaction_receipt on public.admin_shipping_label_attempts((evidence->>'transactionId'))
+ where state in ('purchased','succeeded') and nullif(evidence->>'transactionId','') is not null;
 create table public.admin_shipping_diagnostics (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null references public.orders(id) on delete restrict,
@@ -190,6 +192,16 @@ begin
    'shipmentId',q.shipment_id,'rateIds',q.rate_ids,'expiresAt',q.expires_at));
 end;
 $$;
+create function public.read_admin_shipping_quote(p_quote_id uuid,p_actor_id uuid)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare q public.admin_shipping_quotes;
+begin
+ select * into strict q from public.admin_shipping_quotes where id=p_quote_id;
+ perform admin_shipping_private.assert_actor(q.order_id,p_actor_id);
+ return jsonb_build_object('id',q.id,'context',q.context,'parcel',q.parcel,
+   'shipmentId',q.shipment_id,'rateIds',q.rate_ids,'expiresAt',q.expires_at);
+end;
+$$;
 create function public.record_admin_shipping_label_evidence(p_attempt_id uuid,p_state text,p_evidence jsonb)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare a public.admin_shipping_label_attempts;
@@ -198,11 +210,39 @@ begin
  if a.state='succeeded' then return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence); end if;
  if p_state not in ('failed','unknown','purchased','succeeded') or jsonb_typeof(p_evidence) is distinct from 'object'
    or (p_state='failed' and (p_evidence->>'providerStatus' is distinct from 'ERROR' or nullif(p_evidence->>'transactionId','') is null))
+   or (p_state='failed' and (nullif(p_evidence->>'trackingNumber','') is not null or nullif(p_evidence->>'labelUrl','') is not null))
    or (p_state in ('purchased','succeeded') and (p_evidence->>'providerStatus' is distinct from 'SUCCESS' or nullif(p_evidence->>'transactionId','') is null))
    or (a.state='purchased' and p_state in ('failed','unknown')) then
    raise exception 'shipping_evidence_invalid' using errcode='22023'; end if;
+ if p_evidence->>'rateId' is distinct from a.rate_id
+   or (a.state='purchased' and p_evidence->>'transactionId' is distinct from a.evidence->>'transactionId') then
+   raise exception 'shipping_evidence_invalid' using errcode='22023'; end if;
  update public.admin_shipping_label_attempts set state=p_state,evidence=p_evidence,updated_at=now() where id=a.id returning * into a;
  return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence);
+end;
+$$;
+create function public.finalize_admin_shipping_label_purchase(p_attempt_id uuid,p_evidence jsonb)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare a public.admin_shipping_label_attempts; result jsonb; o public.orders;
+begin
+ select * into strict a from public.admin_shipping_label_attempts where id=p_attempt_id for update;
+ if a.state='succeeded' then return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence); end if;
+ if p_evidence->>'providerStatus' is distinct from 'SUCCESS' or nullif(p_evidence->>'transactionId','') is null
+   or p_evidence->>'rateId' is distinct from a.rate_id
+   or nullif(p_evidence->>'trackingNumber','') is null or nullif(p_evidence->>'labelUrl','') is null then
+   raise exception 'shipping_evidence_invalid' using errcode='22023'; end if;
+ select * into strict o from public.orders where id=a.order_id for update;
+ if o.label_created_at is not null or o.label_url is not null or o.tracking_number is not null then
+   raise exception 'shipping_order_not_ready' using errcode='40001'; end if;
+ result:=public.record_admin_shipping_label_evidence(a.id,'succeeded',p_evidence);
+ update public.orders set fulfillment_status='ready_to_ship',
+   shipping_carrier=p_evidence->>'carrier', tracking_number=p_evidence->>'trackingNumber',
+   tracking_url=p_evidence->>'trackingUrl',label_url=p_evidence->>'labelUrl',
+   label_created_at=now(),label_created_by=a.actor_id,actual_shipping_cost_cents=(p_evidence->>'costCents')::integer,
+   shipping_revision=shipping_revision+1 where id=o.id;
+ insert into public.order_events(order_id,type,message,created_by)
+   values(o.id,'shipping_label_created','Shipping label purchase recorded.',a.actor_id);
+ return result;
 end;
 $$;
 create function public.read_admin_shipping_label_attempt(p_order_id uuid,p_actor_id uuid)
@@ -212,7 +252,7 @@ begin
  perform admin_shipping_private.assert_actor(p_order_id,p_actor_id);
  select * into a from public.admin_shipping_label_attempts where order_id=p_order_id order by created_at desc,id desc limit 1;
  if not found then return null; end if;
- return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence);
+ return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence,'quoteId',a.quote_id,'rateId',a.rate_id);
 end;
 $$;
 create function public.record_admin_shipping_diagnostic(p_actor_id uuid,p_order_id uuid,p_stage text,p_details jsonb)
@@ -242,7 +282,8 @@ declare operation regprocedure;
 begin
  for operation in select p.oid::regprocedure from pg_proc p where p.pronamespace='public'::regnamespace
    and p.proname in ('read_admin_shipping_context','save_admin_shipping_address','save_admin_shipping_quote',
-     'begin_admin_shipping_label_purchase','record_admin_shipping_label_evidence','read_admin_shipping_label_attempt','record_admin_shipping_diagnostic')
+     'begin_admin_shipping_label_purchase','record_admin_shipping_label_evidence','read_admin_shipping_label_attempt','record_admin_shipping_diagnostic',
+     'read_admin_shipping_quote','finalize_admin_shipping_label_purchase')
  loop
    execute format('revoke all on function %s from public,anon,authenticated',operation);
    execute format('grant execute on function %s to service_role',operation);

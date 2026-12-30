@@ -11,6 +11,7 @@ import type {
   PurchaseEvidence,
   ShippingIssue,
   ShippingQuote,
+  StoredLabelPurchaseResult,
 } from "@/lib/shipping/admin/contracts";
 import { shippingIssueMessages } from "@/lib/shipping/admin/provider-errors";
 
@@ -133,13 +134,34 @@ export class AdminShippingRepository {
   async readAttempt(
     orderId: string,
     actorId: string,
-  ): Promise<LabelPurchaseResult | null> {
+  ): Promise<StoredLabelPurchaseResult | null> {
     const { data, error } = await this.db.rpc("read_admin_shipping_label_attempt", {
       p_order_id: orderId,
       p_actor_id: actorId,
     });
     check(error);
-    return data === null ? null : resultSchema.parse(data);
+    return data === null
+      ? null
+      : resultSchema.extend({ quoteId: z.uuid(), rateId: z.string().min(1) }).parse(data);
+  }
+  async readQuote(quoteId: string, actorId: string): Promise<ShippingQuote> {
+    const { data, error } = await this.db.rpc("read_admin_shipping_quote", {
+      p_quote_id: quoteId,
+      p_actor_id: actorId,
+    });
+    check(error);
+    return quoteSchema.parse(data);
+  }
+  async finalizePurchase(
+    attemptId: string,
+    evidence: PurchaseEvidence,
+  ): Promise<LabelPurchaseResult> {
+    const { data, error } = await this.db.rpc("finalize_admin_shipping_label_purchase", {
+      p_attempt_id: attemptId,
+      p_evidence: json(evidence),
+    });
+    check(error);
+    return resultSchema.parse(data);
   }
   async saveAddress(input: {
     orderId: string;
@@ -218,7 +240,10 @@ export class AdminShippingRepository {
       p_order_id: input.orderId,
       p_stage: input.stage,
       p_details: json({
-        ...input,
+        attemptId: input.attemptId,
+        shipmentId: input.shipmentId,
+        rateId: input.rateId,
+        transactionId: input.transactionId,
         issues: input.issues.map(({ code, side, field }) => ({ code, side, field })),
       }),
     });

@@ -6,6 +6,8 @@ import { logError } from "@/lib/utils/log";
 
 export const shippingNoStore = { "Cache-Control": "no-store" };
 const messages: Record<string, string> = {
+  shipping_recovery_mismatch:
+    "This Shippo transaction does not match this label attempt. Check its adminlabel reference and transaction ID.",
   shipping_context_changed:
     "Shipping details changed. Reload the order and request fresh rates.",
   shipping_quote_stale:

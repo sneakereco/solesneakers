@@ -2997,6 +2997,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      finalize_admin_shipping_label_purchase: {
+        Args: { p_attempt_id: string; p_evidence: Json }
+        Returns: Json
+      }
       finish_checkout_expiry: {
         Args: { p_canceled_square_order_id?: string; p_order_id: string }
         Returns: string
@@ -3125,6 +3129,10 @@ export type Database = {
       }
       read_admin_shipping_label_attempt: {
         Args: { p_actor_id: string; p_order_id: string }
+        Returns: Json
+      }
+      read_admin_shipping_quote: {
+        Args: { p_actor_id: string; p_quote_id: string }
         Returns: Json
       }
       read_checkout_health: { Args: never; Returns: Json }

@@ -74,3 +74,7 @@ export type LabelPurchaseResult = {
   state: AttemptState;
   evidence: PurchaseEvidence | null;
 };
+export type StoredLabelPurchaseResult = LabelPurchaseResult & {
+  quoteId: string;
+  rateId: string;
+};
