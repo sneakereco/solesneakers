@@ -9,7 +9,8 @@ import {
   transitionProviderCheck,
   pendingProviderCheck,
 } from "@/components/admin/admin-command";
-import { useId } from "react";
+import { useId, useEffect } from "react";
+import type { AdminShippingContext, LabelAddress } from "@/lib/shipping/admin/contracts";
 
 import { useMemo, useState } from "react";
 import { X, AlertCircle, CheckCircle2 } from "lucide-react";
@@ -148,33 +149,7 @@ const validateAddress = (address: ShippingAddressDraft): AddressErrors => {
 };
 
 // Map API errors to user-friendly messages
-const getErrorMessage = (error: string): string => {
-  const lowerError = error.toLowerCase();
-
-  if (lowerError.includes("address") && lowerError.includes("invalid")) {
-    return "The recipient address is invalid. Please check street, city, state, and ZIP code.";
-  }
-  if (lowerError.includes("postal") || lowerError.includes("zip")) {
-    return "Invalid ZIP code. Please enter a valid 5-digit ZIP code.";
-  }
-  if (lowerError.includes("carrier") && lowerError.includes("not")) {
-    return "No carriers are enabled. Please enable carriers in Shipping Settings.";
-  }
-  if (lowerError.includes("rate")) {
-    return "No shipping rates available. This may be due to package dimensions or destination. Try adjusting the package size.";
-  }
-  if (lowerError.includes("origin")) {
-    return "Shipping origin address is not configured. Please set it in Shipping Settings.";
-  }
-  if (lowerError.includes("weight") || lowerError.includes("dimension")) {
-    return "Invalid package dimensions. Weight must be > 0 oz, dimensions must be > 0 inches.";
-  }
-  if (lowerError.includes("already")) {
-    return "A shipping label has already been purchased for this order.";
-  }
-
-  return error;
-};
+const getErrorMessage = (error: string): string => error;
 
 export function CreateLabelForm({
   open,
@@ -234,10 +209,133 @@ export function CreateLabelForm({
   const [error, setError] = useState<string>("");
   const [success, setSuccess] = useState<string>("");
 
+  const [context, setContext] = useState<AdminShippingContext | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [suggestion, setSuggestion] = useState<LabelAddress | null>(null);
+  const [savingAddress, setSavingAddress] = useState(false);
+  const [quote, setQuote] = useState<{
+    id: string;
+    revision: number;
+    expiresAt: string;
+  } | null>(null);
+  const [reload, setReload] = useState(0);
+  const toDraft = (address: LabelAddress): ShippingAddressDraft => ({
+    ...address,
+    line2: address.line2 ?? "",
+    postal_code: address.postalCode,
+  });
+  useEffect(() => {
+    if (!open || !orderId) return;
+    const controller = new AbortController();
+    void Promise.all([
+      adminCommand<{ context: AdminShippingContext }>(
+        `/api/admin/shipping/address?orderId=${orderId}`,
+        { method: "GET" },
+        controller.signal,
+      ),
+      adminCommand<{ attempt: { state: string } | null }>(
+        `/api/admin/shipping/labels?orderId=${orderId}`,
+        { method: "GET" },
+        controller.signal,
+      ),
+    ])
+      .then(([addressResult, attemptResult]) => {
+        if (controller.signal.aborted) return;
+        if (
+          !addressResult.response.ok ||
+          !addressResult.data?.context ||
+          !attemptResult.response.ok
+        )
+          throw new Error("Unable to load current shipping details.");
+        setContext(addressResult.data.context);
+        setRecipient(toDraft(addressResult.data.context.recipient));
+        setDirty(false);
+        const blocked =
+          attemptResult.data?.attempt && attemptResult.data.attempt.state !== "failed";
+        setUnknown(Boolean(blocked));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setError(
+            "Unable to load current shipping details. Close and reopen this editor to retry.",
+          );
+      });
+    return () => controller.abort();
+  }, [open, orderId, reload]);
+  useEffect(() => {
+    if (!quote) return;
+    const timer = setTimeout(
+      () => {
+        setQuote(null);
+        setRates([]);
+        setSelectedRateId(null);
+        setShipmentId(null);
+      },
+      Math.max(0, new Date(quote.expiresAt).getTime() - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [quote]);
+  const editRecipient = (field: keyof ShippingAddressDraft, value: string) => {
+    setRecipient((previous) => ({ ...previous, [field]: value }));
+    setDirty(true);
+    setSuggestion(null);
+    setQuote(null);
+    setRates([]);
+    setShipmentId(null);
+    setSelectedRateId(null);
+    setValidationStatus("idle");
+    setAddressErrors({});
+  };
+  const saveAddress = async () => {
+    if (!context || !orderId || (queueAccess && !queueAccess.canCommand())) return;
+    setSavingAddress(true);
+    setError("");
+    setSuggestion(null);
+    setQuote(null);
+    setRates([]);
+    setSelectedRateId(null);
+    try {
+      const { response, data } = await adminCommand<{
+        context?: AdminShippingContext;
+        error?: string;
+        suggestedAddress?: LabelAddress;
+      }>("/api/admin/shipping/address", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId,
+          expectedRevision: context.revision,
+          address: { ...recipient, postalCode: recipient.postal_code },
+          affectedOrderIds: context.orderIds,
+        }),
+      });
+      if (queueAccess && !queueAccess.isCurrent()) return;
+      if (!response.ok || !data?.context) {
+        setSuggestion(data?.suggestedAddress ?? null);
+        setError(data?.error ?? "Address could not be saved.");
+        if (response.status === 409) setReload((value) => value + 1);
+        return;
+      }
+      setContext(data.context);
+      setRecipient(toDraft(data.context.recipient));
+      setDirty(false);
+      setValidationStatus("valid");
+      setAddressErrors({});
+    } catch {
+      setError("Address verification is unavailable. Try validating again.");
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
   const [previousInputs, setPreviousInputs] = useState({ open, orderId });
   if (previousInputs.open !== open || previousInputs.orderId !== orderId) {
     setPreviousInputs({ open, orderId });
     setUnknown(false);
+    setContext(null);
+    setQuote(null);
+    setDirty(false);
+    setSuggestion(null);
     setRecipient(initialRecipient);
     setParcel(initialParcel);
     setAddressErrors({});
@@ -265,6 +363,7 @@ export function CreateLabelForm({
     field: "weight" | "length" | "width" | "height",
     value: string,
   ) => {
+    setQuote(null);
     setRates([]);
     setShipmentId(null);
     setSelectedRateId(null);
@@ -298,7 +397,7 @@ export function CreateLabelForm({
 
     const errors = validateAddress(recipient);
     setAddressErrors(errors);
-    setValidationStatus(Object.keys(errors).length > 0 ? "invalid" : "valid");
+    if (Object.keys(errors).length) setValidationStatus("invalid");
     if (Object.keys(errors).length > 0) {
       return "Please fix the address errors before continuing.";
     }
@@ -321,6 +420,7 @@ export function CreateLabelForm({
 
   const getRates = async () => {
     if (queueAccess && !queueAccess.canCommand()) return;
+    if (!context || dirty || savingAddress) return;
     const v = validate();
     if (v) {
       setError(v);
@@ -337,7 +437,13 @@ export function CreateLabelForm({
     try {
       const { response: res, data } = await adminCommand<{
         error?: string;
-        shipment?: { id: string; rates: EasyPostRate[] };
+        shipment?: {
+          id: string;
+          rates: EasyPostRate[];
+          quoteId: string;
+          revision: number;
+          expiresAt: string;
+        };
       }>("/api/admin/shipping/rates", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -350,7 +456,9 @@ export function CreateLabelForm({
         }),
       });
 
+      if (queueAccess && !queueAccess.isCurrent()) return;
       if (!res.ok) {
+        setQuote(null);
         setError(getErrorMessage(data?.error || "Failed to fetch rates."));
         return;
       }
@@ -369,6 +477,15 @@ export function CreateLabelForm({
         return;
       }
 
+      if (!data?.shipment?.quoteId) {
+        setError("Rates are missing their saved quote. Request fresh rates.");
+        return;
+      }
+      setQuote({
+        id: data.shipment.quoteId,
+        revision: data.shipment.revision,
+        expiresAt: data.shipment.expiresAt,
+      });
       setShipmentId(nextShipmentId);
       setRates(nextRates);
 
@@ -390,7 +507,13 @@ export function CreateLabelForm({
       setUnknown(true);
       return;
     }
-    if (!shipmentId || !selectedRateId) {
+    if (
+      !quote ||
+      dirty ||
+      new Date(quote.expiresAt).getTime() <= Date.now() ||
+      !shipmentId ||
+      !selectedRateId
+    ) {
       setError("Please select a shipping rate before purchasing.");
       return;
     }
@@ -415,7 +538,13 @@ export function CreateLabelForm({
       }>("/api/admin/shipping/labels", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, shipmentId, rateId: selectedRateId }),
+        body: JSON.stringify({
+          orderId,
+          shipmentId,
+          rateId: selectedRateId,
+          quoteId: quote.id,
+          expectedRevision: quote.revision,
+        }),
       });
 
       if (res.ok && data?.success) {
@@ -424,12 +553,27 @@ export function CreateLabelForm({
         if (!queueAccess || queueAccess.isCurrent()) onSuccess();
         return;
       }
-      if (res.status === 409 && data?.code === "shipping_order_not_fulfillment_ready") {
+      if (res.status === 202) {
+        rememberProviderCheck(checkKey, "unknown");
+        setUnknown(true);
+        setError(data?.error ?? "Purchase requires review.");
+        onUnconfirmed?.(orderId);
+        return;
+      }
+      if (
+        res.status === 409 &&
+        [
+          "shipping_order_not_fulfillment_ready",
+          "shipping_quote_stale",
+          "shipping_context_changed",
+        ].includes(data?.code ?? "")
+      ) {
+        setQuote(null);
         transitionProviderCheck(checkKey, "support", null);
         setRates([]);
         setSelectedRateId(null);
         setShipmentId(null);
-        setError(data.error ?? "The order is not ready for shipping.");
+        setError(data?.error ?? "The order is not ready for shipping.");
         return;
       }
       if (
@@ -526,12 +670,12 @@ export function CreateLabelForm({
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div className="text-xs uppercase tracking-wide text-zinc-500">
-                  Shipping to (verified by Square)
+                  Effective label address
                 </div>
                 {validationStatus === "valid" && (
                   <div className="flex items-center gap-1 text-xs text-green-400">
                     <CheckCircle2 className="h-3 w-3" />
-                    Valid address
+                    Address verified and saved
                   </div>
                 )}
                 {validationStatus === "invalid" && hasAddressErrors && (
@@ -551,7 +695,15 @@ export function CreateLabelForm({
                     id={`${id}-name`}
                     type="text"
                     value={recipient.name}
-                    readOnly
+                    onChange={(event) => editRecipient("name", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     className="w-full border border-zinc-800/70 bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm"
                   />
                 </div>
@@ -567,7 +719,15 @@ export function CreateLabelForm({
                     }
                     type="text"
                     value={recipient.phone}
-                    readOnly
+                    onChange={(event) => editRecipient("phone", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
                       addressErrors.phone ? "border-red-500" : "border-zinc-800/70"
                     }`}
@@ -591,7 +751,15 @@ export function CreateLabelForm({
                     }
                     type="text"
                     value={recipient.line1}
-                    readOnly
+                    onChange={(event) => editRecipient("line1", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
                       addressErrors.line1 ? "border-red-500" : "border-zinc-800/70"
                     }`}
@@ -610,7 +778,15 @@ export function CreateLabelForm({
                     id={`${id}-line2`}
                     type="text"
                     value={recipient.line2}
-                    readOnly
+                    onChange={(event) => editRecipient("line2", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     className="w-full border border-zinc-800/70 bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm"
                   />
                 </div>
@@ -625,7 +801,15 @@ export function CreateLabelForm({
                     aria-describedby={addressErrors.city ? `${id}-city-error` : undefined}
                     type="text"
                     value={recipient.city}
-                    readOnly
+                    onChange={(event) => editRecipient("city", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
                       addressErrors.city ? "border-red-500" : "border-zinc-800/70"
                     }`}
@@ -648,7 +832,15 @@ export function CreateLabelForm({
                     }
                     type="text"
                     value={recipient.state}
-                    readOnly
+                    onChange={(event) => editRecipient("state", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     maxLength={2}
                     placeholder="CA"
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
@@ -676,7 +868,15 @@ export function CreateLabelForm({
                     }
                     type="text"
                     value={recipient.postal_code}
-                    readOnly
+                    onChange={(event) => editRecipient("postal_code", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     placeholder="12345"
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
                       addressErrors.postal_code ? "border-red-500" : "border-zinc-800/70"
@@ -703,7 +903,15 @@ export function CreateLabelForm({
                     }
                     type="text"
                     value={recipient.country}
-                    readOnly
+                    onChange={(event) => editRecipient("country", event.target.value)}
+                    disabled={
+                      !context ||
+                      savingAddress ||
+                      isGettingRates ||
+                      isPurchasing ||
+                      unknown ||
+                      queueAccess?.writable === false
+                    }
                     maxLength={2}
                     placeholder="US"
                     className={`w-full border bg-zinc-900 px-2 py-1.5 text-[12px] text-white sm:text-sm ${
@@ -719,6 +927,58 @@ export function CreateLabelForm({
               </div>
             </div>
 
+            <div className="space-y-2 text-sm">
+              {context && (
+                <details>
+                  <summary>Original order address</summary>
+                  <p>
+                    {context.original.name}, {context.original.line1},{" "}
+                    {context.original.line2} {context.original.city},{" "}
+                    {context.original.state} {context.original.postalCode}
+                  </p>
+                  <p>Original phone: {context.original.phone}</p>
+                </details>
+              )}
+              {suggestion && (
+                <div role="status">
+                  <p>
+                    Suggested address: {suggestion.line1}, {suggestion.line2}{" "}
+                    {suggestion.city}, {suggestion.state} {suggestion.postalCode}
+                  </p>
+                  <button
+                    type="button"
+                    className="min-h-11 underline"
+                    onClick={() => {
+                      setRecipient(toDraft(suggestion));
+                      setDirty(true);
+                      setSuggestion(null);
+                      setError("");
+                    }}
+                  >
+                    Use suggested address
+                  </button>
+                  <p>Validate and save again to accept this correction.</p>
+                </div>
+              )}
+              <button
+                type="button"
+                className="admin-button-secondary"
+                disabled={
+                  !context ||
+                  savingAddress ||
+                  isGettingRates ||
+                  isPurchasing ||
+                  unknown ||
+                  queueAccess?.writable === false
+                }
+                onClick={() => void saveAddress()}
+              >
+                {savingAddress ? "Validating�" : "Validate and save address"}
+              </button>
+              {dirty && (
+                <p>Unsaved address edits. Validate and save before requesting rates.</p>
+              )}
+            </div>
             <div className="space-y-3">
               <div className="text-xs uppercase tracking-wide text-zinc-500">
                 Package dimensions
@@ -804,7 +1064,10 @@ export function CreateLabelForm({
                   needsCheck ||
                   isPurchasing ||
                   isGettingRates ||
-                  hasAddressErrors
+                  hasAddressErrors ||
+                  !context ||
+                  dirty ||
+                  savingAddress
                 }
                 aria-busy={isGettingRates}
                 className="admin-button-secondary w-full disabled:cursor-not-allowed disabled:opacity-50 md:w-auto"
@@ -826,13 +1089,15 @@ export function CreateLabelForm({
                   evidence={pendingProviderCheck(checkKey)}
                   onResolve={() => {
                     if (queueAccess && !queueAccess.canCommand()) return;
-                    if (!transitionProviderCheck(checkKey, "unknown", null)) {
+                    const prior = pendingProviderCheck(checkKey) ?? null;
+                    if (!transitionProviderCheck(checkKey, prior, null)) {
                       setError(
                         "Unable to verify the updated tab storage. Check browser storage access and try again, or contact support with the order number.",
                       );
                       return;
                     }
                     setUnknown(false);
+                    setReload((value) => value + 1);
                     setError("");
                     setRates([]);
                     setSelectedRateId(null);
@@ -934,6 +1199,9 @@ export function CreateLabelForm({
                   isPurchasing ||
                   rates.length === 0 ||
                   !shipmentId ||
+                  !quote ||
+                  dirty ||
+                  savingAddress ||
                   !selectedRateId ||
                   !!success
                 }
@@ -944,8 +1212,8 @@ export function CreateLabelForm({
 
               <div className="rounded border border-zinc-800/70 bg-zinc-900 p-3 text-xs text-zinc-500">
                 <strong className="text-zinc-400">Note:</strong> After purchase, the label
-                will be emailed to the customer and stored in the order. You can reprint
-                it anytime from the order details.
+                will be stored in the order and a tracking notification will be queued for
+                the customer. You can reprint it anytime from the order details.
               </div>
             </div>
           </div>
