@@ -43,6 +43,40 @@ export type AdminShippingContext = {
   origin: LabelAddress;
   recipientEmail: string;
   attention: string[];
+  members?: Array<{
+    orderId: string;
+    revision: number;
+    recipient: LabelAddress;
+    original: LabelAddress;
+    recipientEmail: string;
+    attention: string[];
+  }>;
+};
+export type ShippingCandidate = {
+  orderId: string;
+  createdAt: string;
+  itemCount: number;
+  revision: number;
+};
+export type ShippingGroupSummary = {
+  primaryOrderId: string;
+  orderIds: string[];
+  revision: number;
+  canRestore: boolean;
+  attention: string[];
+};
+export type ShippingMilestone =
+  | "label_created"
+  | "shipping_update"
+  | "delivery_confirmation";
+export type ShippingMailSnapshot = {
+  primaryOrderId: string;
+  orderIds: string[];
+  recipientEmail: string;
+  transactionId: string;
+  trackingNumber: string;
+  carrier: string | null;
+  trackingUrl: string | null;
 };
 export type ShippingQuote = {
   id: string;

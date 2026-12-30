@@ -64,7 +64,11 @@ export async function saveReviewedAddress(
   deps: Dependencies,
 ) {
   const context = await deps.repository.readContext(input.orderId, input.actorId);
-  ready(context);
+  ready({
+    attention: context.attention.filter(
+      (code) => code !== "companion_destination_mismatch",
+    ),
+  });
   if (context.revision !== input.expectedRevision)
     throw new AdminShippingError("shipping_context_changed", 409);
   try {

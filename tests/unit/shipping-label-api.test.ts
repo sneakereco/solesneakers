@@ -84,13 +84,11 @@ it("refuses legacy purchase requests without server quote authority", async () =
 it.each(["unknown", "purchased"] as const)(
   "reports %s as blocked instead of successful shipment",
   async (state) => {
-    jest
-      .mocked(purchaseAdminLabel)
-      .mockResolvedValue({
-        attemptId: quoteId,
-        state,
-        evidence: state === "purchased" ? { ...evidence, trackingNumber: null } : null,
-      });
+    jest.mocked(purchaseAdminLabel).mockResolvedValue({
+      attemptId: quoteId,
+      state,
+      evidence: state === "purchased" ? { ...evidence, trackingNumber: null } : null,
+    });
     const response = await POST(request());
     expect(response.status).toBe(202);
     expect(await response.json()).toMatchObject({ attempt: { state }, success: false });

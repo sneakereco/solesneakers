@@ -12,6 +12,8 @@ import type {
   ShippingIssue,
   ShippingQuote,
   StoredLabelPurchaseResult,
+  ShippingCandidate,
+  ShippingGroupSummary,
 } from "@/lib/shipping/admin/contracts";
 import { shippingIssueMessages } from "@/lib/shipping/admin/provider-errors";
 
@@ -35,6 +37,31 @@ export const adminShippingContextSchema = z.object({
   origin: addressSchema,
   recipientEmail: z.string(),
   attention: z.array(z.string()),
+  members: z
+    .array(
+      z.object({
+        orderId: z.uuid(),
+        revision: z.number().int().nonnegative(),
+        recipient: addressSchema,
+        original: addressSchema,
+        recipientEmail: z.string(),
+        attention: z.array(z.string()),
+      }),
+    )
+    .optional(),
+});
+const groupSchema = z.object({
+  primaryOrderId: z.uuid(),
+  orderIds: z.array(z.uuid()),
+  revision: z.number().int().nonnegative(),
+  canRestore: z.boolean(),
+  attention: z.array(z.string()),
+});
+const candidateSchema = z.object({
+  orderId: z.uuid(),
+  createdAt: z.string(),
+  itemCount: z.number().nonnegative(),
+  revision: z.number().int().nonnegative(),
 });
 const issueSchema = z.object({
   side: z.enum([
@@ -123,6 +150,63 @@ function check(error: { code?: string; message?: string } | null): void {
 }
 export class AdminShippingRepository {
   constructor(private readonly db: AdminSupabaseClient) {}
+  async readGroup(orderId: string, actorId: string): Promise<ShippingGroupSummary> {
+    const { data, error } = await this.db.rpc("read_admin_shipping_group", {
+      p_order_id: orderId,
+      p_actor_id: actorId,
+    });
+    check(error);
+    return groupSchema.parse(data);
+  }
+  async listCandidates(input: {
+    actorId: string;
+    orderId: string;
+    query: string;
+    page: number;
+  }): Promise<{ orders: ShippingCandidate[]; hasMore: boolean; ambiguous: boolean }> {
+    const { data, error } = await this.db.rpc("list_admin_shipping_candidates", {
+      p_actor_id: input.actorId,
+      p_order_id: input.orderId,
+      p_query: input.query,
+      p_page: input.page,
+    });
+    check(error);
+    return z
+      .object({
+        orders: z.array(candidateSchema),
+        hasMore: z.boolean(),
+        ambiguous: z.boolean(),
+      })
+      .parse(data);
+  }
+  async attachCompanion(input: {
+    actorId: string;
+    orderId: string;
+    primaryOrderId: string;
+    expectedRevision: number;
+  }): Promise<ShippingGroupSummary> {
+    const { data, error } = await this.db.rpc("attach_admin_shipping_companion", {
+      p_actor_id: input.actorId,
+      p_order_id: input.orderId,
+      p_primary_order_id: input.primaryOrderId,
+      p_expected_revision: input.expectedRevision,
+    });
+    check(error);
+    return groupSchema.parse(data);
+  }
+  async restoreCompanion(input: {
+    actorId: string;
+    orderId: string;
+    expectedRevision: number;
+  }): Promise<ShippingGroupSummary> {
+    const { data, error } = await this.db.rpc("restore_admin_shipping_companion", {
+      p_actor_id: input.actorId,
+      p_order_id: input.orderId,
+      p_expected_revision: input.expectedRevision,
+    });
+    check(error);
+    return groupSchema.parse(data);
+  }
   async readContext(orderId: string, actorId: string): Promise<AdminShippingContext> {
     const { data, error } = await this.db.rpc("read_admin_shipping_context", {
       p_order_id: orderId,

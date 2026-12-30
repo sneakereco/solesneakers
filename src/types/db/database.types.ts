@@ -1301,6 +1301,7 @@ export type Database = {
           shipping: number
           shipping_carrier: string | null
           shipping_revision: number
+          ships_with_order_id: string | null
           square_order_id: string | null
           square_order_version: number | null
           status: string | null
@@ -1346,6 +1347,7 @@ export type Database = {
           shipping: number
           shipping_carrier?: string | null
           shipping_revision?: number
+          ships_with_order_id?: string | null
           square_order_id?: string | null
           square_order_version?: number | null
           status?: string | null
@@ -1391,6 +1393,7 @@ export type Database = {
           shipping?: number
           shipping_carrier?: string | null
           shipping_revision?: number
+          ships_with_order_id?: string | null
           square_order_id?: string | null
           square_order_version?: number | null
           status?: string | null
@@ -1410,6 +1413,13 @@ export type Database = {
             columns: ["label_created_by"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "orders_ships_with_order_id_fkey"
+            columns: ["ships_with_order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
             referencedColumns: ["id"]
           },
           {
@@ -2914,6 +2924,15 @@ export type Database = {
         }
         Returns: Json
       }
+      attach_admin_shipping_companion: {
+        Args: {
+          p_actor_id: string
+          p_expected_revision: number
+          p_order_id: string
+          p_primary_order_id: string
+        }
+        Returns: Json
+      }
       attach_square_checkout_order: {
         Args: {
           p_order_id: string
@@ -3048,6 +3067,15 @@ export type Database = {
       is_admin_for_tenant: { Args: { target_tenant: string }; Returns: boolean }
       is_dev: { Args: never; Returns: boolean }
       is_super_admin: { Args: never; Returns: boolean }
+      list_admin_shipping_candidates: {
+        Args: {
+          p_actor_id: string
+          p_order_id: string
+          p_page?: number
+          p_query?: string
+        }
+        Returns: Json
+      }
       list_effectively_priced_products: {
         Args: { p_filters: Json }
         Returns: Json
@@ -3128,6 +3156,10 @@ export type Database = {
         Returns: Json
       }
       read_admin_shipping_context: {
+        Args: { p_actor_id: string; p_order_id: string }
+        Returns: Json
+      }
+      read_admin_shipping_group: {
         Args: { p_actor_id: string; p_order_id: string }
         Returns: Json
       }
@@ -3354,6 +3386,14 @@ export type Database = {
         Args: { p_product_id: string }
         Returns: Json
       }
+      restore_admin_shipping_companion: {
+        Args: {
+          p_actor_id: string
+          p_expected_revision: number
+          p_order_id: string
+        }
+        Returns: Json
+      }
       save_admin_shipping_address: {
         Args: {
           p_actor_id: string
@@ -3460,6 +3500,7 @@ export type Database = {
           shipping: number
           shipping_carrier: string | null
           shipping_revision: number
+          ships_with_order_id: string | null
           square_order_id: string | null
           square_order_version: number | null
           status: string | null
