@@ -54,7 +54,8 @@ begin
    member:=admin_shipping_private.read_admin_shipping_context(member_id,p_actor_id);
    members:=members||jsonb_build_array(jsonb_build_object('orderId',member_id,'revision',member->'revision',
     'recipient',member->'recipient','original',member->'original','recipientEmail',member->'recipientEmail','attention',member->'attention'));
-   if member_id<>root and jsonb_array_length(member->'attention')>0 then
+   if member_id<>root and exists(select 1 from jsonb_array_elements_text(member->'attention') issue
+    where issue<>'label_already_created_or_not_shipping' or not exists(select 1 from public.admin_shipping_label_attempts where order_id=root and state='succeeded')) then
     attention:=array_append(attention,'companion_requires_review'); end if;
    if member_id<>root and not admin_shipping_private.same_destination(result,member) then
     attention:=array_append(attention,'companion_destination_mismatch'); end if;

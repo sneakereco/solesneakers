@@ -127,6 +127,7 @@ export type Database = {
           created_at: string
           evidence: Json | null
           id: string
+          mail_snapshot: Json | null
           order_id: string
           quote_id: string
           rate_id: string
@@ -138,6 +139,7 @@ export type Database = {
           created_at?: string
           evidence?: Json | null
           id?: string
+          mail_snapshot?: Json | null
           order_id: string
           quote_id: string
           rate_id: string
@@ -149,6 +151,7 @@ export type Database = {
           created_at?: string
           evidence?: Json | null
           id?: string
+          mail_snapshot?: Json | null
           order_id?: string
           quote_id?: string
           rate_id?: string
@@ -1300,6 +1303,7 @@ export type Database = {
           shipped_at: string | null
           shipping: number
           shipping_carrier: string | null
+          shipping_group_order_count: number
           shipping_revision: number
           ships_with_order_id: string | null
           square_order_id: string | null
@@ -1346,6 +1350,7 @@ export type Database = {
           shipped_at?: string | null
           shipping: number
           shipping_carrier?: string | null
+          shipping_group_order_count?: number
           shipping_revision?: number
           ships_with_order_id?: string | null
           square_order_id?: string | null
@@ -1392,6 +1397,7 @@ export type Database = {
           shipped_at?: string | null
           shipping?: number
           shipping_carrier?: string | null
+          shipping_group_order_count?: number
           shipping_revision?: number
           ships_with_order_id?: string | null
           square_order_id?: string | null
@@ -2762,6 +2768,14 @@ export type Database = {
             }
             Returns: Json
           }
+      advance_admin_shipping_group: {
+        Args: {
+          p_actor_id?: string
+          p_primary_order_id: string
+          p_status: string
+        }
+        Returns: Json
+      }
       analytics_accept_current_consent: {
         Args: {
           p_consent_version: number
@@ -3499,6 +3513,7 @@ export type Database = {
           shipped_at: string | null
           shipping: number
           shipping_carrier: string | null
+          shipping_group_order_count: number
           shipping_revision: number
           ships_with_order_id: string | null
           square_order_id: string | null

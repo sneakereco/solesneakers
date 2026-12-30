@@ -25,6 +25,11 @@ export class OrderWriteRepository {
       .maybeSingle();
     if (error?.code === "22023") throw new OrderWriteError(error.message, 400);
     if (error?.code === "42501") throw new OrderWriteError("Forbidden", 403);
+    if (error?.code === "40001")
+      throw new OrderWriteError(
+        "Shipping details changed or the package label is not finalized. Refresh this order.",
+        409,
+      );
     if (error) throw error;
     if (!data) throw new OrderWriteError("Order not found", 404);
     return data;

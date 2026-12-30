@@ -13,3 +13,5 @@ Daily maintenance removes at most 500 old diagnostic, definite failed-attempt an
 The reported Monday December 28 incident at approximately 4:19 PM Eastern remains unconfirmed without its matching failed Shippo response. These changes address verified workflow weaknesses; local mocked browser coverage and disposable database tests do not establish that incident's cause.
 
 Shared environment migrations, deployment and live postage purchases require separate authorization. Apply migrations in timestamp order before deploying code that consumes their RPCs.
+
+Carrier callbacks that cannot yet match a finalized label return HTTP 503 with Retry-After. A callback may arrive during finalization; it must be replayed after the receipt is saved. This response requests retry but does not guarantee Shippo will replay it. Check provider history and reconcile missing milestones when necessary. Delivered packages never move backward to shipped. A manual shipped action on a companion advances the complete frozen package and retains all financial statuses.

@@ -18,6 +18,9 @@ export interface OrderStatusResponse {
   tax: number;
   total: number;
   fulfillment: FulfillmentMethod | null;
+  shippingStatus?: string | null;
+  tracking?: { number: string | null; carrier: string | null; url: string | null };
+  shippingTogether?: { primaryOrderId: string; orderCount: number };
   financial: ReceiptFinancialEvidence;
   financialReview?: boolean;
   customerId?: string | null;

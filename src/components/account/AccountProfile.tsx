@@ -51,6 +51,9 @@ type AccountOrder = {
   fulfillment?: string | null;
   shipping_carrier?: string | null;
   tracking_number?: string | null;
+  fulfillment_status?: string | null;
+  ships_with_order_id?: string | null;
+  shipping_group_order_count?: number;
   items?: AccountOrderItem[] | null;
 };
 
@@ -1255,6 +1258,28 @@ function AccountDetails({
                           ))}
                         </div>
                         <ReceiptSavings pricing={order.pricing} />
+                        {order.fulfillment === "ship" && (
+                          <div className="mt-4 space-y-1 text-sm text-zinc-600">
+                            <p>
+                              Shipping:{" "}
+                              {(order.fulfillment_status ?? "unfulfilled").replaceAll(
+                                "_",
+                                " ",
+                              )}
+                            </p>
+                            {order.ships_with_order_id && (
+                              <p>
+                                Ships with order #{order.ships_with_order_id.slice(0, 8)}.
+                              </p>
+                            )}
+                            {(order.shipping_group_order_count ?? 1) > 1 && (
+                              <p>
+                                {order.shipping_group_order_count} separate orders share
+                                this package.
+                              </p>
+                            )}
+                          </div>
+                        )}
                         {showTracking ? (
                           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 pt-5 text-sm text-zinc-500">
                             <span>

@@ -14,6 +14,14 @@ vi.mock("@/lib/supabase/service-role", () => ({
 }));
 import { GET, POST, DELETE } from "@/app/api/admin/shipping/companions/route";
 import { OrdersRepository } from "@/repositories/orders-repo";
+import { OrdersService } from "@/services/orders-service";
+vi.mock("@/services/order-access-token-service", () => ({
+  OrderAccessTokenService: class {
+    verifyToken() {
+      return Promise.resolve({ order_id: "22222222-2222-4222-8222-222222222222" });
+    }
+  },
+}));
 const orderId = "22222222-2222-4222-8222-222222222222",
   primaryOrderId = "33333333-3333-4333-8333-333333333333";
 const group = {
@@ -128,3 +136,29 @@ it.each(["individual", "companions"] as const)(
     expect(result.count).toBe(1);
   },
 );
+it("a companion guest token does not authorize its primary receipt", async () => {
+  const query = {
+    select: () => query,
+    eq: () => query,
+    maybeSingle: () =>
+      Promise.resolve({
+        data: { id: primaryOrderId, user_id: actorId, ships_with_order_id: null },
+        error: null,
+      }),
+  };
+  const db = { from: () => query };
+  await expect(
+    new OrdersService(db as never, db as never).getOrderStatus(
+      primaryOrderId,
+      null,
+      "companion-token",
+    ),
+  ).rejects.toThrow("Unauthorized");
+  await expect(
+    new OrdersService(db as never, db as never).getOrderStatus(
+      primaryOrderId,
+      orderId,
+      null,
+    ),
+  ).rejects.toThrow("Unauthorized");
+});
