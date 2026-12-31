@@ -314,6 +314,7 @@ export async function runCheckoutDatabaseChecks(gate, flags = []) {
       [1, 2, "shipping-groups", "tests/database/admin-shipping-groups.test.mjs"],
       [2, 3, "shipping-milestones", "tests/database/admin-shipping-milestones.test.mjs"],
       [4, 4, "shipping-journey", "tests/database/admin-shipping-journey.test.mjs"],
+      [4, 4, "shipping-review", "tests/database/admin-shipping-review.test.mjs"],
       [
         3,
         4,

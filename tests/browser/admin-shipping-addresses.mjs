@@ -28,6 +28,17 @@ try {
       data = {};
     if (path.endsWith("/address") && request.method() === "GET")
       data = { context: state.context };
+    if (path.endsWith("/companions"))
+      data = {
+        group: {
+          primaryOrderId: state.context.primaryOrderId,
+          orderIds: state.context.orderIds,
+          revision: state.context.revision,
+          canRestore: false,
+          attention: state.context.attention,
+          items: [],
+        },
+      };
     if (path.endsWith("/labels") && request.method() === "GET")
       data = { attempt: state.attempt ?? null };
     if (path.endsWith("/address") && request.method() === "PATCH") {
@@ -128,6 +139,7 @@ try {
       origin: { ...address, name: "Fixture Shop" },
       attention: [],
       recipientEmail: "buyer@example.invalid",
+      carrierConfig: ["USPS"],
     };
     window.calls = [];
     window.mode = "normal";

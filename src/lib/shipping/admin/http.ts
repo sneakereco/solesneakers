@@ -3,6 +3,7 @@ import { AuthError } from "@/lib/auth/session";
 import { AdminShippingError } from "@/repositories/admin-shipping-repo";
 import { AdminShippingReviewError, AdminShippingProviderError } from "./address-commands";
 import { logError } from "@/lib/utils/log";
+import { formatShippingIssues } from "./provider-errors";
 
 export const shippingNoStore = { "Cache-Control": "no-store" };
 const messages: Record<string, string> = {
@@ -34,7 +35,7 @@ export function shippingErrorResponse(error: unknown, requestId: string) {
   if (error instanceof AdminShippingProviderError)
     return NextResponse.json(
       {
-        error: error.issues.map((issue) => issue.message).join(" "),
+        error: formatShippingIssues(error.issues),
         code: error.code,
         issues: error.issues,
         requestId,
@@ -49,13 +50,7 @@ export function shippingErrorResponse(error: unknown, requestId: string) {
   if (error instanceof AdminShippingReviewError)
     return NextResponse.json(
       {
-        error: error.issues
-          .map(
-            (issue) =>
-              (issue.side === "sender" ? "Shipping origin: " : "Recipient: ") +
-              issue.message,
-          )
-          .join(" "),
+        error: formatShippingIssues(error.issues),
         code: error.code,
         issues: error.issues,
         suggestedAddress: error.suggestedAddress,

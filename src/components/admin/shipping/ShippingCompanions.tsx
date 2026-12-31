@@ -12,27 +12,31 @@ export function ShippingCompanions({
   onChanged,
   canCommand,
   allowActions = true,
+  snapshot,
 }: {
   orderId: string;
   financialStatus?: string | null;
   onChanged?(): void;
   canCommand?(): boolean;
   allowActions?: boolean;
+  snapshot?: ShippingGroupSummary | null;
 }) {
   const [invoker, setInvoker] = useState<HTMLElement | null>(null),
     [message, setMessage] = useState("");
   const load = useCallback(
     (signal: AbortSignal) =>
-      fetchJsonWithDeadline<{ group: ShippingGroupSummary }>(
-        "/api/admin/shipping/companions?orderId=" + orderId,
-        "Shipping group unavailable.",
-        signal,
-      ),
-    [orderId],
+      snapshot !== undefined
+        ? Promise.resolve({ group: snapshot })
+        : fetchJsonWithDeadline<{ group: ShippingGroupSummary | null }>(
+            "/api/admin/shipping/companions?orderId=" + orderId,
+            "Shipping group unavailable.",
+            signal,
+          ),
+    [orderId, snapshot],
   );
   const read = useAdminRead(load, "shipping group"),
     action = useAsyncAction(),
-    group = read.data?.group;
+    group = snapshot !== undefined ? snapshot : read.data?.group;
   const changed = () => {
     read.retry();
     onChanged?.();

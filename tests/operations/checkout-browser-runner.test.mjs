@@ -110,6 +110,7 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       "shipping-settings-modal",
       "admin-shipping-addresses",
       "admin-shipping-together",
+      "admin-shipping-review",
       "ux-checkout",
       "ux-receipt-authority",
       "ux-account-auth",
@@ -139,6 +140,7 @@ test("runs every unique browser suite once and keeps both runtime/fault controls
       "shipping-settings-modal",
       "admin-shipping-addresses",
       "admin-shipping-together",
+      "admin-shipping-review",
       "ux-checkout",
       "ux-receipt-authority",
       "ux-account-auth",
@@ -224,7 +226,7 @@ test("four browser shards retain the exact complete commands and fault options",
   }
   const ordered = (calls) => [...calls].sort(([a], [b]) => a.localeCompare(b));
   assert.deepEqual(ordered(combined), ordered(full.slice(1)));
-  assert.equal(new Set(combined.map(([name]) => name)).size, 23);
+  assert.equal(new Set(combined.map(([name]) => name)).size, 24);
 });
 
 test("browser fault injection remains a failing gate on its owning shard", async () => {

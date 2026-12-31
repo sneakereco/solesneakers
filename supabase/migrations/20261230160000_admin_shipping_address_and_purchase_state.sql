@@ -122,14 +122,17 @@ begin
  return jsonb_build_object('primaryOrderId',o.id,'orderIds',jsonb_build_array(o.id),'revision',o.shipping_revision,
    'original',original,'recipient',coalesce(effective,original),
    'origin',coalesce(origin,admin_shipping_private.address('{}'::jsonb,true)),
-   'recipientEmail',email,'attention',to_jsonb(attention));
+   'recipientEmail',email,'attention',to_jsonb(attention),
+   'carrierConfig',coalesce((select to_jsonb(enabled_carriers) from public.shipping_carriers order by created_at,id limit 1),'[]'::jsonb));
 end;
 $$;
-create function public.save_admin_shipping_address(p_order_id uuid,p_actor_id uuid,p_expected_revision bigint,p_address jsonb,p_affected_order_ids uuid[])
+create function public.save_admin_shipping_address(p_order_id uuid,p_actor_id uuid,p_expected_revision bigint,p_address jsonb,p_affected_order_ids uuid[],p_reviewed_context jsonb default null)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare o public.orders;
 begin
  perform admin_shipping_private.assert_actor(p_order_id,p_actor_id);
+ if p_reviewed_context is not null and p_reviewed_context is distinct from public.read_admin_shipping_context(p_order_id,p_actor_id) then
+  raise exception 'shipping_context_changed' using errcode='PT409'; end if;
  select * into strict o from public.orders where id=p_order_id for update;
  perform admin_shipping_private.assert_ready(p_order_id);
  if o.shipping_revision<>p_expected_revision or p_affected_order_ids is distinct from array[p_order_id] then
@@ -204,7 +207,7 @@ end;
 $$;
 create function public.record_admin_shipping_label_evidence(p_attempt_id uuid,p_state text,p_evidence jsonb)
 returns jsonb language plpgsql security invoker set search_path='' as $$
-declare a public.admin_shipping_label_attempts;
+declare a public.admin_shipping_label_attempts; field text;
 begin
  select * into strict a from public.admin_shipping_label_attempts where id=p_attempt_id for update;
  if a.state='succeeded' then return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence); end if;
@@ -217,6 +220,11 @@ begin
  if p_evidence->>'rateId' is distinct from a.rate_id
    or (a.state='purchased' and p_evidence->>'transactionId' is distinct from a.evidence->>'transactionId') then
    raise exception 'shipping_evidence_invalid' using errcode='22023'; end if;
+ if nullif(a.evidence->>'transactionId','') is not null and a.evidence->>'transactionId'=p_evidence->>'transactionId' then
+  foreach field in array array['carrier','costCents','trackingNumber','trackingUrl','labelUrl'] loop
+   if nullif(a.evidence->>field,'') is not null then p_evidence:=jsonb_set(p_evidence,array[field],a.evidence->field); end if;
+  end loop;
+ end if;
  update public.admin_shipping_label_attempts set state=p_state,evidence=p_evidence,updated_at=now() where id=a.id returning * into a;
  return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence);
 end;
@@ -227,6 +235,8 @@ declare a public.admin_shipping_label_attempts; result jsonb; o public.orders;
 begin
  select * into strict a from public.admin_shipping_label_attempts where id=p_attempt_id for update;
  if a.state='succeeded' then return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence); end if;
+ result:=public.record_admin_shipping_label_evidence(a.id,'purchased',p_evidence);
+ p_evidence:=result->'evidence';
  if p_evidence->>'providerStatus' is distinct from 'SUCCESS' or nullif(p_evidence->>'transactionId','') is null
    or p_evidence->>'rateId' is distinct from a.rate_id
    or nullif(p_evidence->>'trackingNumber','') is null or nullif(p_evidence->>'labelUrl','') is null then
@@ -264,8 +274,8 @@ begin
  select coalesce(jsonb_agg(jsonb_build_object('side',v->>'side','code',v->>'code','field',v->>'field')),'[]'::jsonb)
  into issues from (select value v from jsonb_array_elements(coalesce(p_details->'issues','[]'::jsonb)) limit 12) x
  where v->>'side' in ('sender','recipient','package','rate','carrier','provider','unknown')
-   and v->>'code' in ('contact_required','phone_invalid','address_incomplete','country_unsupported','address_rejected','unit_missing','address_suggestion','validation_unavailable','rate_expired','insufficient_funds','carrier_unavailable','provider_rejected')
-   and (v->>'field' is null or v->>'field' in ('name','company','phone','line1','line2','city','state','postalCode','country'));
+   and v->>'code' in ('contact_required','phone_invalid','address_incomplete','country_unsupported','address_rejected','unit_missing','address_suggestion','validation_unavailable','rate_expired','insufficient_funds','carrier_unavailable','provider_rejected','package_invalid')
+   and (v->>'field' is null or v->>'field' in ('name','company','phone','line1','line2','city','state','postalCode','country','weight','length','width','height'));
  safe:=jsonb_build_object('issues',issues);
  -- Provider references are opaque identifiers, never arbitrary error strings or URLs.
  if coalesce(p_details->>'attemptId','') ~ '^[0-9a-f-]{36}$' then safe:=safe||jsonb_build_object('attemptId',p_details->>'attemptId'); end if;

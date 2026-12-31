@@ -36,6 +36,7 @@ export const adminShippingContextSchema = z.object({
   recipient: addressSchema,
   origin: addressSchema,
   recipientEmail: z.string(),
+  carrierConfig: z.array(z.string()),
   attention: z.array(z.string()),
   members: z
     .array(
@@ -94,6 +95,10 @@ const issueSchema = z.object({
       "state",
       "postalCode",
       "country",
+      "weight",
+      "length",
+      "width",
+      "height",
     ])
     .optional(),
   code: z.custom<ShippingIssue["code"]>(
@@ -263,6 +268,7 @@ export class AdminShippingRepository {
     expectedRevision: number;
     address: LabelAddress;
     affectedOrderIds: string[];
+    reviewedContext: AdminShippingContext;
   }): Promise<AdminShippingContext> {
     const { data, error } = await this.db.rpc("save_admin_shipping_address", {
       p_order_id: input.orderId,
@@ -270,6 +276,7 @@ export class AdminShippingRepository {
       p_expected_revision: input.expectedRevision,
       p_address: json(input.address),
       p_affected_order_ids: input.affectedOrderIds,
+      p_reviewed_context: json(input.reviewedContext),
     });
     check(error);
     return adminShippingContextSchema.parse(data);

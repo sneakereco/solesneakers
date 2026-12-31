@@ -10,6 +10,7 @@ import type {
 import type { LabelPurchaseResult, PurchaseEvidence } from "./contracts";
 import { assertQuoteForOrder } from "./address-commands";
 import { classifyShippoFailure } from "./provider-errors";
+import { normalizeCarrier, parseStoredCarrierSelection } from "@/lib/shipping/carriers";
 
 export type AdminLabelPurchaseDependencies = {
   repository: Pick<
@@ -64,8 +65,12 @@ async function retainTransaction(
         ? "failed"
         : "unknown";
   const result = await deps.repository.recordEvidence(attemptId, state, evidence);
-  if (state === "purchased" && evidence.trackingNumber && evidence.labelUrl)
-    return deps.repository.finalizePurchase(attemptId, evidence);
+  if (
+    result.state === "purchased" &&
+    result.evidence?.trackingNumber &&
+    result.evidence.labelUrl
+  )
+    return deps.repository.finalizePurchase(attemptId, result.evidence);
   return result;
 }
 export async function purchaseAdminLabel(
@@ -82,7 +87,13 @@ export async function purchaseAdminLabel(
   const quote = await deps.repository.readQuote(input.quoteId, input.actorId);
   assertQuoteForOrder(quote, input.orderId, input.shipmentId, input.rateId);
   const rate = await deps.provider.getRate(input.rateId);
-  if (rate.id !== input.rateId || rate.shipmentId !== quote.shipmentId)
+  if (
+    rate.id !== input.rateId ||
+    rate.shipmentId !== quote.shipmentId ||
+    !parseStoredCarrierSelection(quote.context.carrierConfig).some(
+      (carrier) => carrier === normalizeCarrier(rate.carrier),
+    )
+  )
     throw new AdminShippingError("shipping_quote_stale", 409);
   const { attemptId } = await deps.repository.beginPurchase(input);
   let transaction: NormalizedTransaction;

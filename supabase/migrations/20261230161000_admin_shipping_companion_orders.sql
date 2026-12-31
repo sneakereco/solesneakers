@@ -161,12 +161,14 @@ begin
   'hasMore',jsonb_array_length(orders)>20,'ambiguous',q<>'' and matches>1);
 end;
 $$;
-create or replace function public.save_admin_shipping_address(p_order_id uuid,p_actor_id uuid,p_expected_revision bigint,p_address jsonb,p_affected_order_ids uuid[])
+create or replace function public.save_admin_shipping_address(p_order_id uuid,p_actor_id uuid,p_expected_revision bigint,p_address jsonb,p_affected_order_ids uuid[],p_reviewed_context jsonb default null)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare root uuid; ids uuid[]; member_id uuid; revision bigint;
 begin
  root:=admin_shipping_private.lock_group(p_order_id,p_actor_id);
  if root<>p_order_id then raise exception 'shipping_companion_order' using errcode='PT409'; end if;
+ if p_reviewed_context is not null and p_reviewed_context is distinct from public.read_admin_shipping_context(root,p_actor_id) then
+  raise exception 'shipping_context_changed' using errcode='PT409'; end if;
  ids:=admin_shipping_private.member_ids(root);
  foreach member_id in array ids loop perform admin_shipping_private.assert_ready(member_id); end loop;
  select shipping_revision into revision from public.orders where id=root;

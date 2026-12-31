@@ -46,6 +46,7 @@ export async function runCheckoutBrowserChecks(gate, flags = []) {
         [3, "shipping-settings-modal"],
         [3, "admin-shipping-addresses"],
         [3, "admin-shipping-together"],
+        [3, "admin-shipping-review"],
         [3, "ux-checkout"],
         [3, "ux-receipt-authority"],
         [4, "ux-account-auth"],

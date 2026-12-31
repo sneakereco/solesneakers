@@ -11,6 +11,7 @@ import {
 import { shippingErrorResponse, shippingNoStore } from "@/lib/shipping/admin/http";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { scheduleCheckoutNotifications } from "@/lib/checkout/checkout-notification-scheduler";
+import { formatShippingIssues } from "@/lib/shipping/admin/provider-errors";
 
 export const dynamic = "force-dynamic";
 const payload = z
@@ -54,9 +55,10 @@ export async function POST(request: NextRequest) {
           attempt,
           code,
           requestId,
+          issues: evidence?.issues ?? [],
           error:
             attempt.state === "failed"
-              ? evidence?.issues.map((issue) => issue.message).join(" ") ||
+              ? (evidence?.issues.length ? formatShippingIssues(evidence.issues) : "") ||
                 "The provider declined this label. Request fresh rates before trying again."
               : "This label purchase requires review. Check its saved purchase status before continuing.",
         },

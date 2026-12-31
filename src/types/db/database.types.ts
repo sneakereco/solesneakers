@@ -3454,6 +3454,7 @@ export type Database = {
           p_affected_order_ids: string[]
           p_expected_revision: number
           p_order_id: string
+          p_reviewed_context?: Json
         }
         Returns: Json
       }

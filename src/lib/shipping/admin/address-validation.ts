@@ -23,6 +23,11 @@ export async function validateAdminLabelAddress(
       issues: [shippingIssue("validation_unavailable", side)],
     };
   const verdict = response.analysis.validation_result.value;
+  if (!["valid", "partially_valid", "invalid"].includes(verdict))
+    return {
+      status: "unavailable",
+      issues: [shippingIssue("validation_unavailable", side)],
+    };
   if (verdict !== "valid" && verdict !== "partially_valid")
     return { status: "invalid", issues: [shippingIssue("address_rejected", side)] };
   const recommended = response.recommended_address;
@@ -30,6 +35,19 @@ export async function validateAdminLabelAddress(
     return verdict === "valid"
       ? { status: "valid", address: current, issues: [] }
       : { status: "invalid", issues: [shippingIssue("address_rejected", side)] };
+  if (
+    ![
+      recommended.address_line_1,
+      recommended.city_locality,
+      recommended.state_province,
+      recommended.postal_code,
+      recommended.country_code,
+    ].every((value) => typeof value === "string" && value.trim())
+  )
+    return {
+      status: "unavailable",
+      issues: [shippingIssue("validation_unavailable", side)],
+    };
   if (current.line2 && !recommended.address_line_2?.trim())
     return { status: "invalid", issues: [shippingIssue("unit_missing", side, "line2")] };
   const suggestion = normalizeLabelAddress(
@@ -44,7 +62,11 @@ export async function validateAdminLabelAddress(
     },
     side,
   );
-  if (!suggestion.address) return { status: "invalid", issues: suggestion.issues };
+  if (!suggestion.address)
+    return {
+      status: "unavailable",
+      issues: [shippingIssue("validation_unavailable", side)],
+    };
   if (samePostalAddress(current, suggestion.address))
     return verdict === "valid"
       ? { status: "valid", address: current, issues: [] }

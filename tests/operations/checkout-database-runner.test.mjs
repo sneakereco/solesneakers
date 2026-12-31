@@ -51,6 +51,7 @@ const suites = [
   ["shipping-groups", "tests/database/admin-shipping-groups.test.mjs"],
   ["shipping-milestones", "tests/database/admin-shipping-milestones.test.mjs"],
   ["shipping-journey", "tests/database/admin-shipping-journey.test.mjs"],
+  ["shipping-review", "tests/database/admin-shipping-review.test.mjs"],
   [
     "authority",
     "src/Modules/Orders/Tests/Features/TrustedMutations/authority.postgres.test.mjs",

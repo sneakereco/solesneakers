@@ -22,10 +22,11 @@ export type ShippingIssueCode =
   | "rate_expired"
   | "insufficient_funds"
   | "carrier_unavailable"
+  | "package_invalid"
   | "provider_rejected";
 export type ShippingIssue = {
   side: "sender" | "recipient" | "package" | "rate" | "carrier" | "provider" | "unknown";
-  field?: keyof LabelAddress;
+  field?: keyof LabelAddress | keyof Parcel;
   code: ShippingIssueCode;
   message: string;
 };
@@ -42,6 +43,7 @@ export type AdminShippingContext = {
   recipient: LabelAddress;
   origin: LabelAddress;
   recipientEmail: string;
+  carrierConfig: string[];
   attention: string[];
   members?: Array<{
     orderId: string;

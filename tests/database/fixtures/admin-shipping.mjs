@@ -21,6 +21,9 @@ export async function seedAdminShipping({ admin }, { orders = 1 } = {}) {
     "insert into public.shipping_origins(name,phone,line1,city,state,postal_code,country) select 'Fixture Shop','9195550124','20 Fixture Road','Raleigh','NC','27601','US' where not exists(select 1 from public.shipping_origins)",
   );
   const orderIds = [];
+  await admin.query(
+    "insert into public.shipping_carriers(enabled_carriers) select array['USPS'] where not exists(select 1 from public.shipping_carriers)",
+  );
   for (let index = 0; index < orders; index++) {
     const id = randomUUID();
     await admin.query(

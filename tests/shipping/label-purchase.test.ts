@@ -31,6 +31,7 @@ const context: AdminShippingContext = {
   recipient: address,
   origin: address,
   recipientEmail: "buyer@example.invalid",
+  carrierConfig: ["USPS"],
   attention: [],
 };
 const quote: ShippingQuote = {
@@ -116,6 +117,45 @@ it("timeout blocks a second purchase", async () => {
     "rate-1",
     "adminlabel:" + attemptId,
   );
+});
+
+it("rejects an authoritative rate from a disabled carrier before reservation", async () => {
+  const deps = dependencies();
+  deps.provider.getRate.mockResolvedValue({
+    ...(await deps.provider.getRate()),
+    carrier: "UPS",
+  });
+  await expect(purchaseAdminLabel(input, deps)).rejects.toMatchObject({ status: 409 });
+  expect(deps.repository.beginPurchase).not.toHaveBeenCalled();
+  expect(deps.provider.purchaseLabel).not.toHaveBeenCalled();
+});
+
+it("finalizes from the retained merged receipt after a partial recovery", async () => {
+  const deps = dependencies();
+  deps.provider.purchaseLabel.mockResolvedValue({
+    ...transaction,
+    trackingNumber: null,
+  } as never);
+  await purchaseAdminLabel(input, deps);
+  const previous = (await deps.repository.readAttempt())!.evidence!;
+  deps.provider.getRate.mockRejectedValue(Error("provider unavailable"));
+  deps.provider.getTransaction.mockResolvedValue({
+    ...transaction,
+    carrier: null,
+    rate: null,
+    currency: null,
+  });
+  deps.repository.recordEvidence.mockImplementation(async (_id, state, evidence) => ({
+    attemptId,
+    state,
+    evidence: {
+      ...evidence,
+      carrier: evidence.carrier ?? previous.carrier,
+      costCents: evidence.costCents ?? previous.costCents,
+    },
+  }));
+  const result = await recoverAdminLabel({ orderId, actorId: orderId }, deps);
+  expect(result?.evidence).toMatchObject({ carrier: "USPS", costCents: 450 });
 });
 it("success without tracking is purchased", async () => {
   const deps = dependencies();

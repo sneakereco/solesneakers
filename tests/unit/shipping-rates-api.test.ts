@@ -44,6 +44,7 @@ const context = {
   recipient,
   origin: { ...recipient, name: "Store", line1: "1 Origin St" },
   recipientEmail: "fixture@example.invalid",
+  carrierConfig: ["USPS"],
   attention: [],
 };
 function request() {
@@ -52,6 +53,7 @@ function request() {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       orderId,
+      reviewedContext: context,
       weight: 16,
       length: 12,
       width: 8,

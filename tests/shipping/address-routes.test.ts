@@ -33,6 +33,7 @@ const context: AdminShippingContext = {
   recipient: address,
   origin: { ...address, name: "Fixture Shop", line1: "20 Fixture Road" },
   recipientEmail: "buyer@example.invalid",
+  carrierConfig: ["USPS"],
   attention: [],
 };
 function dependencies() {
@@ -98,7 +99,12 @@ it("identifies a sender rejection and never requests label rates", async () => {
     });
   await expect(
     requestReviewedRates(
-      { orderId, actorId, parcel: { weight: 16, length: 12, width: 12, height: 12 } },
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        parcel: { weight: 16, length: 12, width: 12, height: 12 },
+      },
       deps,
     ),
   ).rejects.toMatchObject({
@@ -109,6 +115,31 @@ it("identifies a sender rejection and never requests label rates", async () => {
     0,
   );
 });
+
+it.each(["membership", "recipient", "origin", "carriers"])(
+  "refuses rates for an unseen %s change before contacting Shippo",
+  async (change) => {
+    const deps = dependencies();
+    const current = structuredClone(context);
+    if (change === "membership") current.orderIds.push(actorId);
+    if (change === "recipient") current.recipient.line1 = "Changed destination";
+    if (change === "origin") current.origin.line1 = "Changed sender";
+    if (change === "carriers") Object.assign(current, { carrierConfig: ["UPS"] });
+    deps.repository.readContext = () => Promise.resolve(current);
+    await expect(
+      requestReviewedRates(
+        {
+          orderId,
+          actorId,
+          reviewedContext: context,
+          parcel: { weight: 16, length: 12, width: 12, height: 12 },
+        },
+        deps,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(deps.events).toHaveLength(0);
+  },
+);
 it("does not save a suggested correction until explicitly resubmitted", async () => {
   const deps = dependencies(),
     suggestion = { ...address, line1: "12 Fixture Road" };
@@ -120,7 +151,14 @@ it("does not save a suggested correction until explicitly resubmitted", async ()
     });
   await expect(
     saveReviewedAddress(
-      { orderId, actorId, expectedRevision: 0, address, affectedOrderIds: [orderId] },
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        expectedRevision: 0,
+        address,
+        affectedOrderIds: [orderId],
+      },
       deps,
     ),
   ).rejects.toMatchObject({ status: 422, suggestedAddress: suggestion });
@@ -132,6 +170,7 @@ it("does not save a suggested correction until explicitly resubmitted", async ()
       orderId,
       actorId,
       expectedRevision: 0,
+      reviewedContext: context,
       address: suggestion,
       affectedOrderIds: [orderId],
     },
@@ -149,7 +188,14 @@ it("reports temporary verification unavailability without diagnosing an invalid 
     });
   await expect(
     saveReviewedAddress(
-      { orderId, actorId, expectedRevision: 0, address, affectedOrderIds: [orderId] },
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        expectedRevision: 0,
+        address,
+        affectedOrderIds: [orderId],
+      },
       deps,
     ),
   ).rejects.toMatchObject({ status: 503, code: "shipping_address_unavailable" });
@@ -158,7 +204,12 @@ it("reports temporary verification unavailability without diagnosing an invalid 
 it("binds rates to the stored effective recipient and server quote", async () => {
   const deps = dependencies();
   const result = await requestReviewedRates(
-    { orderId, actorId, parcel: { weight: 16, length: 12, width: 12, height: 12 } },
+    {
+      orderId,
+      actorId,
+      reviewedContext: context,
+      parcel: { weight: 16, length: 12, width: 12, height: 12 },
+    },
     deps,
   );
   expect(result.quote.context.recipient.line1).toBe("10 Fixture Road");
@@ -173,7 +224,14 @@ it("rejects a stale correction before calling the validator or saving", async ()
   };
   await expect(
     saveReviewedAddress(
-      { orderId, actorId, expectedRevision: 99, address, affectedOrderIds: [orderId] },
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        expectedRevision: 99,
+        address,
+        affectedOrderIds: [orderId],
+      },
       deps,
     ),
   ).rejects.toMatchObject({ status: 409 });
@@ -207,12 +265,47 @@ it("reports safe rate-provider issues without blaming the recipient", async () =
     Promise.reject({ code: "insufficient_funds", message: "secret customer data" });
   await expect(
     requestReviewedRates(
-      { orderId, actorId, parcel: { weight: 16, length: 12, width: 12, height: 12 } },
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        parcel: { weight: 16, length: 12, width: 12, height: 12 },
+      },
       deps,
     ),
   ).rejects.toMatchObject({
     status: 422,
     code: "shipping_provider_rejected",
     issues: [expect.objectContaining({ side: "provider", code: "insufficient_funds" })],
+  });
+});
+
+it("forwards safe shipment issues when no usable rates were returned", async () => {
+  const deps = dependencies();
+  deps.shippo.createShipment = () =>
+    Promise.resolve({
+      id: "shipment-1",
+      rates: [],
+      issues: [
+        shippingIssue("address_rejected", "sender", "postalCode"),
+        shippingIssue("package_invalid", "package", "weight"),
+      ],
+    } as never);
+  await expect(
+    requestReviewedRates(
+      {
+        orderId,
+        actorId,
+        reviewedContext: context,
+        parcel: { weight: 16, length: 12, width: 12, height: 12 },
+      },
+      deps,
+    ),
+  ).rejects.toMatchObject({
+    status: 422,
+    issues: [
+      expect.objectContaining({ side: "sender", field: "postalCode" }),
+      expect.objectContaining({ side: "package", field: "weight" }),
+    ],
   });
 });

@@ -57,6 +57,7 @@ export interface NormalizedRate {
 export interface NormalizedShipment {
   id: string;
   rates: NormalizedRate[];
+  issues?: ShippingIssue[];
 }
 
 export interface NormalizedTransaction {
@@ -95,6 +96,7 @@ interface ShippoShipment {
   objectId?: string;
   object_id?: string;
   rates?: ShippoRate[];
+  messages?: unknown[];
 }
 
 interface ShippoTransaction {
@@ -174,8 +176,9 @@ export class ShippoService {
 
     const carrier = rate?.provider ?? rate?.carrier ?? "Unknown";
     const service = rate?.servicelevel?.name ?? rate?.service ?? "Standard";
-    const amount = rate?.amount ?? rate?.rate ?? "0";
-    const currency = rate?.currency ?? "USD";
+    const amount = rate?.amount ?? rate?.rate;
+    const currency = rate?.currency;
+    if (amount == null || !currency) return null;
     const estimatedDays = rate?.estimatedDays ?? rate?.estimated_days ?? null;
 
     return {
@@ -223,6 +226,10 @@ export class ShippoService {
 
       return {
         id: String(shipmentId),
+        issues:
+          Array.isArray(shipmentData.messages) && shipmentData.messages.length
+            ? classifyShippoFailure(shipmentData)
+            : [],
         rates: normalizedRates,
       };
     } catch (error) {

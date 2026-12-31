@@ -166,7 +166,12 @@ test("three orders restore one then ship remaining pair with one purchase and on
             };
             const parcel = { weight: 32, length: 18, width: 12, height: 10 };
             const initial = await requestReviewedRates(
-              { orderId: a, actorId, parcel },
+              {
+                orderId: a,
+                actorId,
+                parcel,
+                reviewedContext: await repository.readContext(a, actorId),
+              },
               deps,
             );
             const context = await repository.readContext(a, actorId);
@@ -176,6 +181,7 @@ test("three orders restore one then ship remaining pair with one purchase and on
                   orderId: a,
                   actorId,
                   expectedRevision: context.revision,
+                  reviewedContext: context,
                   address: { ...fixtureAddress, phone: "91955501" },
                   affectedOrderIds: context.orderIds,
                 },
@@ -188,6 +194,7 @@ test("three orders restore one then ship remaining pair with one purchase and on
                 orderId: a,
                 actorId,
                 expectedRevision: context.revision,
+                reviewedContext: context,
                 address: { ...fixtureAddress, line1: "18 Fixture Road" },
                 affectedOrderIds: context.orderIds,
               },
@@ -222,13 +229,19 @@ test("three orders restore one then ship remaining pair with one purchase and on
                 orderId: a,
                 actorId,
                 expectedRevision: synced.revision,
+                reviewedContext: synced,
                 address: { ...fixtureAddress, line1: "18 Fixture Road" },
                 affectedOrderIds: synced.orderIds,
               },
               deps,
             );
             const reviewed = await requestReviewedRates(
-              { orderId: a, actorId, parcel },
+              {
+                orderId: a,
+                actorId,
+                parcel,
+                reviewedContext: await repository.readContext(a, actorId),
+              },
               deps,
             );
             const result = await purchaseAdminLabel(

@@ -73,6 +73,7 @@ begin
  old_flag:=coalesce(current_setting('app.admin_shipping_finalize',true),'');
  perform set_config('app.admin_shipping_finalize','on',true);
  result:=admin_shipping_private.finalize_admin_shipping_label_purchase(p_attempt_id,p_evidence);
+ p_evidence:=result->'evidence';
  update public.admin_shipping_label_attempts set mail_snapshot=jsonb_build_object(
   'primaryOrderId',a.order_id,'orderIds',q.context->'orderIds','recipientEmail',q.context->>'recipientEmail',
   'transactionId',p_evidence->>'transactionId','trackingNumber',p_evidence->>'trackingNumber',
@@ -124,7 +125,7 @@ begin
  if p_action='fulfill' and (cardinality(ids)>1 or found) then
   if a.id is null then raise exception 'shipping_label_not_finalized' using errcode='PT409'; end if;
   if (p_tracking_number is not null and p_tracking_number is distinct from a.mail_snapshot->>'trackingNumber')
-   or (p_carrier is not null and lower(p_carrier) is distinct from lower(a.mail_snapshot->>'carrier')) then
+   or (p_carrier is not null and nullif(a.mail_snapshot->>'carrier','') is not null and lower(p_carrier) is distinct from lower(a.mail_snapshot->>'carrier')) then
    raise exception 'shipping_tracking_mismatch' using errcode='22023'; end if;
   perform public.advance_admin_shipping_group(root,'shipped',p_actor_id);
   return query select * from public.orders where id=p_order_id;
@@ -136,13 +137,27 @@ $$;
 alter function public.record_shippo_tracking_update(text,text,text,text) set schema admin_shipping_private;
 create function public.record_shippo_tracking_update(p_tracking_number text,p_status text,p_carrier text,p_tracking_url text)
 returns jsonb language plpgsql security invoker set search_path='' as $$
-declare root uuid; matches integer;
+declare root uuid; matches integer; store uuid; stores integer; target uuid; captured_carrier text;
 begin
+ -- Take the same store lock as finalization before resolving ownership. A callback
+ -- which precedes any visible order tracking is unmatched and requests replay.
+ select count(distinct tenant_id),(array_agg(tenant_id))[1] into stores,store
+  from public.orders where tracking_number=p_tracking_number and fulfillment='ship';
+ if stores<>1 then return jsonb_build_object('matched',false,'ambiguous',stores>1); end if;
+ perform pg_advisory_xact_lock(hashtextextended('admin-shipping:'||store::text,0));
  select count(*),(array_agg(order_id))[1] into matches,root from public.admin_shipping_label_attempts
-  where state='succeeded' and mail_snapshot is not null and mail_snapshot->>'trackingNumber'=p_tracking_number
-    and (p_carrier is null or lower(mail_snapshot->>'carrier')=lower(p_carrier));
- if matches=1 then return public.advance_admin_shipping_group(root,p_status,null); end if;
+  where state='succeeded' and mail_snapshot is not null and mail_snapshot->>'trackingNumber'=p_tracking_number;
+ if matches=1 then
+  select mail_snapshot->>'carrier' into captured_carrier from public.admin_shipping_label_attempts where order_id=root and state='succeeded';
+  if nullif(p_carrier,'') is not null and nullif(captured_carrier,'') is not null and lower(p_carrier)<>lower(captured_carrier) then
+   return jsonb_build_object('matched',false,'carrierMismatch',true); end if;
+  return public.advance_admin_shipping_group(root,p_status,null);
+ end if;
  if matches>1 then return jsonb_build_object('matched',false,'ambiguous',true); end if;
+ select id into target from public.orders where tracking_number=p_tracking_number and fulfillment='ship' order by id limit 1 for update;
+ if target is null or exists(select 1 from public.admin_shipping_label_attempts a join public.admin_shipping_quotes q on q.id=a.quote_id
+   where a.state in ('submitting','unknown','purchased','succeeded') and (a.order_id=target or q.context->'orderIds' ? target::text)) then
+  return jsonb_build_object('matched',false); end if;
  return admin_shipping_private.record_shippo_tracking_update(p_tracking_number,p_status,p_carrier,p_tracking_url);
 end;
 $$;

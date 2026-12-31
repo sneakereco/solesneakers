@@ -1,12 +1,23 @@
 import {
   AdminShippingError,
+  adminShippingContextSchema,
   type AdminShippingRepository,
 } from "@/repositories/admin-shipping-repo";
 import { normalizeLabelAddress } from "./address-policy";
 import { classifyShippoFailure } from "./provider-errors";
-import { normalizeCarrier, type CarrierKey } from "@/lib/shipping/carriers";
+import {
+  normalizeCarrier,
+  parseStoredCarrierSelection,
+  type CarrierKey,
+} from "@/lib/shipping/carriers";
 import type { ShippoService } from "@/services/shipping-label-service";
-import type { AddressVerdict, LabelAddress, Parcel, ShippingQuote } from "./contracts";
+import type {
+  AdminShippingContext,
+  AddressVerdict,
+  LabelAddress,
+  Parcel,
+  ShippingQuote,
+} from "./contracts";
 
 export class AdminShippingProviderError extends AdminShippingError {
   readonly issues;
@@ -60,6 +71,7 @@ export async function saveReviewedAddress(
     expectedRevision: number;
     address: unknown;
     affectedOrderIds: string[];
+    reviewedContext: AdminShippingContext;
   },
   deps: Dependencies,
 ) {
@@ -70,6 +82,11 @@ export async function saveReviewedAddress(
     ),
   });
   if (context.revision !== input.expectedRevision)
+    throw new AdminShippingError("shipping_context_changed", 409);
+  if (
+    JSON.stringify(adminShippingContextSchema.parse(input.reviewedContext)) !==
+    JSON.stringify(adminShippingContextSchema.parse(context))
+  )
     throw new AdminShippingError("shipping_context_changed", 409);
   try {
     const address = await reviewLabelAddress(input.address, "recipient", deps.validate);
@@ -109,7 +126,12 @@ export const toShippoLabelAddress = (address: LabelAddress) => ({
   country: address.country,
 });
 export async function requestReviewedRates(
-  input: { orderId: string; actorId: string; parcel: Parcel },
+  input: {
+    orderId: string;
+    actorId: string;
+    parcel: Parcel;
+    reviewedContext: AdminShippingContext;
+  },
   deps: Dependencies & {
     shippo: Pick<ShippoService, "createShipment">;
     enabledCarriers: readonly CarrierKey[];
@@ -117,6 +139,13 @@ export async function requestReviewedRates(
 ) {
   const context = await deps.repository.readContext(input.orderId, input.actorId);
   ready(context);
+  if (
+    JSON.stringify(adminShippingContextSchema.parse(input.reviewedContext)) !==
+      JSON.stringify(adminShippingContextSchema.parse(context)) ||
+    JSON.stringify(parseStoredCarrierSelection(context.carrierConfig)) !==
+      JSON.stringify([...deps.enabledCarriers])
+  )
+    throw new AdminShippingError("shipping_context_changed", 409);
   if (!deps.enabledCarriers.length)
     throw new AdminShippingError("shipping_carriers_disabled", 400);
   try {
@@ -140,8 +169,11 @@ export async function requestReviewedRates(
           (carrier) => carrier === normalizeCarrier(rate.carrier),
         ),
     );
-    if (!shipment.id || !rates.length)
+    if (!shipment.id || !rates.length) {
+      if (shipment.issues?.length)
+        throw new AdminShippingProviderError({ safeIssues: shipment.issues });
       throw new AdminShippingError("shipping_rates_unavailable", 422);
+    }
     const quote = await deps.repository.saveQuote({
       actorId: input.actorId,
       context,

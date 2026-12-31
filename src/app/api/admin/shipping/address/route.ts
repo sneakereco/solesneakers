@@ -2,7 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdminApi } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
-import { AdminShippingRepository } from "@/repositories/admin-shipping-repo";
+import {
+  AdminShippingRepository,
+  adminShippingContextSchema,
+} from "@/repositories/admin-shipping-repo";
 import { saveReviewedAddress } from "@/lib/shipping/admin/address-commands";
 import { validateAdminLabelAddress } from "@/lib/shipping/admin/address-validation";
 import { shippingErrorResponse, shippingNoStore } from "@/lib/shipping/admin/http";
@@ -16,6 +19,7 @@ const payload = z
     expectedRevision: z.number().int().nonnegative(),
     address: z.record(z.string(), z.unknown()),
     affectedOrderIds: z.array(z.uuid()).min(1),
+    reviewedContext: adminShippingContextSchema,
   })
   .strict();
 export async function GET(request: NextRequest) {

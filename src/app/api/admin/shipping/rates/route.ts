@@ -2,7 +2,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdminApi } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
-import { AdminShippingRepository } from "@/repositories/admin-shipping-repo";
+import {
+  AdminShippingRepository,
+  adminShippingContextSchema,
+} from "@/repositories/admin-shipping-repo";
 import { ShippingCarriersRepository } from "@/repositories/shipping-carriers-repo";
 import { ShippoService } from "@/services/shipping-label-service";
 import { parseStoredCarrierSelection } from "@/lib/shipping/carriers";
@@ -21,6 +24,7 @@ const payload = z
     width: z.number().positive(),
     height: z.number().positive(),
     recipient: z.unknown().optional(),
+    reviewedContext: adminShippingContextSchema,
   })
   .strict();
 export async function POST(request: NextRequest) {
@@ -37,7 +41,12 @@ export async function POST(request: NextRequest) {
     const carriers = await new ShippingCarriersRepository(db).get();
     const { orderId, weight, length, width, height } = parsed.data;
     const { quote, rates } = await requestReviewedRates(
-      { orderId, actorId: session.user.id, parcel: { weight, length, width, height } },
+      {
+        orderId,
+        actorId: session.user.id,
+        reviewedContext: parsed.data.reviewedContext,
+        parcel: { weight, length, width, height },
+      },
       {
         repository: new AdminShippingRepository(db),
         shippo: new ShippoService(),

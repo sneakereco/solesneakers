@@ -57,6 +57,29 @@ describe("label address completeness", () => {
   });
 });
 describe("provider verdicts", () => {
+  it.each(["", "unknown", "provider_error"])(
+    "treats unrecognized verdict %s as unavailable",
+    async (value) => {
+      expect(
+        await validateAdminLabelAddress(checked, "recipient", {
+          token: "fixture",
+          fetcher: () => Promise.resolve(response(value)),
+        }),
+      ).toMatchObject({
+        status: "unavailable",
+        issues: [expect.objectContaining({ code: "validation_unavailable" })],
+      });
+    },
+  );
+  it("does not blame an entered address for a malformed recommendation", async () => {
+    expect(
+      await validateAdminLabelAddress(checked, "recipient", {
+        token: "fixture",
+        fetcher: () =>
+          Promise.resolve(response("valid", { address_line_1: "", country_code: "US" })),
+      }),
+    ).toMatchObject({ status: "unavailable" });
+  });
   it("keeps a verified unchanged address valid", async () => {
     const result = await validateAdminLabelAddress(checked, "recipient", {
       token: "fixture",

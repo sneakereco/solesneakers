@@ -11,7 +11,12 @@ import {
   pendingProviderCheck,
 } from "@/components/admin/admin-command";
 import { useId, useEffect } from "react";
-import type { AdminShippingContext, LabelAddress } from "@/lib/shipping/admin/contracts";
+import type {
+  AdminShippingContext,
+  LabelAddress,
+  ShippingGroupSummary,
+  ShippingIssue,
+} from "@/lib/shipping/admin/contracts";
 
 import { useMemo, useState } from "react";
 import { X, AlertCircle, CheckCircle2 } from "lucide-react";
@@ -211,6 +216,7 @@ export function CreateLabelForm({
   const [success, setSuccess] = useState<string>("");
 
   const [context, setContext] = useState<AdminShippingContext | null>(null);
+  const [group, setGroup] = useState<ShippingGroupSummary | null>(null);
   const [dirty, setDirty] = useState(false);
   const [suggestion, setSuggestion] = useState<LabelAddress | null>(null);
   const [savingAddress, setSavingAddress] = useState(false);
@@ -239,15 +245,32 @@ export function CreateLabelForm({
         { method: "GET" },
         controller.signal,
       ),
+      adminCommand<{ group: ShippingGroupSummary }>(
+        `/api/admin/shipping/companions?orderId=${orderId}`,
+        { method: "GET" },
+        controller.signal,
+      ),
     ])
-      .then(([addressResult, attemptResult]) => {
+      .then(([addressResult, attemptResult, groupResult]) => {
         if (controller.signal.aborted) return;
         if (
           !addressResult.response.ok ||
           !addressResult.data?.context ||
-          !attemptResult.response.ok
+          !attemptResult.response.ok ||
+          !groupResult.response.ok ||
+          !groupResult.data?.group
         )
           throw new Error("Unable to load current shipping details.");
+        const nextContext = addressResult.data.context,
+          nextGroup = groupResult.data.group;
+        if (
+          nextContext.primaryOrderId !== nextGroup.primaryOrderId ||
+          nextContext.revision !== nextGroup.revision ||
+          [...nextContext.orderIds].sort().join(",") !==
+            [...nextGroup.orderIds].sort().join(",")
+        )
+          throw new Error("Shipping package changed while loading.");
+        setGroup(nextGroup);
         setContext(addressResult.data.context);
         setRecipient(toDraft(addressResult.data.context.recipient));
         setDirty(false);
@@ -256,10 +279,13 @@ export function CreateLabelForm({
         setUnknown(Boolean(blocked));
       })
       .catch(() => {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setContext(null);
+          setGroup(null);
           setError(
             "Unable to load current shipping details. Close and reopen this editor to retry.",
           );
+        }
       });
     return () => controller.abort();
   }, [open, orderId, reload]);
@@ -287,6 +313,17 @@ export function CreateLabelForm({
     setValidationStatus("idle");
     setAddressErrors({});
   };
+  const showRecipientIssues = (issues: ShippingIssue[] | undefined) => {
+    const next: AddressErrors = {};
+    for (const issue of issues ?? [])
+      if (issue.side === "recipient" && issue.field) {
+        const key = issue.field === "postalCode" ? "postal_code" : issue.field;
+        if (["line1", "city", "state", "postal_code", "country", "phone"].includes(key))
+          next[key as keyof AddressErrors] = issue.message;
+      }
+    setAddressErrors(next);
+    setValidationStatus(Object.keys(next).length ? "invalid" : "idle");
+  };
   const saveAddress = async () => {
     if (!context || !orderId || (queueAccess && !queueAccess.canCommand())) return;
     setSavingAddress(true);
@@ -300,6 +337,7 @@ export function CreateLabelForm({
         context?: AdminShippingContext;
         error?: string;
         suggestedAddress?: LabelAddress;
+        issues?: ShippingIssue[];
       }>("/api/admin/shipping/address", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -308,10 +346,12 @@ export function CreateLabelForm({
           expectedRevision: context.revision,
           address: { ...recipient, postalCode: recipient.postal_code },
           affectedOrderIds: context.orderIds,
+          reviewedContext: context,
         }),
       });
       if (queueAccess && !queueAccess.isCurrent()) return;
       if (!response.ok || !data?.context) {
+        showRecipientIssues(data?.issues);
         setSuggestion(data?.suggestedAddress ?? null);
         setError(data?.error ?? "Address could not be saved.");
         if (response.status === 409) setReload((value) => value + 1);
@@ -334,6 +374,7 @@ export function CreateLabelForm({
     setPreviousInputs({ open, orderId });
     setUnknown(false);
     setContext(null);
+    setGroup(null);
     setQuote(null);
     setDirty(false);
     setSuggestion(null);
@@ -392,7 +433,7 @@ export function CreateLabelForm({
   };
 
   const validate = () => {
-    if (!originLine) {
+    if (!(context?.origin.line1 ?? originLine)) {
       return "Origin address is not set. Set it in Shipping Settings before creating labels.";
     }
 
@@ -434,10 +475,12 @@ export function CreateLabelForm({
     setRates([]);
     setSelectedRateId(null);
     setShipmentId(null);
+    setQuote(null);
 
     try {
       const { response: res, data } = await adminCommand<{
         error?: string;
+        issues?: ShippingIssue[];
         shipment?: {
           id: string;
           rates: EasyPostRate[];
@@ -454,13 +497,20 @@ export function CreateLabelForm({
           length: parcel.length,
           width: parcel.width,
           height: parcel.height,
+          reviewedContext: context,
         }),
       });
 
       if (queueAccess && !queueAccess.isCurrent()) return;
       if (!res.ok) {
+        showRecipientIssues(data?.issues);
         setQuote(null);
         setError(getErrorMessage(data?.error || "Failed to fetch rates."));
+        if (res.status === 409) {
+          setContext(null);
+          setGroup(null);
+          setReload((value) => value + 1);
+        }
         return;
       }
 
@@ -532,6 +582,7 @@ export function CreateLabelForm({
     try {
       const { response: res, data } = await adminCommand<{
         error?: string;
+        issues?: ShippingIssue[];
         success?: boolean;
         message?: string;
         code?: string;
@@ -554,6 +605,7 @@ export function CreateLabelForm({
         if (!queueAccess || queueAccess.isCurrent()) onSuccess();
         return;
       }
+      showRecipientIssues(data?.issues);
       if (res.status === 202) {
         rememberProviderCheck(checkKey, "unknown");
         setUnknown(true);
@@ -656,13 +708,29 @@ export function CreateLabelForm({
         <div className="grid grid-cols-1 gap-0 lg:grid-cols-2">
           {/* LEFT: details */}
           <div className="space-y-6 border-b border-zinc-800/70 p-5 lg:border-b-0 lg:border-r">
-            <ShippingCompanions orderId={orderId} allowActions={false} />
+            <ShippingCompanions orderId={orderId} allowActions={false} snapshot={group} />
             <div className="space-y-1">
               <div className="text-xs uppercase tracking-wide text-zinc-500">
                 Shipping from
               </div>
-              <div className="text-sm text-zinc-200">{originLine ?? "Not set"}</div>
-              {!originLine && (
+              <div className="text-sm text-zinc-200">
+                {context
+                  ? [
+                      context.origin.name,
+                      context.origin.company,
+                      context.origin.line1,
+                      context.origin.line2,
+                      context.origin.city,
+                      context.origin.state,
+                      context.origin.postalCode,
+                      context.origin.country,
+                      context.origin.phone,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                  : (originLine ?? "Not set")}
+              </div>
+              {!(context?.origin.line1 ?? originLine) && (
                 <div className="mt-1 text-xs text-red-400">
                   ⚠ Set origin in Shipping Settings
                 </div>
