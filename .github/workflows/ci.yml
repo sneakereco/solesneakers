@@ -104,6 +104,8 @@ jobs:
           chmod 700 "$RUNNER_TEMP/checkout-check"
       - name: Unit tests
         run: '"$RUNNER_TEMP/checkout-check" unit npm run test:jest:unit -- --runInBand'
+      - name: Shipping unit tests
+        run: '"$RUNNER_TEMP/checkout-check" shipping-unit npm run test:shipping:unit'
       - name: Integration tests
         run: '"$RUNNER_TEMP/checkout-check" integration npm run test:jest:integration -- --runInBand'
       - name: Release reconciliation operation gates

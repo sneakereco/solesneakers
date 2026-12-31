@@ -159,6 +159,16 @@ export async function POST(req: NextRequest) {
     if (error) {
       throw error;
     }
+    if (
+      data &&
+      typeof data === "object" &&
+      !Array.isArray(data) &&
+      data.matched === false
+    )
+      return NextResponse.json(
+        { error: "Shipping label is not finalized yet. Retry this callback." },
+        { status: 503, headers: { "Retry-After": "30" } },
+      );
     log({
       level: "info",
       layer: "api",

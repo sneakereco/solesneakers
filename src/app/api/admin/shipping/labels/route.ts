@@ -1,277 +1,118 @@
-// app/api/admin/shipping/labels/route.ts
-// Enhanced version with audit tracking and cost recording
-
-import type { NextRequest } from "next/server";
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { scheduleCheckoutNotifications } from "@/lib/checkout/checkout-notification-scheduler";
-
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireAdminApi } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
-import { AuthError, requireAdminApi } from "@/lib/auth/session";
-import { OrdersRepository } from "@/repositories/orders-repo";
+import { AdminShippingRepository } from "@/repositories/admin-shipping-repo";
 import { ShippoService } from "@/services/shipping-label-service";
-import { getRequestIdFromHeaders } from "@/lib/http/request-id";
-import { parseStoredCarrierSelection } from "@/lib/shipping/carriers";
 import {
-  assertOrderReadyForLabel,
-  assertRateAllowed,
-  ShippingLabelPolicyError,
-  type ShippingLabelPolicyCode,
-} from "@/lib/shipping/label-purchase-policy";
-import { log, logError } from "@/lib/utils/log";
-import { AddressesRepository } from "@/repositories/addresses-repo";
-import { ShippingCarriersRepository } from "@/repositories/shipping-carriers-repo";
+  purchaseAdminLabel,
+  recoverAdminLabel,
+} from "@/lib/shipping/admin/label-purchase";
+import { shippingErrorResponse, shippingNoStore } from "@/lib/shipping/admin/http";
+import { getRequestIdFromHeaders } from "@/lib/http/request-id";
+import { scheduleCheckoutNotifications } from "@/lib/checkout/checkout-notification-scheduler";
+import { formatShippingIssues } from "@/lib/shipping/admin/provider-errors";
 
-const labelsSchema = z
+export const dynamic = "force-dynamic";
+const payload = z
   .object({
-    orderId: z.string().uuid(),
-    shipmentId: z.string(),
-    rateId: z.string(),
+    orderId: z.uuid(),
+    shipmentId: z.string().min(1).max(128),
+    rateId: z.string().min(1).max(128),
+    quoteId: z.uuid(),
+    expectedRevision: z.number().int().nonnegative(),
   })
   .strict();
-
-type ReadyToShipInput = Parameters<OrdersRepository["markReadyToShip"]>[1];
-
-const mapShippoError = (error: string): string => {
-  const lower = error.toLowerCase();
-
-  if (lower.includes("address") && lower.includes("invalid")) {
-    return "The shipping address is invalid. Please verify the address details.";
-  }
-  if (lower.includes("insufficient funds")) {
-    return "Insufficient funds in your Shippo account. Please add funds to continue.";
-  }
-  if (lower.includes("rate") && lower.includes("expired")) {
-    return "The shipping rate has expired. Please get new rates and try again.";
-  }
-  if (lower.includes("carrier")) {
-    return "Carrier service unavailable. Please try a different carrier or try again later.";
-  }
-
-  return error;
-};
-
-// Convert dollar string to cents
-const dollarsToCents = (dollars: string | null | undefined): number | null => {
-  if (!dollars || !/^[0-9]+(?:[.][0-9]{1,2})?$/.test(dollars)) return null;
-  const [whole, fraction = ""] = dollars.split(".");
-  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
-  return Number.isSafeInteger(cents) ? cents : null;
-};
-
-const policyMessages: Record<ShippingLabelPolicyCode, string> = {
-  shipping_order_not_fulfillment_ready: "This order is not paid and ready for shipping.",
-  shipping_label_already_purchased:
-    "A shipping label has already been purchased for this order.",
-  shipping_address_not_square_synced:
-    "The shipping address has not been synchronized from Square.",
-  shipping_rate_shipment_mismatch:
-    "The selected rate does not belong to this Shippo shipment.",
-  shipping_carrier_disabled: "The selected carrier is disabled in Shipping Settings.",
-};
-
+const dependencies = async () => ({
+  repository: new AdminShippingRepository(await createSupabaseAdminClient()),
+  provider: new ShippoService(),
+});
 export async function POST(request: NextRequest) {
   const requestId = getRequestIdFromHeaders(request.headers);
-
   try {
     const session = await requireAdminApi();
-    const supabase = await createSupabaseServerClient();
-    const adminUserId = session.profile?.id ?? null;
-
-    const body = await request.json().catch(() => null);
-    const parsed = labelsSchema.safeParse(body);
-
-    if (!parsed.success) {
+    const parsed = payload.safeParse(await request.json().catch(() => null));
+    if (!parsed.success)
       return NextResponse.json(
-        { error: "Invalid payload", issues: parsed.error.format(), requestId },
-        { status: 400 },
+        { error: "Invalid payload. Request fresh shipping rates.", requestId },
+        { status: 400, headers: shippingNoStore },
       );
-    }
-
-    const { orderId, shipmentId, rateId } = parsed.data;
-
-    const ordersRepo = new OrdersRepository(supabase);
-    const addressesRepo = new AddressesRepository(supabase);
-    const carriersRepo = new ShippingCarriersRepository(supabase);
-    const shippoService = new ShippoService();
-
-    const order = await ordersRepo.getById(orderId);
-    if (!order) {
-      return NextResponse.json({ error: "Order not found", requestId }, { status: 404 });
-    }
-
-    try {
-      assertOrderReadyForLabel(order, await addressesRepo.getOrderShipping(orderId));
-    } catch (policyError) {
-      if (policyError instanceof ShippingLabelPolicyError) {
-        return NextResponse.json(
-          {
-            error: policyMessages[policyError.code],
-            code: policyError.code,
-            requestId,
-            carrier: order.shipping_carrier ?? null,
-            trackingNumber: order.tracking_number ?? null,
-          },
-          { status: policyError.status },
-        );
-      }
-      throw policyError;
-    }
-
-    const carriersConfig = await carriersRepo.get();
-    let rate;
-    try {
-      rate = await shippoService.getRate(rateId);
-    } catch (shippoError) {
-      logError(shippoError, {
-        layer: "api",
-        requestId,
-        orderId,
-        route: "/api/admin/shipping/labels",
-        event: "shippo_rate_retrieval_failed",
-      });
-      return NextResponse.json(
-        { error: "Unable to verify the selected Shippo rate.", requestId },
-        { status: 502 },
-      );
-    }
-
-    try {
-      assertRateAllowed(
-        rate,
-        shipmentId,
-        parseStoredCarrierSelection(carriersConfig?.enabled_carriers ?? []),
-      );
-    } catch (policyError) {
-      if (policyError instanceof ShippingLabelPolicyError) {
-        return NextResponse.json(
-          {
-            error: policyMessages[policyError.code],
-            code: policyError.code,
-            requestId,
-          },
-          { status: policyError.status },
-        );
-      }
-      throw policyError;
-    }
-
-    // Purchase label via Shippo
-    let transaction;
-    try {
-      transaction = await shippoService.purchaseLabel(rateId);
-    } catch (shippoError: unknown) {
-      const message =
-        shippoError instanceof Error ? shippoError.message : "Label purchase failed";
-      const mappedError = mapShippoError(message);
-
-      // Log for monitoring
-      logError(shippoError, {
-        layer: "api",
-        requestId,
-        orderId,
-        route: "/api/admin/shipping/labels",
-        event: "shippo_purchase_label_failed",
-      });
-
-      return NextResponse.json({ error: mappedError, requestId }, { status: 502 });
-    }
-
-    if (transaction.status !== "SUCCESS") {
-      const errorText = transaction.messages?.[0]?.text ?? "Transaction not successful";
-      const mappedError = mapShippoError(errorText);
-
-      logError(null, {
-        layer: "api",
-        requestId,
-        orderId,
-        route: "/api/admin/shipping/labels",
-        event: "shippo_purchase_label_failed",
-      });
-
-      return NextResponse.json(
-        { error: `Label purchase failed: ${mappedError}`, requestId },
-        { status: 502 },
-      );
-    }
-
-    const carrier = transaction.carrier;
-    const trackingNumber = transaction.trackingNumber;
-    const trackingUrl = transaction.trackingUrl;
-    const labelUrl = transaction.labelUrl;
-    const shippingCostCents =
-      transaction.currency === "USD" ? dollarsToCents(transaction.rate) : null;
-
-    if (!trackingNumber) {
+    const attempt = await purchaseAdminLabel(
+      { ...parsed.data, actorId: session.user.id },
+      await dependencies(),
+    );
+    const evidence = attempt.evidence;
+    if (attempt.state !== "succeeded") {
+      const code =
+        attempt.state === "failed"
+          ? "shipping_label_rejected"
+          : attempt.state === "purchased"
+            ? "shipping_label_purchased_without_tracking"
+            : "shipping_label_outcome_unknown";
       return NextResponse.json(
         {
-          code: "shipping_label_purchased_without_tracking",
-          error:
-            "Label purchase succeeded but returned no tracking number. Please contact support.",
+          success: false,
+          attempt,
+          code,
           requestId,
+          issues: evidence?.issues ?? [],
+          error:
+            attempt.state === "failed"
+              ? (evidence?.issues.length ? formatShippingIssues(evidence.issues) : "") ||
+                "The provider declined this label. Request fresh rates before trying again."
+              : "This label purchase requires review. Check its saved purchase status before continuing.",
         },
-        { status: 502 },
+        { status: attempt.state === "failed" ? 422 : 202, headers: shippingNoStore },
       );
     }
-
-    // Update order with full audit trail
-    const updateData: ReadyToShipInput = {
-      carrier,
-      trackingNumber,
-      trackingUrl,
-      labelUrl,
-      labelCreatedBy: adminUserId,
-      actualShippingCost: shippingCostCents,
-    };
-
-    await new OrdersRepository(createSupabaseAdminClient()).markReadyToShip(
-      orderId,
-      updateData,
-    );
-
-    // Saving the label also queues its notification in the same DB transaction.
-    scheduleCheckoutNotifications(orderId);
-
-    // Log successful label creation
-    log({
-      level: "info",
-      layer: "api",
-      message: "shipping_label_created",
-      route: "/api/admin/shipping/labels",
-      requestId,
-      orderId,
-    });
-
-    return NextResponse.json({
-      success: true,
-      label: {
-        label_url: labelUrl,
-        pdf_url: labelUrl,
+    scheduleCheckoutNotifications(parsed.data.orderId);
+    return NextResponse.json(
+      {
+        success: true,
+        attempt,
+        label: { label_url: evidence?.labelUrl, pdf_url: evidence?.labelUrl },
+        trackingCode: evidence?.trackingNumber,
+        trackingUrl: evidence?.trackingUrl,
+        carrier: evidence?.carrier,
+        cost: evidence?.costCents,
+        message: "Label purchased. Customer notification queued.",
       },
-      trackingCode: trackingNumber,
-      trackingUrl: trackingUrl,
-      carrier: carrier,
-      cost: shippingCostCents,
-      message: "Label purchased successfully. Customer notification queued.",
-    });
-  } catch (error: unknown) {
-    if (error instanceof AuthError)
-      return NextResponse.json(
-        { error: error.message, requestId },
-        { status: error.status },
-      );
-    logError(error, {
-      layer: "api",
-      requestId,
-      route: "/api/admin/shipping/labels",
-      message: "Unexpected error during label creation",
-    });
-
-    const userMessage = mapShippoError(
-      error instanceof Error ? error.message : "Failed to create shipping label.",
+      { headers: shippingNoStore },
     );
-
-    return NextResponse.json({ error: userMessage, requestId }, { status: 500 });
+  } catch (error) {
+    return shippingErrorResponse(error, requestId);
+  }
+}
+export async function GET(request: NextRequest) {
+  const requestId = getRequestIdFromHeaders(request.headers);
+  try {
+    const session = await requireAdminApi();
+    const params = new URL(request.url).searchParams;
+    const parsed = z
+      .object({
+        orderId: z.uuid(),
+        transactionId: z
+          .string()
+          .regex(/^[A-Za-z0-9_-]{1,128}$/)
+          .optional(),
+      })
+      .safeParse({
+        orderId: params.get("orderId"),
+        transactionId: params.get("transactionId") ?? undefined,
+      });
+    if (!parsed.success)
+      return NextResponse.json(
+        { error: "Invalid shipping reference", requestId },
+        { status: 400, headers: shippingNoStore },
+      );
+    const attempt = await recoverAdminLabel(
+      { ...parsed.data, actorId: session.user.id },
+      await dependencies(),
+    );
+    if (attempt?.state === "succeeded")
+      scheduleCheckoutNotifications(parsed.data.orderId);
+    return NextResponse.json({ attempt }, { headers: shippingNoStore });
+  } catch (error) {
+    return shippingErrorResponse(error, requestId);
   }
 }

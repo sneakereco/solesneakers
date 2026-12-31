@@ -1,257 +1,116 @@
 jest.mock("@/lib/checkout/checkout-notification-scheduler", () => ({
   scheduleCheckoutNotifications: jest.fn(),
 }));
-import { scheduleCheckoutNotifications } from "@/lib/checkout/checkout-notification-scheduler";
 jest.mock("@/lib/auth/session", () => ({
-  ...jest.requireActual("@/lib/auth/session"),
+  AuthError: class extends Error {},
   requireAdminApi: jest.fn(),
 }));
-
-jest.mock("@/lib/supabase/server", () => ({
-  createSupabaseServerClient: jest.fn(),
-}));
-
 jest.mock("@/lib/supabase/service-role", () => ({
-  createSupabaseAdminClient: jest.fn(() => ({ role: "service" })),
+  createSupabaseAdminClient: jest.fn(),
 }));
-
-jest.mock("@/repositories/orders-repo", () => ({
-  OrdersRepository: jest.fn(),
+jest.mock("@/repositories/admin-shipping-repo", () => ({
+  ...jest.requireActual("@/repositories/admin-shipping-repo"),
+  AdminShippingRepository: jest.fn(),
 }));
-
-jest.mock("@/repositories/addresses-repo", () => ({
-  AddressesRepository: jest.fn(),
+jest.mock("@/services/shipping-label-service", () => ({ ShippoService: jest.fn() }));
+jest.mock("@/lib/shipping/admin/label-purchase", () => ({
+  purchaseAdminLabel: jest.fn(),
+  recoverAdminLabel: jest.fn(),
 }));
-
-jest.mock("@/repositories/shipping-carriers-repo", () => ({
-  ShippingCarriersRepository: jest.fn(),
-}));
-
-jest.mock("@/repositories/profile-repo", () => ({
-  ProfileRepository: jest.fn(() => ({ getByUserId: jest.fn() })),
-}));
-
-jest.mock("@/services/order-access-token-service", () => ({
-  OrderAccessTokenService: jest.fn(() => ({ createToken: jest.fn() })),
-}));
-
-jest.mock("@/services/shipping-label-service", () => ({
-  ShippoService: jest.fn(),
-}));
-
+import { scheduleCheckoutNotifications } from "@/lib/checkout/checkout-notification-scheduler";
 import { requireAdminApi } from "@/lib/auth/session";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { AddressesRepository } from "@/repositories/addresses-repo";
-import { OrdersRepository } from "@/repositories/orders-repo";
-import { ShippingCarriersRepository } from "@/repositories/shipping-carriers-repo";
-import { ShippoService } from "@/services/shipping-label-service";
-
-import { POST } from "../../src/app/api/admin/shipping/labels/route";
-
-const mockRequireAdminApi = jest.mocked(requireAdminApi);
-const mockCreateSupabaseServerClient = jest.mocked(createSupabaseServerClient);
-const mockGetOrder = jest.fn();
-const mockMarkReadyToShip = jest.fn();
-const mockGetShipping = jest.fn();
-const mockGetCarriers = jest.fn();
-const mockGetRate = jest.fn();
-const mockPurchaseLabel = jest.fn();
-
-const orderId = "11111111-1111-4111-8111-111111111111";
-
-function request(): Parameters<typeof POST>[0] {
-  return new Request("https://shop.example.com/api/admin/shipping/labels", {
+import {
+  purchaseAdminLabel,
+  recoverAdminLabel,
+} from "@/lib/shipping/admin/label-purchase";
+import { AdminShippingError } from "@/repositories/admin-shipping-repo";
+import { POST, GET } from "../../src/app/api/admin/shipping/labels/route";
+const orderId = "11111111-1111-4111-8111-111111111111",
+  quoteId = "22222222-2222-4222-8222-222222222222";
+const evidence = {
+  transactionId: "txn-1",
+  rateId: "rate-1",
+  providerStatus: "SUCCESS",
+  trackingNumber: "tracking-1",
+  trackingUrl: "https://example.invalid/tracking",
+  labelUrl: "https://example.invalid/label",
+  carrier: "USPS",
+  costCents: 450,
+  issues: [],
+};
+function request(
+  body: unknown = {
+    orderId,
+    quoteId,
+    shipmentId: "shipment-1",
+    rateId: "rate-1",
+    expectedRevision: 0,
+  },
+) {
+  return new Request("https://example.invalid/api/admin/shipping/labels", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      orderId,
-      shipmentId: "shipment-1",
-      rateId: "rate-1",
-    }),
+    body: JSON.stringify(body),
   }) as Parameters<typeof POST>[0];
 }
-
-describe("POST /api/admin/shipping/labels", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    jest.mocked(OrdersRepository).mockImplementation(
-      () =>
-        ({
-          getById: mockGetOrder,
-          markReadyToShip: mockMarkReadyToShip,
-        }) as never,
-    );
-    jest
-      .mocked(AddressesRepository)
-      .mockImplementation(() => ({ getOrderShipping: mockGetShipping }) as never);
-    jest
-      .mocked(ShippingCarriersRepository)
-      .mockImplementation(() => ({ get: mockGetCarriers }) as never);
-    jest
-      .mocked(ShippoService)
-      .mockImplementation(
-        () => ({ getRate: mockGetRate, purchaseLabel: mockPurchaseLabel }) as never,
-      );
-    mockRequireAdminApi.mockResolvedValue({
-      profile: {
-        id: "admin-1",
-        email: "admin@example.com",
-        role: "admin",
-        full_name: null,
-        tenant_id: null,
-      },
-    } as never);
-    mockCreateSupabaseServerClient.mockResolvedValue({} as never);
-    mockGetOrder.mockResolvedValue({
-      id: orderId,
-      status: "paid",
-      fulfillment: "ship",
-      fulfillment_status: "unfulfilled",
-      tracking_number: null,
-      label_url: null,
-      label_created_at: null,
-      user_id: null,
-      guest_email: null,
-    });
-    mockGetShipping.mockResolvedValue({
-      order_id: orderId,
-      square_synced_at: "2026-09-05T12:00:00.000Z",
-    });
-    mockGetCarriers.mockResolvedValue({ enabled_carriers: ["USPS"] });
-    mockGetRate.mockResolvedValue({
-      id: "rate-1",
-      shipmentId: "shipment-1",
-      carrier: "USPS",
-    });
-    mockPurchaseLabel.mockResolvedValue({
-      status: "SUCCESS",
-      carrier: "USPS",
-      trackingNumber: "tracking-1",
-      trackingUrl: "https://tracking.example.com/1",
-      labelUrl: "https://labels.example.com/1.pdf",
-      rate: "8.25",
-      currency: "USD",
-      messages: [],
-    });
-  });
-
-  it("schedules the persisted label notification without claiming email was sent", async () => {
-    const error = jest.spyOn(console, "error").mockImplementation(() => {});
-    const info = jest.spyOn(console, "info").mockImplementation(() => {});
-    const response = await POST(request());
-    expect(response.status).toBe(200);
-    expect(error).not.toHaveBeenCalled();
-    expect(info).toHaveBeenCalledWith(expect.stringContaining("shipping_label_created"));
-    error.mockRestore();
-    info.mockRestore();
-    expect(OrdersRepository).toHaveBeenLastCalledWith({ role: "service" });
-    expect(mockMarkReadyToShip).toHaveBeenCalledWith(
-      orderId,
-      expect.objectContaining({
-        trackingNumber: "tracking-1",
-        trackingUrl: "https://tracking.example.com/1",
-      }),
-    );
-    expect(scheduleCheckoutNotifications).toHaveBeenCalledWith(orderId);
-    expect((await response.json()).message).toContain("queued");
-  });
-
-  it.each([
-    [null, "USD", null],
-    ["0.00", "USD", 0],
-    ["8.25", "USD", 825],
-    ["1.00", "EUR", null],
-    ["invalid", "USD", null],
-  ] as const)(
-    "preserves missing and zero actual label costs (%s, %s)",
-    async (rate, currency, expected) => {
-      mockPurchaseLabel.mockResolvedValue({
-        status: "SUCCESS",
-        trackingNumber: "tracking-1",
-        rate,
-        currency,
-      });
-      expect((await POST(request())).status).toBe(200);
-      expect(mockMarkReadyToShip).toHaveBeenCalledWith(
-        orderId,
-        expect.objectContaining({ actualShippingCost: expected }),
-      );
-    },
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.mocked(requireAdminApi).mockResolvedValue({ user: { id: orderId } } as never);
+  jest
+    .mocked(purchaseAdminLabel)
+    .mockResolvedValue({ attemptId: quoteId, state: "succeeded", evidence });
+});
+it("schedules the durable label notification without claiming email was sent", async () => {
+  const response = await POST(request());
+  expect(response.status).toBe(200);
+  expect(purchaseAdminLabel).toHaveBeenCalledWith(
+    expect.objectContaining({ orderId, quoteId, actorId: orderId, expectedRevision: 0 }),
+    expect.anything(),
   );
-  it("returns positive purchase evidence when Shippo succeeds without tracking", async () => {
-    mockPurchaseLabel.mockResolvedValue({
-      status: "SUCCESS",
-      carrier: "USPS",
-      trackingNumber: null,
-      rate: "8.25",
+  expect(scheduleCheckoutNotifications).toHaveBeenCalledWith(orderId);
+  expect(await response.json()).toMatchObject({
+    trackingCode: "tracking-1",
+    cost: 450,
+    message: expect.stringContaining("queued"),
+  });
+});
+it("refuses legacy purchase requests without server quote authority", async () => {
+  const response = await POST(
+    request({ orderId, shipmentId: "shipment-1", rateId: "rate-1" }),
+  );
+  expect(response.status).toBe(400);
+  expect(purchaseAdminLabel).not.toHaveBeenCalled();
+});
+it.each(["unknown", "purchased"] as const)(
+  "reports %s as blocked instead of successful shipment",
+  async (state) => {
+    jest.mocked(purchaseAdminLabel).mockResolvedValue({
+      attemptId: quoteId,
+      state,
+      evidence: state === "purchased" ? { ...evidence, trackingNumber: null } : null,
     });
     const response = await POST(request());
-    expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({
-      code: "shipping_label_purchased_without_tracking",
-      requestId: expect.any(String),
-    });
-    expect(mockPurchaseLabel).toHaveBeenCalledTimes(1);
-    expect(mockMarkReadyToShip).not.toHaveBeenCalled();
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ attempt: { state }, success: false });
     expect(scheduleCheckoutNotifications).not.toHaveBeenCalled();
-  });
-  it("does not purchase a label for an order under review", async () => {
-    mockGetOrder.mockResolvedValue({
-      id: orderId,
-      status: "review",
-      fulfillment: "ship",
-      fulfillment_status: "unfulfilled",
-    });
-
-    const response = await POST(request());
-
-    expect(response.status).toBe(409);
-    await expect(response.clone().json()).resolves.toEqual(
-      expect.objectContaining({
-        code: "shipping_order_not_fulfillment_ready",
-        error: "This order is not paid and ready for shipping.",
-      }),
-    );
-    expect(mockGetRate).not.toHaveBeenCalled();
-    expect(mockPurchaseLabel).not.toHaveBeenCalled();
-  });
-
-  it("returns the existing-label refusal with tracking before looking up a rate or purchasing", async () => {
-    mockGetOrder.mockResolvedValue({
-      id: orderId,
-      status: "paid",
-      fulfillment: "ship",
-      fulfillment_status: "ready_to_ship",
-      tracking_number: "tracking-fixture",
-    });
-    const response = await POST(request());
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({
-      code: "shipping_label_already_purchased",
-      trackingNumber: "tracking-fixture",
-    });
-    expect(mockGetRate).not.toHaveBeenCalled();
-    expect(mockPurchaseLabel).not.toHaveBeenCalled();
-  });
-  it("does not purchase a rate from a disabled carrier", async () => {
-    mockGetRate.mockResolvedValue({
-      id: "rate-1",
-      shipmentId: "shipment-1",
-      carrier: "UPS",
-    });
-
-    const response = await POST(request());
-
-    expect(response.status).toBe(400);
-    expect(mockPurchaseLabel).not.toHaveBeenCalled();
-  });
-
-  it("returns a provider error without purchasing when rate retrieval fails", async () => {
-    mockGetRate.mockRejectedValue(new Error("Shippo unavailable"));
-
-    const response = await POST(request());
-
-    expect(response.status).toBe(502);
-    expect(mockPurchaseLabel).not.toHaveBeenCalled();
-  });
+  },
+);
+it("returns stale purchase refusal without exposing raw errors", async () => {
+  jest
+    .mocked(purchaseAdminLabel)
+    .mockRejectedValue(new AdminShippingError("shipping_quote_stale", 409));
+  expect((await POST(request())).status).toBe(409);
+});
+it("reads and reconciles authorized durable evidence", async () => {
+  jest
+    .mocked(recoverAdminLabel)
+    .mockResolvedValue({ attemptId: quoteId, state: "succeeded", evidence });
+  const response = await GET(
+    new Request(
+      "https://example.invalid/api/admin/shipping/labels?orderId=" + orderId,
+    ) as Parameters<typeof GET>[0],
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ attempt: { state: "succeeded" } });
+  expect(purchaseAdminLabel).not.toHaveBeenCalled();
 });

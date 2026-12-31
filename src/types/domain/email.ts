@@ -53,6 +53,10 @@ export type OrderTrackingEmailBase = {
   trackingNumber?: string | null;
   trackingUrl?: string | null;
   orderUrl?: string | null;
+  shippingTogether?: {
+    orderIds: string[];
+    orderLinks: Array<{ orderId: string; url: string | null }>;
+  };
 };
 
 export type OrderLabelCreatedEmailInput = OrderTrackingEmailBase;

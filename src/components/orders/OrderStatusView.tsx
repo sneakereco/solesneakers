@@ -32,6 +32,36 @@ export function OrderStatusView({ status }: { status: OrderStatusResponse }) {
         <div className="space-y-6 lg:col-span-2">
           <div className="rounded border border-zinc-800/70 bg-zinc-900 p-6">
             <h2 className="mb-4 text-xl font-semibold text-white">Status</h2>
+            {status.fulfillment === "ship" && (
+              <div className="mb-4 space-y-2 text-sm text-gray-300">
+                <p>
+                  Shipping:{" "}
+                  {(status.shippingStatus ?? "unfulfilled").replaceAll("_", " ")}
+                </p>
+                {status.tracking?.number && (
+                  <p>
+                    Tracking: {status.tracking.carrier} {status.tracking.number}
+                  </p>
+                )}
+                {status.tracking?.url && /^https:\/\//i.test(status.tracking.url) && (
+                  <a
+                    className="underline"
+                    href={status.tracking.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Track package
+                  </a>
+                )}
+                {status.shippingTogether && (
+                  <p>
+                    {status.shippingTogether.orderCount} separate orders share this
+                    package. Label order: #
+                    {status.shippingTogether.primaryOrderId.slice(0, 8)}.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between text-gray-400">
               <span>Current</span>
               <span className="font-semibold capitalize text-white">{status.status}</span>

@@ -24,6 +24,8 @@ import { CreateLabelForm } from "@/components/admin/shipping/CreateLabelForm";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 import { OriginModal } from "@/components/admin/shipping/OriginModal";
+import { ShippingCompanions } from "@/components/admin/shipping/ShippingCompanions";
+import type { LabelAddress } from "@/lib/shipping/admin/contracts";
 import type {
   ShippingAddress,
   ShippingDefault,
@@ -54,12 +56,15 @@ const TABS: Array<{ key: TabKey; label: string; status: string }> = [
   { key: "ready", label: "Need to Ship", status: "ready_to_ship" },
   { key: "shipped", label: "Shipped", status: "shipped" },
   { key: "delivered", label: "Delivered", status: "delivered" },
+  { key: "companions", label: "Shipping with another order", status: "" },
 ];
 
 type OrderItem = AdminOrderItem;
 
 type ShippingOrder = {
   id: string;
+  status?: string | null;
+  ships_with_order_id?: string | null;
   created_at?: string | null;
   shipping?: unknown;
   user_id?: string | null;
@@ -251,11 +256,15 @@ const getPackageProfile = (
 const orderParams = (tab: (typeof TABS)[number], page: number, limit: number) => {
   const params = new URLSearchParams({
     fulfillment: "ship",
-    fulfillmentStatus: tab.status,
     page: String(page),
     limit: String(limit),
   });
-  SHIPPING_ORDER_STATUSES.forEach((status) => params.append("status", status));
+  params.set("shippingQueue", tab.key === "companions" ? "companions" : "individual");
+  if (tab.key === "companions") params.set("includeAll", "true");
+  else {
+    params.set("fulfillmentStatus", tab.status);
+    SHIPPING_ORDER_STATUSES.forEach((status) => params.append("status", status));
+  }
   return params;
 };
 const loadSetup = async (signal: AbortSignal) => {
@@ -293,6 +302,7 @@ export default function ShippingPage() {
     ready: 1,
     shipped: 1,
     delivered: 1,
+    companions: 1,
   });
   const [markingShippedId, setMarkingShippedId] = useState<string | null>(null);
   const [confirmMarkShipped, setConfirmMarkShipped] = useState<ShippingOrder | null>(
@@ -304,6 +314,7 @@ export default function ShippingPage() {
   const [originModalOpen, setOriginModalOpen] = useState(false);
   const [originMessage, setOriginMessage] = useState("");
   const [originError, setOriginError] = useState("");
+  const [originSuggestion, setOriginSuggestion] = useState<LabelAddress | null>(null);
   const [originFieldErrors, setOriginFieldErrors] = useState<OriginErrors>({});
 
   const [labelOrder, setLabelOrder] = useState<ShippingOrder | null>(null);
@@ -466,6 +477,7 @@ export default function ShippingPage() {
     if (!canEditOrigin()) return;
     const payload = originDraft ?? EMPTY_ORIGIN;
     setOriginError("");
+    setOriginSuggestion(null);
     setOriginMessage("");
     setOriginFieldErrors({});
 
@@ -479,6 +491,7 @@ export default function ShippingPage() {
     try {
       const { response, data } = await adminCommand<{
         origin?: ShippingOrigin;
+        suggestedAddress?: LabelAddress;
         error?: string;
         issues?: Record<string, { _errors?: string[] }>;
       }>("/api/admin/shipping/origin", {
@@ -488,6 +501,7 @@ export default function ShippingPage() {
       });
       if (!canEditOrigin()) return;
       if (!response.ok) {
+        if (data?.suggestedAddress) setOriginSuggestion(data.suggestedAddress);
         const fieldErrors = extractOriginErrors(data?.issues);
         if (Object.keys(fieldErrors).length > 0) {
           setOriginFieldErrors(fieldErrors);
@@ -622,8 +636,8 @@ export default function ShippingPage() {
     const colSpan = 8;
     const labelUrl = order.label_url ?? null;
 
-    const actionNode =
-      activeTab === "label" ? (
+    const primaryAction =
+      activeTab === "label" && !order.ships_with_order_id ? (
         <button
           type="button"
           aria-haspopup="dialog"
@@ -656,6 +670,21 @@ export default function ShippingPage() {
       ) : (
         <span className="text-zinc-500">-</span>
       );
+    const actionNode = (
+      <div className="space-y-2">
+        {primaryAction}
+        <ShippingCompanions
+          orderId={order.id}
+          financialStatus={order.status}
+          canCommand={access.canCommand}
+          onChanged={() => {
+            setCommandMessage("Shipping group updated.");
+            list.retry();
+            totals.retry();
+          }}
+        />
+      </div>
+    );
 
     return (
       <Fragment key={order.id}>
@@ -938,7 +967,7 @@ export default function ShippingPage() {
                 </div>
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-gray-500">Action</span>
-                  <span className="text-white">{actionNode}</span>
+                  <div className="text-white">{actionNode}</div>
                 </div>
               </div>
 
@@ -1231,6 +1260,20 @@ export default function ShippingPage() {
         originMessage={originMessage}
         originFieldErrors={originFieldErrors}
         savingOrigin={originAction.pending}
+        suggestion={
+          originSuggestion
+            ? { ...originSuggestion, postal_code: originSuggestion.postalCode }
+            : null
+        }
+        onUseSuggestion={() => {
+          if (!originSuggestion || !canEditOrigin()) return;
+          setOriginAddress({
+            ...originSuggestion,
+            postal_code: originSuggestion.postalCode,
+          });
+          setOriginSuggestion(null);
+          setOriginError("");
+        }}
         onClose={() => {
           if (!originAction.pending) setOriginModalOpen(false);
         }}

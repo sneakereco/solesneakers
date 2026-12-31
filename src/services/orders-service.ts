@@ -110,10 +110,11 @@ export class OrdersService {
     events: OrderEvent[],
     client: TypedSupabaseClient,
   ): Promise<OrderStatusResponse> {
-    const { order, financial } = await readOrderFinancialEvidence(
+    const { order: financialOrder, financial } = await readOrderFinancialEvidence(
       authorized,
       this.adminSupabase,
     );
+    const order = { ...authorized, ...financialOrder };
     const status = order.status ?? "pending";
     const total = monetaryAmount(order.total);
     const financialReview = Boolean(
@@ -161,6 +162,24 @@ export class OrdersService {
       customerId: authorized.user_id,
       status,
       fulfillment: order.fulfillment,
+      ...(order.fulfillment === "ship"
+        ? {
+            shippingStatus: order.fulfillment_status,
+            tracking: {
+              number: order.tracking_number,
+              carrier: order.shipping_carrier,
+              url: order.tracking_url,
+            },
+          }
+        : {}),
+      ...(order.ships_with_order_id || order.shipping_group_order_count > 1
+        ? {
+            shippingTogether: {
+              primaryOrderId: order.ships_with_order_id ?? order.id,
+              orderCount: order.shipping_group_order_count,
+            },
+          }
+        : {}),
       updatedAt: order.updated_at?.toString() ?? order.created_at?.toString() ?? "",
       events: events.map((event) => ({
         type: event.type,
@@ -216,6 +235,7 @@ export class OrdersService {
     page?: number;
     incomplete?: boolean;
     includeAll?: boolean;
+    shippingQueue?: "individual" | "companions";
   }) {
     const result = await this.ordersRepo.listOrdersPaged(params);
     return { ...result, orders: await hydrateStaffOrderCosts(result.orders, this.costs) };

@@ -11,7 +11,7 @@ import { withRequestDeadline } from "@/lib/http/request-deadline";
 import { readJsonResponse, ResponseError } from "@/lib/http/read-json-response";
 import type { OrderStatusResponse } from "@/types/domain/checkout";
 
-function StatusRead({ orderId, token }: { orderId: string; token: string }) {
+function StatusRead({ orderId, token }: { orderId: string; token: string | null }) {
   const [status, setStatus] = useState<OrderStatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -66,7 +66,8 @@ function OrderStatusContent() {
   const { user, isLoading, isSessionUnavailable } = useSession();
   const orderId = useParams<{ orderId: string }>()?.orderId;
   const token = useSearchParams().get("token");
-  if (!orderId || !token)
+  if (isLoading) return <OrderStatusSkeleton />;
+  if (!orderId || (!token && (!user || isSessionUnavailable)))
     return (
       <div className="mx-auto max-w-2xl px-4 py-20">
         <RequestError message="Missing secure order link. Please check your email." />
@@ -75,7 +76,6 @@ function OrderStatusContent() {
         </Link>
       </div>
     );
-  if (isLoading) return <OrderStatusSkeleton />;
   // A new lookup state gets its own token-bearing request and cannot reuse a prior owner's result.
   const lookupState = isSessionUnavailable ? "unavailable" : "verified";
   return (

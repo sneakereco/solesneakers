@@ -7,6 +7,7 @@ import {
   buildOrderUrl,
   buildTrackingPanelText,
   brandLine,
+  shippingTogetherText,
 } from "@/lib/email/orders/utils";
 
 export const buildOrderLabelCreatedEmail = (input: OrderLabelCreatedEmailInput) => {
@@ -21,7 +22,10 @@ export const buildOrderLabelCreatedEmail = (input: OrderLabelCreatedEmailInput) 
     orderShort,
     eyebrow: "Label created",
     heading: "Your shipping label is ready",
-    message: `Order #${orderShort} has a shipping label${trackingNumber}. Tracking starts after the carrier's first scan.`,
+    message:
+      input.shippingTogether && input.shippingTogether.orderIds.length > 1
+        ? "These orders will ship together in one package. Tracking starts after the carrier's first scan."
+        : `Order #${orderShort} has a shipping label${trackingNumber}. Tracking starts after the carrier's first scan.`,
     buttonUrl,
     buttonLabel,
   });
@@ -35,9 +39,12 @@ export const buildOrderLabelCreatedEmail = (input: OrderLabelCreatedEmailInput) 
   const lines = [
     brandLine(),
     `Order #${orderShort}`,
-    "Your shipping label has been created.",
+    input.shippingTogether && input.shippingTogether.orderIds.length > 1
+      ? "These orders will ship together in one package. Tracking starts after the carrier's first scan."
+      : "Your shipping label has been created.",
     "Tracking may take a bit to update until the carrier scans the package.",
     buildTrackingPanelText(input),
+    shippingTogetherText(input),
     "",
     `View your order: ${orderUrl}`,
     buildEmailFooterText(),

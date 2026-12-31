@@ -57,6 +57,201 @@ export type Database = {
           },
         ]
       }
+      admin_shipping_address_overrides: {
+        Row: {
+          address: Json
+          created_by: string
+          order_id: string
+          updated_at: string
+        }
+        Insert: {
+          address: Json
+          created_by: string
+          order_id: string
+          updated_at?: string
+        }
+        Update: {
+          address?: Json
+          created_by?: string
+          order_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_address_overrides_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: true
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      admin_shipping_diagnostics: {
+        Row: {
+          actor_id: string
+          created_at: string
+          details: Json
+          id: string
+          order_id: string
+          stage: string
+        }
+        Insert: {
+          actor_id: string
+          created_at?: string
+          details: Json
+          id?: string
+          order_id: string
+          stage: string
+        }
+        Update: {
+          actor_id?: string
+          created_at?: string
+          details?: Json
+          id?: string
+          order_id?: string
+          stage?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_diagnostics_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      admin_shipping_label_attempts: {
+        Row: {
+          actor_id: string
+          created_at: string
+          evidence: Json | null
+          id: string
+          mail_snapshot: Json | null
+          order_id: string
+          quote_id: string
+          rate_id: string
+          state: string
+          updated_at: string
+        }
+        Insert: {
+          actor_id: string
+          created_at?: string
+          evidence?: Json | null
+          id?: string
+          mail_snapshot?: Json | null
+          order_id: string
+          quote_id: string
+          rate_id: string
+          state: string
+          updated_at?: string
+        }
+        Update: {
+          actor_id?: string
+          created_at?: string
+          evidence?: Json | null
+          id?: string
+          mail_snapshot?: Json | null
+          order_id?: string
+          quote_id?: string
+          rate_id?: string
+          state?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_label_attempts_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_shipping_label_attempts_quote_id_fkey"
+            columns: ["quote_id"]
+            isOneToOne: false
+            referencedRelation: "admin_shipping_quotes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      admin_shipping_notification_orders: {
+        Row: {
+          notification_id: string
+          order_id: string
+        }
+        Insert: {
+          notification_id: string
+          order_id: string
+        }
+        Update: {
+          notification_id?: string
+          order_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_notification_orders_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "checkout_notification_outbox"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_shipping_notification_orders_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      admin_shipping_quotes: {
+        Row: {
+          actor_id: string
+          carrier_config: Json
+          context: Json
+          created_at: string
+          expires_at: string
+          id: string
+          order_id: string
+          parcel: Json
+          rate_ids: string[]
+          shipment_id: string
+        }
+        Insert: {
+          actor_id: string
+          carrier_config: Json
+          context: Json
+          created_at?: string
+          expires_at?: string
+          id?: string
+          order_id: string
+          parcel: Json
+          rate_ids: string[]
+          shipment_id: string
+        }
+        Update: {
+          actor_id?: string
+          carrier_config?: Json
+          context?: Json
+          created_at?: string
+          expires_at?: string
+          id?: string
+          order_id?: string
+          parcel?: Json
+          rate_ids?: string[]
+          shipment_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_quotes_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       analytics_consent_receipts: {
         Row: {
           consent_version: number
@@ -1138,6 +1333,9 @@ export type Database = {
           shipped_at: string | null
           shipping: number
           shipping_carrier: string | null
+          shipping_group_order_count: number
+          shipping_revision: number
+          ships_with_order_id: string | null
           square_order_id: string | null
           square_order_version: number | null
           status: string | null
@@ -1182,6 +1380,9 @@ export type Database = {
           shipped_at?: string | null
           shipping: number
           shipping_carrier?: string | null
+          shipping_group_order_count?: number
+          shipping_revision?: number
+          ships_with_order_id?: string | null
           square_order_id?: string | null
           square_order_version?: number | null
           status?: string | null
@@ -1226,6 +1427,9 @@ export type Database = {
           shipped_at?: string | null
           shipping?: number
           shipping_carrier?: string | null
+          shipping_group_order_count?: number
+          shipping_revision?: number
+          ships_with_order_id?: string | null
           square_order_id?: string | null
           square_order_version?: number | null
           status?: string | null
@@ -1245,6 +1449,13 @@ export type Database = {
             columns: ["label_created_by"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "orders_ships_with_order_id_fkey"
+            columns: ["ships_with_order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
             referencedColumns: ["id"]
           },
           {
@@ -2587,6 +2798,14 @@ export type Database = {
             }
             Returns: Json
           }
+      advance_admin_shipping_group: {
+        Args: {
+          p_actor_id?: string
+          p_primary_order_id: string
+          p_status: string
+        }
+        Returns: Json
+      }
       analytics_accept_current_consent: {
         Args: {
           p_consent_version: number
@@ -2749,6 +2968,15 @@ export type Database = {
         }
         Returns: Json
       }
+      attach_admin_shipping_companion: {
+        Args: {
+          p_actor_id: string
+          p_expected_revision: number
+          p_order_id: string
+          p_primary_order_id: string
+        }
+        Returns: Json
+      }
       attach_square_checkout_order: {
         Args: {
           p_order_id: string
@@ -2760,6 +2988,15 @@ export type Database = {
           p_total_cents: number
         }
         Returns: boolean
+      }
+      begin_admin_shipping_label_purchase: {
+        Args: {
+          p_actor_id: string
+          p_expected_revision: number
+          p_quote_id: string
+          p_rate_id: string
+        }
+        Returns: Json
       }
       begin_checkout_mail_handoff: {
         Args: { p_id: string; p_token: string }
@@ -2823,6 +3060,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      finalize_admin_shipping_label_purchase: {
+        Args: { p_attempt_id: string; p_evidence: Json }
+        Returns: Json
+      }
       finish_checkout_expiry: {
         Args: { p_canceled_square_order_id?: string; p_order_id: string }
         Returns: string
@@ -2866,10 +3107,28 @@ export type Database = {
         Returns: Json
       }
       get_store_access_settings: { Args: never; Returns: Json }
+      insert_admin_shipping_guest_token: {
+        Args: {
+          p_expires_at: string
+          p_order_id: string
+          p_recipient_email: string
+          p_token_hash: string
+        }
+        Returns: boolean
+      }
       is_admin: { Args: never; Returns: boolean }
       is_admin_for_tenant: { Args: { target_tenant: string }; Returns: boolean }
       is_dev: { Args: never; Returns: boolean }
       is_super_admin: { Args: never; Returns: boolean }
+      list_admin_shipping_candidates: {
+        Args: {
+          p_actor_id: string
+          p_order_id: string
+          p_page?: number
+          p_query?: string
+        }
+        Returns: Json
+      }
       list_effectively_priced_products: {
         Args: { p_filters: Json }
         Returns: Json
@@ -2945,8 +3204,31 @@ export type Database = {
         }
         Returns: Json
       }
+      prune_admin_shipping_diagnostics: {
+        Args: { p_limit?: number }
+        Returns: Json
+      }
+      read_admin_shipping_context: {
+        Args: { p_actor_id: string; p_order_id: string }
+        Returns: Json
+      }
+      read_admin_shipping_group: {
+        Args: { p_actor_id: string; p_order_id: string }
+        Returns: Json
+      }
+      read_admin_shipping_label_attempt: {
+        Args: { p_actor_id: string; p_order_id: string }
+        Returns: Json
+      }
+      read_admin_shipping_quote: {
+        Args: { p_actor_id: string; p_quote_id: string }
+        Returns: Json
+      }
       read_checkout_health: { Args: never; Returns: Json }
-      read_inventory_discount_sale: { Args: { p_sale_id: string }; Returns: Json }
+      read_inventory_discount_sale: {
+        Args: { p_sale_id: string }
+        Returns: Json
+      }
       read_inventory_sale_mutation: {
         Args: { p_actor_id: string; p_mutation_id: string }
         Returns: Json
@@ -2968,7 +3250,23 @@ export type Database = {
         }
         Returns: string
       }
-      record_checkout_diagnostic_event: { Args: { p_event: Json }; Returns: boolean }
+      record_admin_shipping_diagnostic: {
+        Args: {
+          p_actor_id: string
+          p_details: Json
+          p_order_id: string
+          p_stage: string
+        }
+        Returns: undefined
+      }
+      record_admin_shipping_label_evidence: {
+        Args: { p_attempt_id: string; p_evidence: Json; p_state: string }
+        Returns: Json
+      }
+      record_checkout_diagnostic_event: {
+        Args: { p_event: Json }
+        Returns: boolean
+      }
       record_checkout_payment_outcome: {
         Args: {
           p_attempt_id: string
@@ -3141,6 +3439,35 @@ export type Database = {
         Args: { p_product_id: string }
         Returns: Json
       }
+      restore_admin_shipping_companion: {
+        Args: {
+          p_actor_id: string
+          p_expected_revision: number
+          p_order_id: string
+        }
+        Returns: Json
+      }
+      save_admin_shipping_address: {
+        Args: {
+          p_actor_id: string
+          p_address: Json
+          p_affected_order_ids: string[]
+          p_expected_revision: number
+          p_order_id: string
+          p_reviewed_context?: Json
+        }
+        Returns: Json
+      }
+      save_admin_shipping_quote: {
+        Args: {
+          p_actor_id: string
+          p_context: Json
+          p_parcel: Json
+          p_rate_ids: string[]
+          p_shipment_id: string
+        }
+        Returns: Json
+      }
       save_specialty_product: {
         Args: {
           p_actor_id: string
@@ -3226,6 +3553,9 @@ export type Database = {
           shipped_at: string | null
           shipping: number
           shipping_carrier: string | null
+          shipping_group_order_count: number
+          shipping_revision: number
+          ships_with_order_id: string | null
           square_order_id: string | null
           square_order_version: number | null
           status: string | null

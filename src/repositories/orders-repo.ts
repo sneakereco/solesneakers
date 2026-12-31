@@ -131,6 +131,7 @@ export class OrdersRepository {
     incomplete?: boolean;
     /** Skip default filtering — return all statuses */
     includeAll?: boolean;
+    shippingQueue?: "individual" | "companions";
   }) {
     let query = this.supabase
       .from("orders")
@@ -140,6 +141,10 @@ export class OrdersRepository {
       )
       .order("created_at", { ascending: false });
 
+    if (params?.shippingQueue === "individual")
+      query = query.is("ships_with_order_id", null);
+    if (params?.shippingQueue === "companions")
+      query = query.not("ships_with_order_id", "is", null);
     if (params?.incomplete) {
       // Incomplete = checkout started (pending) but payment window has expired
       query = query.eq("status", "pending").lt("expires_at", new Date().toISOString());

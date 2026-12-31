@@ -7,7 +7,10 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requireAdminApi } from "@/lib/auth/session";
 import { ShippingOriginsRepository } from "@/repositories/shipping-origins-repo";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
-import { logError } from "@/lib/utils/log";
+import { reviewLabelAddress } from "@/lib/shipping/admin/address-commands";
+import { validateAdminLabelAddress } from "@/lib/shipping/admin/address-validation";
+import { shippingErrorResponse, shippingNoStore } from "@/lib/shipping/admin/http";
+import { env } from "@/config/env";
 
 const originSchema = z
   .object({
@@ -45,13 +48,9 @@ export async function GET(request: NextRequest) {
     const repo = new ShippingOriginsRepository(supabase);
 
     const origin = await repo.get();
-    return NextResponse.json({ origin });
+    return NextResponse.json({ origin }, { headers: shippingNoStore });
   } catch (error) {
-    logError(error, { layer: "api", requestId, route: "/api/admin/shipping/origin" });
-    return NextResponse.json(
-      { error: "Failed to fetch shipping origin", requestId },
-      { status: 500 },
-    );
+    return shippingErrorResponse(error, requestId);
   }
 }
 
@@ -69,15 +68,24 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Invalid payload", issues: parsed.error.format(), requestId },
-        { status: 400 },
+        { status: 400, headers: shippingNoStore },
       );
     }
 
+    const reviewed = await reviewLabelAddress(
+      { ...parsed.data, postalCode: parsed.data.postal_code },
+      "sender",
+      (address, side) =>
+        validateAdminLabelAddress(address, side, {
+          token: env.SHIPPO_API_TOKEN,
+          fetcher: fetch,
+        }),
+    );
     const normalized = {
       ...parsed.data,
-      name: parsed.data.name.trim(),
+      name: reviewed.name,
       company: normalizeOptional(parsed.data.company),
-      phone: normalizeOptional(parsed.data.phone),
+      phone: reviewed.phone,
       line1: parsed.data.line1.trim(),
       line2: normalizeOptional(parsed.data.line2),
       city: parsed.data.city.trim(),
@@ -87,12 +95,8 @@ export async function POST(request: NextRequest) {
     };
 
     const saved = await repo.upsert(normalized);
-    return NextResponse.json({ origin: saved });
+    return NextResponse.json({ origin: saved }, { headers: shippingNoStore });
   } catch (error) {
-    logError(error, { layer: "api", requestId, route: "/api/admin/shipping/origin" });
-    return NextResponse.json(
-      { error: "Failed to save shipping origin", requestId },
-      { status: 500 },
-    );
+    return shippingErrorResponse(error, requestId);
   }
 }

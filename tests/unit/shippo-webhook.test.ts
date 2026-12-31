@@ -48,6 +48,10 @@ it("does not acknowledge a failed database write", async () => {
   rpc.mockResolvedValue({ data: null, error: new Error("database unavailable") });
   expect((await POST(request("DELIVERED"))).status).toBe(500);
 });
+it("requests a retry when the callback arrives before label finalization", async () => {
+  rpc.mockResolvedValue({ data: { matched: false }, error: null });
+  expect((await POST(request("TRANSIT"))).status).toBe(503);
+});
 
 it("rejects unauthenticated callbacks before storing notifications", async () => {
   expect((await POST(request("TRANSIT", "wrong"))).status).toBe(401);

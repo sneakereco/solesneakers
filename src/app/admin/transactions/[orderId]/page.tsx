@@ -1,6 +1,8 @@
 "use client";
 import { useAdminRead } from "@/components/admin/useAdminRead";
 import { ReceiptSavings } from "@/components/orders/ReceiptSavings";
+import { ShippingCompanions } from "@/components/admin/shipping/ShippingCompanions";
+import { LabelRecovery } from "@/components/admin/shipping/LabelRecovery";
 import {
   readReceiptPricing,
   saleDescription,
@@ -709,6 +711,17 @@ function TransactionDetail({ orderId }: { orderId: string }) {
             )}
           </SectionCard>
 
+          {order.fulfillment === "ship" && (
+            <>
+              <ShippingCompanions
+                orderId={order.id}
+                financialStatus={order.status}
+                onChanged={read.retry}
+                canCommand={() => !read.pending && !read.error}
+              />
+              <LabelRecovery orderId={order.id} onResolve={read.retry} />
+            </>
+          )}
           {order.fulfillment === "ship" && (
             <SectionCard title="Shipping">
               <div className="space-y-0">
