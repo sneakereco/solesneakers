@@ -17,6 +17,11 @@ import { OrderAccessTokenService } from "@/services/order-access-token-service";
 import { RefundNotificationService } from "@/services/refund-notification-service";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { logError } from "@/lib/utils/log";
+import { AdminShippingRepository } from "@/repositories/admin-shipping-repo";
+import {
+  buildAdminShippingMailInput,
+  shippingMailSnapshotSchema,
+} from "@/lib/shipping/admin/group-notifications";
 
 const paramsSchema = z.object({ orderId: z.string().uuid() });
 
@@ -39,7 +44,7 @@ export async function POST(
   const { orderId } = await params;
 
   try {
-    await requireAdminApi();
+    const session = await requireAdminApi();
 
     const paramsParsed = paramsSchema.safeParse({ orderId });
     if (!paramsParsed.success) {
@@ -92,6 +97,54 @@ export async function POST(
       );
     }
 
+    if (["label_created", "in_transit", "delivered"].includes(emailType)) {
+      const root = order.ships_with_order_id ?? order.id;
+      const { data: attempt, error: attemptError } = await admin
+        .from("admin_shipping_label_attempts")
+        .select("mail_snapshot")
+        .eq("order_id", root)
+        .eq("state", "succeeded")
+        .maybeSingle();
+      if (attemptError) throw attemptError;
+      if (attempt?.mail_snapshot) {
+        await new AdminShippingRepository(admin).readGroup(order.id, session.user.id);
+        const snapshot = shippingMailSnapshotSchema.parse(attempt.mail_snapshot);
+        const kind =
+          emailType === "in_transit"
+            ? "shipping_update"
+            : emailType === "delivered"
+              ? "delivery_confirmation"
+              : "label_created";
+        const { data: notification, error: notificationError } = await admin
+          .from("checkout_notification_outbox")
+          .select("id")
+          .eq("event_key", "shipping:" + snapshot.transactionId + ":" + kind)
+          .maybeSingle();
+        if (notificationError) throw notificationError;
+        if (!notification)
+          return NextResponse.json(
+            { error: "This shipping milestone has not been recorded.", requestId },
+            { status: 409, headers: { "Cache-Control": "no-store" } },
+          );
+        const group = await buildAdminShippingMailInput(admin, snapshot);
+        const input = {
+          ...snapshot,
+          ...group,
+          orderUrl:
+            group.shippingTogether.orderLinks.find(
+              (link) => link.orderId === snapshot.primaryOrderId,
+            )?.url ?? null,
+        };
+        const mail = new OrderEmailService(admin, order.tenant_id, notification.id);
+        if (emailType === "label_created") await mail.sendOrderLabelCreated(input);
+        else if (emailType === "in_transit") await mail.sendOrderInTransit(input);
+        else await mail.sendOrderDelivered(input);
+        return NextResponse.json(
+          { success: true, requestId },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
     const recipientEmail = order.profiles?.email ?? order.guest_email ?? null;
 
     if (!recipientEmail) {

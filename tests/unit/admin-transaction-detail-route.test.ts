@@ -9,9 +9,13 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createSupabaseAdminClient } from "@/lib/supabase/service-role";
 import { GET } from "@/app/api/admin/transactions/[orderId]/route";
 
-it.each([true, false])(
-  "retains order detail and distinguishes email audit availability (%s)",
-  async (available) => {
+it.each([
+  [true, false],
+  [false, false],
+  [true, true],
+] as const)(
+  "retains order detail with audit available=%s and shared=%s",
+  async (available, shared) => {
     const records: Record<string, unknown> = {
       orders: {
         id: "order-1",
@@ -35,6 +39,9 @@ it.each([true, false])(
         },
       ],
       email_audit_log: [{ id: "email-1" }],
+      admin_shipping_notification_orders: shared
+        ? [{ notification_id: "shared-notification" }]
+        : [],
     };
     const from = jest.fn((table: string) => {
       if (!(table in records)) {
@@ -47,8 +54,11 @@ it.each([true, false])(
       const query = {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
+        or: jest.fn().mockReturnThis(),
         order: jest.fn(() => Promise.resolve(result)),
         maybeSingle: jest.fn(() => Promise.resolve(result)),
+        then: (resolve: (value: typeof result) => unknown) =>
+          Promise.resolve(result).then(resolve),
       };
       return query;
     });
@@ -71,5 +81,13 @@ it.each([true, false])(
     expect(payload).not.toHaveProperty("trackingEvents");
     expect(payload).not.toHaveProperty("checkoutLogs");
     expect(requireAdminApi).toHaveBeenCalled();
+    if (shared) {
+      const auditQuery = from.mock.results.find(
+        (_, index) => from.mock.calls[index][0] === "email_audit_log",
+      )?.value;
+      expect(auditQuery.or).toHaveBeenCalledWith(
+        "order_id.eq.order-1,notification_id.in.(shared-notification)",
+      );
+    }
   },
 );

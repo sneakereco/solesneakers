@@ -7,6 +7,7 @@ import {
   buildOrderUrl,
   buildTrackingPanelText,
   brandLine,
+  shippingTogetherText,
 } from "@/lib/email/orders/utils";
 
 export const buildOrderDeliveredEmail = (input: OrderDeliveredEmailInput) => {
@@ -19,7 +20,10 @@ export const buildOrderDeliveredEmail = (input: OrderDeliveredEmailInput) => {
     orderShort,
     eyebrow: "Delivered",
     heading: "Delivered",
-    message: `Order #${orderShort} has arrived.`,
+    message:
+      input.shippingTogether && input.shippingTogether.orderIds.length > 1
+        ? "These orders were delivered together in one package."
+        : `Order #${orderShort} has arrived.`,
     buttonUrl,
     buttonLabel: "View tracking",
   });
@@ -33,8 +37,11 @@ export const buildOrderDeliveredEmail = (input: OrderDeliveredEmailInput) => {
   const lines = [
     brandLine(),
     `Order #${orderShort}`,
-    "Your order was delivered.",
+    input.shippingTogether && input.shippingTogether.orderIds.length > 1
+      ? "These orders were delivered together in one package."
+      : "Your order was delivered.",
     buildTrackingPanelText(input),
+    shippingTogetherText(input),
     "",
     `View your order: ${orderUrl}`,
     buildEmailFooterText(),

@@ -17,6 +17,10 @@ import { OrderAccessTokenService } from "@/services/order-access-token-service";
 import { OrderEmailService } from "@/services/order-email-service";
 import { RefundNotificationService } from "@/services/refund-notification-service";
 import type { Json } from "@/types/db/database.types";
+import {
+  buildAdminShippingMailInput,
+  shippingMailSnapshotSchema,
+} from "@/lib/shipping/admin/group-notifications";
 
 const notificationsSchema = z.array(
   z.object({
@@ -43,6 +47,7 @@ const shippingPayloadSchema = z.object({
   trackingNumber: z.string().min(1),
   carrier: z.string().nullable(),
   trackingUrl: z.string().nullable(),
+  shippingTogether: shippingMailSnapshotSchema.optional(),
 });
 
 async function wasNotificationSent(
@@ -70,12 +75,24 @@ async function sendShippingUpdate(
 ) {
   const payload = shippingPayloadSchema.parse(notification.payload);
   const order = await loadDetailedOrder(admin, notification.orderId);
-  const recipient = order.profiles?.email ?? order.guest_email ?? null;
+  let recipient = order.profiles?.email ?? order.guest_email ?? null;
+  let shippingTogether;
+  let orderUrl: string | null = null;
+  if (payload.shippingTogether) {
+    if (payload.shippingTogether.primaryOrderId !== notification.orderId)
+      throw new Error("shipping_snapshot_order_mismatch");
+    const captured = payload.shippingTogether;
+    const group = await buildAdminShippingMailInput(admin, captured);
+    recipient = group.to;
+    shippingTogether = group.shippingTogether;
+    orderUrl =
+      group.shippingTogether.orderLinks.find((link) => link.orderId === order.id)?.url ??
+      null;
+  }
   if (!recipient) {
     throw new Error("shipping_notification_recipient_missing");
   }
-  let orderUrl: string | null = null;
-  if (!order.user_id && order.guest_email) {
+  if (!payload.shippingTogether && !order.user_id && order.guest_email) {
     const { token } = await new OrderAccessTokenService(admin).createToken({
       orderId: order.id,
     });
@@ -87,7 +104,20 @@ async function sendShippingUpdate(
     notification.id,
     ...(delivery ? [delivery] : []),
   );
-  const input = { ...payload, to: recipient, orderId: order.id, orderUrl };
+  const input = {
+    ...payload,
+    ...(payload.shippingTogether
+      ? {
+          trackingNumber: payload.shippingTogether.trackingNumber,
+          carrier: payload.shippingTogether.carrier,
+          trackingUrl: payload.shippingTogether.trackingUrl,
+        }
+      : {}),
+    to: recipient,
+    orderId: order.id,
+    orderUrl,
+    shippingTogether,
+  };
   if (notification.kind === "label_created") {
     await email.sendOrderLabelCreated(input);
   } else if (notification.kind === "shipping_update") {

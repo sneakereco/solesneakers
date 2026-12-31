@@ -306,7 +306,9 @@ export class OrderEmailService {
     const content = buildOrderLabelCreatedEmail(input);
     await this.send(
       input.to,
-      emailSubjects.orderLabelCreated(input.orderId),
+      input.shippingTogether && input.shippingTogether.orderIds.length > 1
+        ? `Your ${input.shippingTogether.orderIds.length} orders will ship together`
+        : emailSubjects.orderLabelCreated(input.orderId),
       content,
       input.orderId,
       "label_created",
@@ -320,7 +322,9 @@ export class OrderEmailService {
     const content = buildOrderInTransitEmail(input);
     await this.send(
       input.to,
-      emailSubjects.orderInTransit(input.orderId),
+      input.shippingTogether && input.shippingTogether.orderIds.length > 1
+        ? `Your ${input.shippingTogether.orderIds.length} orders are on the way together`
+        : emailSubjects.orderInTransit(input.orderId),
       content,
       input.orderId,
       "in_transit",
@@ -334,7 +338,9 @@ export class OrderEmailService {
     const content = buildOrderDeliveredEmail(input);
     await this.send(
       input.to,
-      emailSubjects.orderDelivered(input.orderId),
+      input.shippingTogether && input.shippingTogether.orderIds.length > 1
+        ? `Your ${input.shippingTogether.orderIds.length} orders were delivered together`
+        : emailSubjects.orderDelivered(input.orderId),
       content,
       input.orderId,
       "delivered",

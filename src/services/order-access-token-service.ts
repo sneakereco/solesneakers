@@ -33,6 +33,20 @@ export class OrderAccessTokenService {
 
     return { token, expiresAt };
   }
+  async createShippingToken(input: { orderId: string; recipientEmail: string }) {
+    const token = generateOrderAccessToken();
+    const tokenHash = hashToken(token, env.ORDER_ACCESS_TOKEN_SECRET);
+    const { data, error } = await this.supabase.rpc("insert_admin_shipping_guest_token", {
+      p_order_id: input.orderId,
+      p_recipient_email: input.recipientEmail,
+      p_token_hash: tokenHash,
+      p_expires_at: new Date(
+        Date.now() + DEFAULT_TOKEN_TTL_DAYS * 86400000,
+      ).toISOString(),
+    });
+    if (error) throw error;
+    return data === true ? { token } : null;
+  }
 
   /**
    * Verify a token is valid for a given order.

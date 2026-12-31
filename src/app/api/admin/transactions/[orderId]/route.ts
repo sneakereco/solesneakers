@@ -167,13 +167,30 @@ export async function GET(
     ];
 
     // --- Email audit log ---
-    const { data: emailLogs, error: emailReadError } = await supabase
+    const { data: shippingNotifications, error: shippingAuditError } = await admin
+      .from("admin_shipping_notification_orders")
+      .select("notification_id")
+      .eq("order_id", order.id);
+    const sharedNotificationIds = (shippingNotifications ?? []).map(
+      (row) => row.notification_id,
+    );
+    let emailQuery = supabase
       .from("email_audit_log")
       .select(
         "id, email_type, recipient_email, subject, sent_at, delivered_at, opened_at, delivery_status, message_id, html_snapshot, plain_text_snapshot",
-      )
-      .eq("order_id", order.id)
-      .order("sent_at", { ascending: true });
+      );
+    emailQuery = sharedNotificationIds.length
+      ? emailQuery.or(
+          "order_id.eq." +
+            order.id +
+            ",notification_id.in.(" +
+            sharedNotificationIds.join(",") +
+            ")",
+        )
+      : emailQuery.eq("order_id", order.id);
+    const { data: emailLogs, error: emailReadError } = await emailQuery.order("sent_at", {
+      ascending: true,
+    });
 
     return NextResponse.json(
       {
@@ -186,7 +203,8 @@ export async function GET(
         squareRefunds: squareRefunds ?? [],
         squareDisputes: squareDisputes ?? [],
         emailLogs: emailLogs ?? [],
-        emailLogsAvailable: !emailReadError && Array.isArray(emailLogs),
+        emailLogsAvailable:
+          !emailReadError && !shippingAuditError && Array.isArray(emailLogs),
         customer: customerIdentity
           ? {
               displayId: buildCustomerDisplayId(customerIdentity),

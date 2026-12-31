@@ -131,6 +131,64 @@ test("one purchase projects all members and shared milestones preserve financial
           ).rows[0].n,
           1,
         );
+      const memberships = (
+        await db.query(
+          "select n.order_id,count(*)::int n from public.admin_shipping_notification_orders n join public.checkout_notification_outbox o on o.id=n.notification_id where n.order_id=any($1) group by n.order_id",
+          [[a, b, c]],
+        )
+      ).rows;
+      assert.equal(memberships.length, 3);
+      assert.equal(
+        memberships.every((row) => row.n === 3),
+        true,
+      );
+      const captured = (
+        await db.query(
+          "select payload from public.checkout_notification_outbox where order_id=$1 and kind='label_created'",
+          [a],
+        )
+      ).rows[0].payload.shippingTogether;
+      await db.query(
+        "update public.orders set guest_email='changed@example.invalid' where id=$1",
+        [a],
+      );
+      assert.equal(captured.recipientEmail, "buyer@example.invalid");
+      const retained = (
+        await db.query(
+          "select payload from public.checkout_notification_outbox where order_id=$1 and kind='label_created'",
+          [a],
+        )
+      ).rows[0].payload.shippingTogether;
+      assert.deepEqual(retained, captured);
+      const service = await fixture.connect("service_role");
+      await assert.rejects(
+        service.query(
+          "delete from public.admin_shipping_notification_orders where order_id=$1",
+          [b],
+        ),
+        { code: "42501" },
+      );
+      await fixture.withPostgrest(
+        async (api) => {
+          const refused = await api.rpc("insert_admin_shipping_guest_token", {
+            p_order_id: a,
+            p_recipient_email: captured.recipientEmail,
+            p_token_hash: "a".repeat(64),
+            p_expires_at: new Date(Date.now() + 86400000).toISOString(),
+          });
+          assert.equal(refused.error, null);
+          assert.equal(refused.data, false);
+          const accepted = await api.rpc("insert_admin_shipping_guest_token", {
+            p_order_id: b,
+            p_recipient_email: captured.recipientEmail,
+            p_token_hash: "b".repeat(64),
+            p_expires_at: new Date(Date.now() + 86400000).toISOString(),
+          });
+          assert.equal(accepted.error, null);
+          assert.equal(accepted.data, true);
+        },
+        { safeUpdates: true },
+      );
     },
   );
 });

@@ -40,11 +40,67 @@ export const buildOrderUrl = (orderUrl?: string | null) =>
 export const buildEmailFooterText = () => emailFooterText();
 
 export const brandLine = () => EMAIL_DISPLAY_NAME;
+export const escapeShippingEmailHtml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+export function safeShippingEmailUrl(value?: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function shippingTogetherText(input: OrderTrackingEmailBase): string {
+  if (!input.shippingTogether || input.shippingTogether.orderIds.length < 2) return "";
+  return (
+    "Orders in this package:\n" +
+    input.shippingTogether.orderIds
+      .map((id) => {
+        const url = safeShippingEmailUrl(
+          input.shippingTogether?.orderLinks.find((link) => link.orderId === id)?.url,
+        );
+        return "#" + id.slice(0, 8).toUpperCase() + (url ? ": " + url : "");
+      })
+      .join("\n")
+  );
+}
+function shippingTogetherHtml(input: OrderTrackingEmailBase): string {
+  if (!input.shippingTogether || input.shippingTogether.orderIds.length < 2) return "";
+  return (
+    '<tr><td class="email-pad" style="padding:0 40px 16px;"><p>Orders in this package</p><ul>' +
+    input.shippingTogether.orderIds
+      .map((id) => {
+        const label = "#" + escapeShippingEmailHtml(id.slice(0, 8).toUpperCase());
+        const url = safeShippingEmailUrl(
+          input.shippingTogether?.orderLinks.find((link) => link.orderId === id)?.url,
+        );
+        return (
+          "<li>" +
+          (url
+            ? '<a href="' + escapeShippingEmailHtml(url) + '">' + label + "</a>"
+            : label) +
+          "</li>"
+        );
+      })
+      .join("") +
+    "</ul></td></tr>"
+  );
+}
 
 export const buildTrackingPanelHtml = (input: OrderTrackingEmailBase) => {
-  const carrierLabel = input.carrier ?? "Carrier";
-  const trackingLabel = input.trackingNumber ?? "Tracking details will be shared soon.";
-  const trackingUrl = input.trackingUrl ?? null;
+  const carrierLabel = escapeShippingEmailHtml(input.carrier ?? "Carrier");
+  const trackingLabel = escapeShippingEmailHtml(
+    input.trackingNumber ?? "Tracking details will be shared soon.",
+  );
+  const trackingUrl = safeShippingEmailUrl(input.trackingUrl);
 
   return `
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="${emailStyles.panel}">
@@ -60,7 +116,7 @@ export const buildTrackingPanelHtml = (input: OrderTrackingEmailBase) => {
         <td style="padding:18px 20px;border-top:1px solid ${EMAIL_COLORS.panelBorder};">
           <div style="${emailStyles.label}">Tracking</div>
           <div style="font-size:14px;color:${EMAIL_COLORS.text};margin-top:4px;">
-            ${trackingUrl ? `<a href="${trackingUrl}" style="${emailStyles.accentLink}">${trackingLabel}</a>` : trackingLabel}
+            ${trackingUrl ? `<a href="${escapeShippingEmailHtml(trackingUrl)}" style="${emailStyles.accentLink}">${trackingLabel}</a>` : trackingLabel}
           </div>
         </td>
       </tr>
@@ -76,8 +132,9 @@ export const buildTrackingPanelText = (input: OrderTrackingEmailBase) => {
   if (input.trackingNumber) {
     lines.push(`Tracking: ${input.trackingNumber}`);
   }
-  if (input.trackingUrl) {
-    lines.push(`Track: ${input.trackingUrl}`);
+  const trackingUrl = safeShippingEmailUrl(input.trackingUrl);
+  if (trackingUrl) {
+    lines.push(`Track: ${trackingUrl}`);
   }
   return lines.join("\n");
 };
@@ -103,9 +160,9 @@ export const buildOrderStatusContentHtml = ({
 }: OrderStatusContentInput) => `
   <tr>
     <td class="email-hero" style="${emailStyles.heroCell}">
-      <div style="${emailStyles.eyebrow}">${eyebrow}</div>
-      <h1 class="email-heading" style="${emailStyles.heading}">${heading}</h1>
-      <p style="margin:16px auto 0;max-width:440px;${emailStyles.copy}">${message}</p>
+      <div style="${emailStyles.eyebrow}">${escapeShippingEmailHtml(eyebrow)}</div>
+      <h1 class="email-heading" style="${emailStyles.heading}">${escapeShippingEmailHtml(heading)}</h1>
+      <p style="margin:16px auto 0;max-width:440px;${emailStyles.copy}">${escapeShippingEmailHtml(message)}</p>
     </td>
   </tr>
   <tr>
@@ -115,13 +172,14 @@ export const buildOrderStatusContentHtml = ({
           <td style="padding:18px 20px;">
             <div style="${emailStyles.label}">Order</div>
             <div style="font-size:16px;color:${EMAIL_COLORS.text};font-weight:700;margin-top:4px;">
-              #${orderShort}
+              #${escapeShippingEmailHtml(orderShort)}
             </div>
           </td>
         </tr>
       </table>
     </td>
   </tr>
+  ${shippingTogetherHtml(order)}
   <tr>
     <td class="email-pad" style="padding:0 40px 16px;">
       ${buildTrackingPanelHtml(order)}
@@ -129,7 +187,7 @@ export const buildOrderStatusContentHtml = ({
   </tr>
   <tr>
     <td class="email-pad" style="padding:10px 40px 42px;text-align:center;">
-      <a class="email-button" href="${buttonUrl}" style="${emailStyles.button}">${buttonLabel}</a>
+      <a class="email-button" href="${escapeShippingEmailHtml(safeShippingEmailUrl(buttonUrl) ?? buildOrderUrl())}" style="${emailStyles.button}">${escapeShippingEmailHtml(buttonLabel)}</a>
     </td>
   </tr>
 `;

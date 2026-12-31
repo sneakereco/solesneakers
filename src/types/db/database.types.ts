@@ -175,6 +175,36 @@ export type Database = {
           },
         ]
       }
+      admin_shipping_notification_orders: {
+        Row: {
+          notification_id: string
+          order_id: string
+        }
+        Insert: {
+          notification_id: string
+          order_id: string
+        }
+        Update: {
+          notification_id?: string
+          order_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "admin_shipping_notification_orders_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "checkout_notification_outbox"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "admin_shipping_notification_orders_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       admin_shipping_quotes: {
         Row: {
           actor_id: string
@@ -3077,6 +3107,15 @@ export type Database = {
         Returns: Json
       }
       get_store_access_settings: { Args: never; Returns: Json }
+      insert_admin_shipping_guest_token: {
+        Args: {
+          p_expires_at: string
+          p_order_id: string
+          p_recipient_email: string
+          p_token_hash: string
+        }
+        Returns: boolean
+      }
       is_admin: { Args: never; Returns: boolean }
       is_admin_for_tenant: { Args: { target_tenant: string }; Returns: boolean }
       is_dev: { Args: never; Returns: boolean }
