@@ -9,6 +9,7 @@ import { AdminAuthService } from "@/services/admin-auth-service";
 import { getRequestIdFromHeaders } from "@/lib/http/request-id";
 import { logError } from "@/lib/utils/log";
 import { otpVerifySchema } from "@/lib/validation/auth";
+import { isSignInUnavailable } from "@/lib/auth/sign-in-failure";
 import { isAdminRole, isProfileRole } from "@/config/constants/roles";
 
 export async function POST(req: NextRequest) {
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const { email, code } = parsed.data;
-    const supabase = await createSupabaseServerClient();
+    const supabase = await createSupabaseServerClient(undefined, requestId);
     const authService = new AuthService(supabase);
     const adminAuthService = new AdminAuthService(supabase);
 
@@ -91,6 +92,21 @@ export async function POST(req: NextRequest) {
 
     return res;
   } catch (error: unknown) {
+    if (isSignInUnavailable(error)) {
+      logError(new Error("auth_unavailable"), {
+        layer: "auth",
+        requestId,
+        route: "/api/auth/otp/verify",
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Authentication is temporarily unavailable. Please try again.",
+          requestId,
+        },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const message = error instanceof Error ? error.message : "Login failed";
 
     if (message.includes("Email not confirmed")) {
