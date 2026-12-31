@@ -95,7 +95,7 @@ begin
    or not exists(select 1 from public.order_shipping where order_id=o.id and square_synced_at is not null)
    or exists(select 1 from public.admin_shipping_label_attempts where order_id=o.id
      and state in ('submitting','unknown','purchased','succeeded')) then
-   raise exception 'shipping_order_not_ready' using errcode='40001';
+   raise exception 'shipping_order_not_ready' using errcode='PT409';
  end if;
 end;
 $$;
@@ -133,7 +133,7 @@ begin
  select * into strict o from public.orders where id=p_order_id for update;
  perform admin_shipping_private.assert_ready(p_order_id);
  if o.shipping_revision<>p_expected_revision or p_affected_order_ids is distinct from array[p_order_id] then
-   raise exception 'shipping_context_changed' using errcode='40001'; end if;
+   raise exception 'shipping_context_changed' using errcode='PT409'; end if;
  if jsonb_typeof(p_address) is distinct from 'object' or p_address->>'country' is distinct from 'US'
    or coalesce(p_address->>'name','')='' or coalesce(p_address->>'phone','') !~ '^\+1[0-9]{10}$'
    or length(coalesce(p_address->>'line1','')) not between 3 and 100
@@ -158,7 +158,7 @@ begin
  select * into strict o from public.orders where id=(p_context->>'primaryOrderId')::uuid for update;
  perform admin_shipping_private.assert_ready(o.id);
  current_context:=public.read_admin_shipping_context(o.id,p_actor_id);
- if current_context is distinct from p_context then raise exception 'shipping_context_changed' using errcode='40001'; end if;
+ if current_context is distinct from p_context then raise exception 'shipping_context_changed' using errcode='PT409'; end if;
  if nullif(p_shipment_id,'') is null or cardinality(p_rate_ids) not between 1 and 100
    or jsonb_typeof(p_parcel) is distinct from 'object'
    or (p_parcel->>'weight')::numeric<=0 or (p_parcel->>'length')::numeric<=0
@@ -184,7 +184,7 @@ begin
  if q.actor_id<>p_actor_id or q.expires_at<=clock_timestamp() or not(p_rate_id=any(q.rate_ids))
    or o.shipping_revision<>p_expected_revision or q.context is distinct from current_context
    or q.carrier_config is distinct from coalesce(carriers,'[]'::jsonb) then
-   raise exception 'shipping_quote_stale' using errcode='40001'; end if;
+   raise exception 'shipping_quote_stale' using errcode='PT409'; end if;
  insert into public.admin_shipping_label_attempts(order_id,actor_id,quote_id,rate_id,state)
    values(o.id,p_actor_id,q.id,p_rate_id,'submitting') returning * into a;
  update public.orders set shipping_revision=shipping_revision+1 where id=o.id;
@@ -233,7 +233,7 @@ begin
    raise exception 'shipping_evidence_invalid' using errcode='22023'; end if;
  select * into strict o from public.orders where id=a.order_id for update;
  if o.label_created_at is not null or o.label_url is not null or o.tracking_number is not null then
-   raise exception 'shipping_order_not_ready' using errcode='40001'; end if;
+   raise exception 'shipping_order_not_ready' using errcode='PT409'; end if;
  result:=public.record_admin_shipping_label_evidence(a.id,'succeeded',p_evidence);
  update public.orders set fulfillment_status='ready_to_ship',
    shipping_carrier=p_evidence->>'carrier', tracking_number=p_evidence->>'trackingNumber',

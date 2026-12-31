@@ -95,17 +95,20 @@ it("attaches and restores only through guarded RPCs", async () => {
     200,
   );
 });
-it("stale selection returns conflict without a success response", async () => {
-  rpc.mockResolvedValue({
-    data: null,
-    error: { code: "40001", message: "shipping_group_changed" },
-  });
-  const response = await POST(
-    request("POST", { orderId, primaryOrderId, expectedRevision: 0 }),
-  );
-  expect(response.status).toBe(409);
-  expect(await response.json()).not.toHaveProperty("group");
-});
+it.each(["40001", "PT409"])(
+  "stale selection returns conflict without a success response (%s)",
+  async (code) => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { code, message: "shipping_group_changed" },
+    });
+    const response = await POST(
+      request("POST", { orderId, primaryOrderId, expectedRevision: 0 }),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).not.toHaveProperty("group");
+  },
+);
 it.each(["individual", "companions"] as const)(
   "filters %s before pagination and counting",
   async (shippingQueue) => {

@@ -108,7 +108,7 @@ test("quotes survive unchanged Square resync but reject changed destination or o
           "fixture-rate",
           quote.context.revision,
         ]),
-        { code: "40001" },
+        { code: "PT409" },
       );
       const updated = await saveFixtureQuote(db, orderId, actorId);
       await db.query(
@@ -121,7 +121,7 @@ test("quotes survive unchanged Square resync but reject changed destination or o
           "fixture-rate",
           updated.context.revision,
         ]),
-        { code: "40001" },
+        { code: "PT409" },
       );
       assert.equal(
         (

@@ -26,7 +26,7 @@ test("one purchase projects all members and shared milestones preserve financial
           "select public.write_staff_order_fulfillment($1,'fulfill',$2,'USPS','fixture-tracking')",
           [b, actorId],
         ),
-        { code: "40001" },
+        { code: "PT409" },
       );
       const quote = await saveFixtureQuote(db, a, actorId);
       const attempt = (

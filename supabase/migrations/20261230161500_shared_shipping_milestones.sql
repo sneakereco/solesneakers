@@ -69,7 +69,7 @@ begin
   return jsonb_build_object('attemptId',a.id,'state',a.state,'evidence',a.evidence); end if;
  if (select array_agg(id order by id) from unnest(ids) id) is distinct from
     (select array_agg(id order by id) from unnest(admin_shipping_private.member_ids(a.order_id)) id) then
-  raise exception 'shipping_group_changed' using errcode='40001'; end if;
+  raise exception 'shipping_group_changed' using errcode='PT409'; end if;
  old_flag:=coalesce(current_setting('app.admin_shipping_finalize',true),'');
  perform set_config('app.admin_shipping_finalize','on',true);
  result:=admin_shipping_private.finalize_admin_shipping_label_purchase(p_attempt_id,p_evidence);
@@ -96,7 +96,7 @@ begin
  select tenant_id into strict store from public.orders where id=p_primary_order_id;
  perform pg_advisory_xact_lock(hashtextextended('admin-shipping:'||store::text,0));
  select * into a from public.admin_shipping_label_attempts where order_id=p_primary_order_id and state='succeeded' and mail_snapshot is not null;
- if not found then raise exception 'shipping_label_not_finalized' using errcode='40001'; end if;
+ if not found then raise exception 'shipping_label_not_finalized' using errcode='PT409'; end if;
  select array_agg(value::uuid) into ids from jsonb_array_elements_text(a.mail_snapshot->'orderIds');
  perform 1 from public.orders where id=any(ids) order by id for update;
  if p_status='shipped' and exists(select 1 from public.orders where id=any(ids) and fulfillment_status='delivered') then
@@ -122,7 +122,7 @@ begin
  ids:=admin_shipping_private.member_ids(root);
  select * into a from public.admin_shipping_label_attempts where order_id=root and state='succeeded' and mail_snapshot is not null;
  if p_action='fulfill' and (cardinality(ids)>1 or found) then
-  if a.id is null then raise exception 'shipping_label_not_finalized' using errcode='40001'; end if;
+  if a.id is null then raise exception 'shipping_label_not_finalized' using errcode='PT409'; end if;
   if (p_tracking_number is not null and p_tracking_number is distinct from a.mail_snapshot->>'trackingNumber')
    or (p_carrier is not null and lower(p_carrier) is distinct from lower(a.mail_snapshot->>'carrier')) then
    raise exception 'shipping_tracking_mismatch' using errcode='22023'; end if;

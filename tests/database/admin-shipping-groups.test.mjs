@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { withCheckoutDatabase } from "./fixtures/checkout-hardening.mjs";
+import { seedActor } from "./fixtures/specialty-claims.mjs";
 import {
   seedAdminShipping,
   readContext,
@@ -8,6 +9,53 @@ import {
   fixtureAddress,
 } from "./fixtures/admin-shipping.mjs";
 const mode = process.env.CHECKOUT_LEDGER_MODE ?? "fresh";
+test("matching normalized emails do not merge authenticated customer authority", async () => {
+  await withCheckoutDatabase(mode, async (fixture) => {
+    const { admin: db } = fixture,
+      {
+        actorId,
+        tenantId,
+        orderIds: [a, b],
+      } = await seedAdminShipping(fixture, { orders: 2 });
+    const first = await seedActor(db),
+      second = await seedActor(db);
+    await db.query(
+      "insert into public.profiles(id,email,role,tenant_id) values($1,'Buyer@example.invalid','customer',$3),($2,'buyer@example.invalid','customer',$3)",
+      [first.actor, second.actor, tenantId],
+    );
+    await db.query("update public.orders set user_id=$1,guest_email=null where id=$2", [
+      first.actor,
+      a,
+    ]);
+    await db.query("update public.orders set user_id=$1,guest_email=null where id=$2", [
+      second.actor,
+      b,
+    ]);
+    await db.query("select public.attach_admin_shipping_companion($1,$2,$3,0)", [
+      b,
+      a,
+      actorId,
+    ]);
+    const customer = await fixture.connect("authenticated");
+    await customer.query(
+      "select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claims',$2,false)",
+      [first.actor, JSON.stringify({ sub: first.actor, role: "authenticated" })],
+    );
+    assert.deepEqual(
+      (
+        await customer.query("select id from public.orders where id=any($1)", [[a, b]])
+      ).rows.map((row) => row.id),
+      [a],
+    );
+    await assert.rejects(
+      customer.query("select public.read_admin_shipping_context($1,$2)", [
+        b,
+        first.actor,
+      ]),
+      { code: "42501" },
+    );
+  });
+});
 const attach = async (db, actor, child, parent, revision) =>
   (
     await db.query("select public.attach_admin_shipping_companion($1,$2,$3,$4) result", [
@@ -62,7 +110,7 @@ test("three orders share one queue task and restore preserves every shipping cha
       ).rows[0].n,
       mailBefore,
     );
-    await assert.rejects(attach(db, actorId, a, b, context.revision), { code: "40001" });
+    await assert.rejects(attach(db, actorId, a, b, context.revision), { code: "PT409" });
     await fixture.withPostgrest(
       async (api) => {
         const child = await readContext(db, b, actorId);
@@ -108,7 +156,7 @@ test("three orders share one queue task and restore preserves every shipping cha
         "fixture-rate",
         context.revision,
       ]),
-      { code: "40001" },
+      { code: "PT409" },
     );
     const changed = await readContext(db, a, actorId);
     await assert.rejects(
@@ -119,7 +167,7 @@ test("three orders share one queue task and restore preserves every shipping cha
         fixtureAddress,
         [a],
       ]),
-      { code: "40001" },
+      { code: "PT409" },
     );
     await db.query("select public.save_admin_shipping_address($1,$2,$3,$4,$5)", [
       a,
@@ -150,18 +198,18 @@ test("different unit or email is ineligible and refunded companion may detach be
     await db.query("update public.order_shipping set line2='Apt 3' where order_id=$1", [
       b,
     ]);
-    await assert.rejects(attach(db, actorId, b, a, 0), { code: "40001" });
+    await assert.rejects(attach(db, actorId, b, a, 0), { code: "PT409" });
     await db.query(
       "update public.orders set guest_email='other@example.invalid' where id=$1",
       [c],
     );
-    await assert.rejects(attach(db, actorId, c, a, 0), { code: "40001" });
+    await assert.rejects(attach(db, actorId, c, a, 0), { code: "PT409" });
     await db.query("update public.order_shipping set line2='Apt 2' where order_id=$1", [
       b,
     ]);
     await attach(db, actorId, b, a, 0);
     await db.query("update public.orders set status='refunded' where id=$1", [b]);
-    await assert.rejects(saveFixtureQuote(db, a, actorId), { code: "40001" });
+    await assert.rejects(saveFixtureQuote(db, a, actorId), { code: "PT409" });
     const context = await readContext(db, b, actorId);
     await db.query("select public.restore_admin_shipping_companion($1,$2,$3)", [
       b,
@@ -250,7 +298,7 @@ test("purchase and restore have one winner and unknown purchase freezes membersh
           actorId,
           current.revision,
         ]),
-        { code: "40001" },
+        { code: "PT409" },
       );
     }
   });

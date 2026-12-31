@@ -56,7 +56,7 @@ test("concurrent label reservations have one winner and unknown purchases never 
       );
       await assert.rejects(
         db.query("select public.begin_admin_shipping_label_purchase($1,$2,$3,$4)", args),
-        { code: "40001" },
+        { code: "PT409" },
       );
       const context = await readContext(db, orderId, actorId);
       assert.equal(context.attention.includes("label_purchase_requires_review"), true);

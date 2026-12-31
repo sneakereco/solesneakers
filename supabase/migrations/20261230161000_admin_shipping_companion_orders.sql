@@ -29,7 +29,7 @@ begin
     or coalesce(fulfillment_status,'') in ('ready_to_ship','shipped','delivered')))
    or exists(select 1 from public.admin_shipping_label_attempts where order_id=any(p_ids)
     and state in ('submitting','unknown','purchased','succeeded')) then
-   raise exception 'shipping_group_frozen' using errcode='40001'; end if;
+   raise exception 'shipping_group_frozen' using errcode='PT409'; end if;
 end;
 $$;
 alter function public.read_admin_shipping_context(uuid,uuid) set schema admin_shipping_private;
@@ -69,7 +69,7 @@ returns void language plpgsql security invoker set search_path='' as $$
 declare context jsonb; member_id uuid;
 begin
  context:=public.read_admin_shipping_context(p_order_id,p_actor_id);
- if jsonb_array_length(context->'attention')>0 then raise exception 'shipping_group_not_ready' using errcode='40001'; end if;
+ if jsonb_array_length(context->'attention')>0 then raise exception 'shipping_group_not_ready' using errcode='PT409'; end if;
  foreach member_id in array admin_shipping_private.member_ids(p_order_id) loop
    perform admin_shipping_private.assert_ready(member_id);
  end loop;
@@ -101,7 +101,7 @@ begin
  if source.id=target.id or source.tenant_id<>target.tenant_id or source.ships_with_order_id is not null
   or target.ships_with_order_id is not null or source.shipping_revision<>p_expected_revision
   or exists(select 1 from public.orders where ships_with_order_id=source.id) then
-   raise exception 'shipping_group_changed' using errcode='40001'; end if;
+   raise exception 'shipping_group_changed' using errcode='PT409'; end if;
  ids:=admin_shipping_private.member_ids(target.id)||source.id;
  perform admin_shipping_private.assert_mutable(ids);
  perform admin_shipping_private.assert_group_ready(source.id,p_actor_id);
@@ -109,7 +109,7 @@ begin
  source_context:=public.read_admin_shipping_context(source.id,p_actor_id);
  target_context:=public.read_admin_shipping_context(target.id,p_actor_id);
  if not admin_shipping_private.same_destination(source_context,target_context) then
-   raise exception 'shipping_destination_mismatch' using errcode='40001'; end if;
+   raise exception 'shipping_destination_mismatch' using errcode='PT409'; end if;
  update public.orders set ships_with_order_id=target.id where id=source.id;
  update public.orders set shipping_revision=shipping_revision+1 where id=any(ids);
  insert into public.order_events(order_id,type,message,created_by)
@@ -125,7 +125,7 @@ begin
  root:=admin_shipping_private.lock_group(p_order_id,p_actor_id);
  select * into strict source from public.orders where id=p_order_id;
  if source.ships_with_order_id is null or source.shipping_revision<>p_expected_revision then
-   raise exception 'shipping_group_changed' using errcode='40001'; end if;
+   raise exception 'shipping_group_changed' using errcode='PT409'; end if;
  ids:=admin_shipping_private.member_ids(root);
  perform admin_shipping_private.assert_mutable(ids);
  -- Detaching repairs a pre-purchase group even when the child was refunded.
@@ -166,13 +166,13 @@ returns jsonb language plpgsql security invoker set search_path='' as $$
 declare root uuid; ids uuid[]; member_id uuid; revision bigint;
 begin
  root:=admin_shipping_private.lock_group(p_order_id,p_actor_id);
- if root<>p_order_id then raise exception 'shipping_companion_order' using errcode='40001'; end if;
+ if root<>p_order_id then raise exception 'shipping_companion_order' using errcode='PT409'; end if;
  ids:=admin_shipping_private.member_ids(root);
  foreach member_id in array ids loop perform admin_shipping_private.assert_ready(member_id); end loop;
  select shipping_revision into revision from public.orders where id=root;
  if revision<>p_expected_revision
   or (select array_agg(id order by id) from unnest(ids) id) is distinct from (select array_agg(id order by id) from unnest(p_affected_order_ids) id) then
-   raise exception 'shipping_context_changed' using errcode='40001'; end if;
+   raise exception 'shipping_context_changed' using errcode='PT409'; end if;
  if p_address->>'country' is distinct from 'US' or coalesce(p_address->>'name','')=''
   or coalesce(p_address->>'phone','') !~ '^\+1[0-9]{10}$'
   or length(coalesce(p_address->>'line1','')) not between 3 and 100 or length(coalesce(p_address->>'line2',''))>50
@@ -207,7 +207,7 @@ declare order_id uuid; root uuid;
 begin
  select q.order_id into strict order_id from public.admin_shipping_quotes q where q.id=p_quote_id;
  root:=admin_shipping_private.lock_group(order_id,p_actor_id);
- if root<>order_id then raise exception 'shipping_group_changed' using errcode='40001'; end if;
+ if root<>order_id then raise exception 'shipping_group_changed' using errcode='PT409'; end if;
  perform admin_shipping_private.assert_group_ready(root,p_actor_id);
  return admin_shipping_private.begin_admin_shipping_label_purchase(p_actor_id,p_quote_id,p_rate_id,p_expected_revision);
 end;
