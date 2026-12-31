@@ -71,14 +71,17 @@ export class AdminAuthService {
     requiresTwoFASetup: boolean;
     requiresTwoFAChallenge: boolean;
   }> {
-    const { data: factorData } = await this.supabase.auth.mfa.listFactors();
+    const { data: factorData, error: factorError } =
+      await this.supabase.auth.mfa.listFactors();
+    if (factorError) throw factorError;
     const totpFactors: Factor[] = factorData?.totp ?? [];
 
     if (totpFactors.length === 0) {
       return { requiresTwoFASetup: true, requiresTwoFAChallenge: false };
     }
 
-    const { data: assurance } = await this.supabase.auth.getClaims();
+    const { data: assurance, error: claimsError } = await this.supabase.auth.getClaims();
+    if (claimsError) throw claimsError;
 
     return {
       requiresTwoFASetup: false,

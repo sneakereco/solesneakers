@@ -4,6 +4,7 @@ import { addressActions, addressResults, sdkStages } from "./browser-diagnostic-
 // Values that reach stdout must come from this vocabulary or from typed, bounded fields.
 // Never traverse request bodies, arbitrary metadata, error causes or stacks.
 const events = [
+  "auth_provider_response",
   "application_event",
   "application_error",
   "checkout_request",
@@ -212,6 +213,9 @@ const outcomes = [
   "canceled",
 ] as const;
 const operations = [
+  "auth_token",
+  "auth_verify",
+  "auth_other",
   "new_prepare",
   "resume",
   "gateway_attempt",
@@ -350,6 +354,10 @@ function safeFields(v: Record<string, unknown>) {
         : undefined,
     errorType: member(errorTypes, v.errorType),
     errorCode: member(errorCodes, v.errorCode),
+    responseFormat:
+      event === "auth_provider_response"
+        ? member(["html", "other", "missing"] as const, v.responseFormat)
+        : undefined,
     sdkStage: member(sdkStages, v.sdkStage),
     secureContext: typeof v.secureContext === "boolean" ? v.secureContext : undefined,
     applePaySessionAvailable:
