@@ -145,15 +145,17 @@ it("finalizes from the retained merged receipt after a partial recovery", async 
     rate: null,
     currency: null,
   });
-  deps.repository.recordEvidence.mockImplementation(async (_id, state, evidence) => ({
-    attemptId,
-    state,
-    evidence: {
-      ...evidence,
-      carrier: evidence.carrier ?? previous.carrier,
-      costCents: evidence.costCents ?? previous.costCents,
-    },
-  }));
+  deps.repository.recordEvidence.mockImplementation((_id, state, evidence) =>
+    Promise.resolve({
+      attemptId,
+      state,
+      evidence: {
+        ...evidence,
+        carrier: evidence.carrier ?? previous.carrier,
+        costCents: evidence.costCents ?? previous.costCents,
+      },
+    }),
+  );
   const result = await recoverAdminLabel({ orderId, actorId: orderId }, deps);
   expect(result?.evidence).toMatchObject({ carrier: "USPS", costCents: 450 });
 });

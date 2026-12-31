@@ -178,7 +178,7 @@ export class ShippoService {
     const service = rate?.servicelevel?.name ?? rate?.service ?? "Standard";
     const amount = rate?.amount ?? rate?.rate;
     const currency = rate?.currency;
-    if (amount == null || !currency) return null;
+    if (amount === null || amount === undefined || !currency) return null;
     const estimatedDays = rate?.estimatedDays ?? rate?.estimated_days ?? null;
 
     return {
